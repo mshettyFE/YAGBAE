@@ -1,0 +1,6 @@
+[package]
+name = "gba-core"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]

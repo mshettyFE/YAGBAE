@@ -1,0 +1,7 @@
+[package]
+name = "gba-frontend"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+gba-core.workspace = true
