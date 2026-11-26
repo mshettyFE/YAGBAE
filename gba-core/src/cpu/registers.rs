@@ -208,3 +208,96 @@ impl RegisterAccess for RegisterFile {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::collections::HashMap;
+
+    const ALL_MODES: [Mode; 7] = [
+        Mode::USR,
+        Mode::FIQ,
+        Mode::IRQ,
+        Mode::SVC,
+        Mode::ABT,
+        Mode::UND,
+        Mode::SYS,
+    ];
+
+    /// Which physical register `(mode, reg)` refers to, written straight from the ARM7TDMI manual
+
+    fn physical_register(mode: Mode, reg: Reg) -> (&'static str, u32) {
+        let r = reg as u32;
+        let bank = match (mode, r) {
+            (_, 0..=7) | (_, 15) => "shared",
+            (Mode::FIQ, 8..=14) => "fiq",
+            (_, 8..=12) => "shared",
+            (Mode::USR | Mode::SYS, 13..=14) => "usr",
+            (Mode::IRQ, 13..=14) => "irq",
+            (Mode::SVC, 13..=14) => "svc",
+            (Mode::ABT, 13..=14) => "abt",
+            (Mode::UND, 13..=14) => "und",
+            _ => unreachable!("register index out of range: {r}"),
+        };
+        (bank, r)
+    }
+
+    /// A value unique to each (mode, register) pair.
+    fn test_value(mode: Mode, reg: Reg) -> u32 {
+        0xA500_0000 | (mode.bits() << 8) | reg as u32
+    }
+
+    #[test]
+    fn single_write_reads_back_in_same_mode() {
+        for mode in ALL_MODES {
+            for i in 0..16 {
+                let reg = Reg::from_index(i);
+                let mut regs = RegisterFile::default();
+                regs.write(reg, mode, test_value(mode, reg));
+                assert_eq!(regs.read(reg, mode), test_value(mode, reg), "{mode:?} {reg:?}");
+            }
+        }
+    }
+
+    /// Write every (mode, register) pair, then read every pair back. Each read must return the
+    /// last value written to the same physical register
+    #[test]
+    fn banking_matches_arm7tdmi_table() {
+        let mut regs = RegisterFile::default();
+        let mut expected: HashMap<(&str, u32), u32> = HashMap::new();
+
+        for mode in ALL_MODES {
+            for i in 0..16 {
+                let reg = Reg::from_index(i);
+                regs.write(reg, mode, test_value(mode, reg));
+                expected.insert(physical_register(mode, reg), test_value(mode, reg));
+            }
+        }
+
+        for mode in ALL_MODES {
+            for i in 0..16 {
+                let reg = Reg::from_index(i);
+                assert_eq!(
+                    regs.read(reg, mode),
+                    expected[&physical_register(mode, reg)],
+                    "{mode:?} {reg:?} reads the wrong physical register"
+                );
+            }
+        }
+    }
+
+    /// Each exception mode has its own SPSR: writing all five, then reading them back, must
+    /// return each mode's own value (no two modes share a slot).
+    #[test]
+    fn each_exception_mode_has_its_own_spsr() {
+        const EXCEPTION_MODES: [Mode; 5] = [Mode::FIQ, Mode::IRQ, Mode::SVC, Mode::ABT, Mode::UND];
+        let mut regs = RegisterFile::default();
+
+        for mode in EXCEPTION_MODES {
+            regs.set_spsr(mode, 0x5A00_0000 | mode.bits());
+        }
+        for mode in EXCEPTION_MODES {
+            assert_eq!(regs.spsr(mode), 0x5A00_0000 | mode.bits(), "{mode:?} SPSR");
+        }
+    }
+}
