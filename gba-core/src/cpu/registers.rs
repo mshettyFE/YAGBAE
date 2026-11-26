@@ -1,0 +1,210 @@
+use super::unpredictable;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+pub enum Mode{
+    #[default]
+    USR,
+    FIQ,
+    IRQ,
+    SVC,
+    ABT,
+    UND,
+    SYS
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Reg{
+    R0,
+    R1,
+    R2,
+    R3,
+    R4,
+    R5,
+    R6,
+    R7,
+    R8,
+    R9,
+    R10,
+    R11,
+    R12,
+    SP,
+    LR,
+    PC,
+    // Skipping CPSR and SPSR intentionally. They have wierd semantics
+    // and get their own methods
+}
+
+impl Mode {
+    /// Decode the mode from the CPSR/SPSR mode bits M[4:0].
+    pub const fn from_bits(bits: u32) -> Option<Mode> {
+        match bits & 0b11111 {
+            0b10000 => Some(Mode::USR),
+            0b10001 => Some(Mode::FIQ),
+            0b10010 => Some(Mode::IRQ),
+            0b10011 => Some(Mode::SVC),
+            0b10111 => Some(Mode::ABT),
+            0b11011 => Some(Mode::UND),
+            0b11111 => Some(Mode::SYS),
+            _ => None,
+        }
+    }
+
+    /// The M[4:0] encoding of this mode, for writing into the CPSR/SPSR.
+    pub const fn bits(self) -> u32 {
+        match self {
+            Mode::USR => 0b10000,
+            Mode::FIQ => 0b10001,
+            Mode::IRQ => 0b10010,
+            Mode::SVC => 0b10011,
+            Mode::ABT => 0b10111,
+            Mode::UND => 0b11011,
+            Mode::SYS => 0b11111,
+        }
+    }
+}
+
+impl Reg {
+    /// Convert a 4-bit register field from an instruction encoding (0 = R0 ... 15 = PC).
+    pub const fn from_index(index: u32) -> Reg {
+        match index & 0b1111 {
+            0 => Reg::R0,
+            1 => Reg::R1,
+            2 => Reg::R2,
+            3 => Reg::R3,
+            4 => Reg::R4,
+            5 => Reg::R5,
+            6 => Reg::R6,
+            7 => Reg::R7,
+            8 => Reg::R8,
+            9 => Reg::R9,
+            10 => Reg::R10,
+            11 => Reg::R11,
+            12 => Reg::R12,
+            13 => Reg::SP,
+            14 => Reg::LR,
+            _ => Reg::PC,
+        }
+    }
+}
+
+#[derive(Debug)]
+pub struct RegisterFile {
+      base: [u32; 16],   // R0–R15 as seen by User/System
+      fiq:  [u32; 7],    // R8_fiq–R14_fiq
+      irq:  [u32; 2],    // R13_irq, R14_irq
+      svc:  [u32; 2],
+      abt:  [u32; 2],
+      und:  [u32; 2],
+      cpsr: u32,
+      spsr: [u32; 5],    // fiq, irq, svc, abt, und
+}
+
+/// The ARM7TDMI's state right after a hardware reset: Supervisor mode, ARM state, IRQs and
+/// FIQs masked, every other register zero (PC = 0, the reset vector at the start of the BIOS).
+///
+/// The hardware leaves the non-CPSR registers undefined after reset; choosing 0
+impl Default for RegisterFile {
+    fn default() -> Self {
+        const I_BIT: u32 = 1 << 7;
+        const F_BIT: u32 = 1 << 6;
+        RegisterFile {
+            base: [0; 16],
+            fiq: [0; 7],
+            irq: [0; 2],
+            svc: [0; 2],
+            abt: [0; 2],
+            und: [0; 2],
+            cpsr: I_BIT | F_BIT | Mode::SVC.bits(), // 0b1101_0011
+            spsr: [0; 5],
+        }
+    }
+}
+
+/// The CPU's view of the register file. Banking is resolved by the implementation;
+pub trait RegisterAccess {
+    fn read(&self, reg: Reg, mode: Mode) -> u32;
+    fn write(&mut self, reg: Reg, mode: Mode, data: u32);
+
+    /// The CPSR is shared by all modes, so it takes no mode.
+    fn cpsr(&self) -> u32;
+    fn set_cpsr(&mut self, value: u32);
+
+    /// SPSR of the given mode. USR/SYS have no SPSR: see `unpredictable`.
+    fn spsr(&self, mode: Mode) -> u32;
+    fn set_spsr(&mut self, mode: Mode, value: u32);
+}
+
+
+impl RegisterFile{
+    // deal with non-status registers
+    fn slot_mut(&mut self, reg: Reg, mode: Mode) -> &mut u32 {
+      let r = reg as usize;
+      match (mode, r) {
+          (Mode::FIQ, 8..=14)  => &mut self.fiq[r - 8],
+          (Mode::IRQ, 13..=14) => &mut self.irq[r - 13],
+          (Mode::SVC, 13..=14) => &mut self.svc[r - 13],
+          (Mode::ABT, 13..=14) => &mut self.abt[r - 13],
+          (Mode::UND, 13..=14) => &mut self.und[r - 13],
+          _ => &mut self.base[r],
+      }
+    }
+
+    fn slot(&self, reg: Reg, mode: Mode) -> & u32 {
+      let r = reg as usize;
+      match (mode, r) {
+          (Mode::FIQ, 8..=14)  => &self.fiq[r - 8],
+          (Mode::IRQ, 13..=14) => &self.irq[r - 13],
+          (Mode::SVC, 13..=14) => &self.svc[r - 13],
+          (Mode::ABT, 13..=14) => &self.abt[r - 13],
+          (Mode::UND, 13..=14) => &self.und[r - 13],
+          _ => &self.base[r],
+      }
+    }
+
+    /// Index into `spsr` for a mode, or `None` for USR/SYS, which have no SPSR.
+    const fn spsr_index(mode: Mode) -> Option<usize> {
+        match mode {
+            Mode::FIQ => Some(0),
+            Mode::IRQ => Some(1),
+            Mode::SVC => Some(2),
+            Mode::ABT => Some(3),
+            Mode::UND => Some(4),
+            Mode::USR | Mode::SYS => None,
+        }
+    }
+}
+
+impl RegisterAccess for RegisterFile {
+    fn read(&self, reg: Reg, mode: Mode) -> u32 {
+        *self.slot(reg, mode)
+    }
+
+    fn write(&mut self, reg: Reg, mode: Mode, data: u32) {
+        *self.slot_mut(reg, mode) = data;
+    }
+
+    //cpsr/set_cpsr/spsr/set_spsr seperate from read/write because you probably want
+    // the semantics from Psr struct instead of the raw value
+    // Breaking it out forces you to think carefully before using these
+    fn cpsr(&self) -> u32 {
+        self.cpsr
+    }
+
+    fn set_cpsr(&mut self, value: u32) {
+        self.cpsr = value;
+    }
+
+    fn spsr(&self, mode: Mode) -> u32 {
+        match Self::spsr_index(mode) {
+            Some(i) => self.spsr[i],
+            None => unpredictable::spsr_read_without_spsr(mode),
+        }
+    }
+
+    fn set_spsr(&mut self, mode: Mode, value: u32) {
+        match Self::spsr_index(mode) {
+            Some(i) => self.spsr[i] = value,
+            None => unpredictable::spsr_write_without_spsr(mode, value),
+        }
+    }
+}

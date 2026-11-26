@@ -4,3 +4,7 @@ version.workspace = true
 edition.workspace = true
 
 [dependencies]
+
+[features]
+# Panic on guest behavior that is unpredictable on hardware (e.g. SPSR access in User/System mode).
+strict = []

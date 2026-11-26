@@ -1,4 +1,4 @@
-//! System bus: address decode, wait states and device routing
+//! System bus: address routing
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Access{

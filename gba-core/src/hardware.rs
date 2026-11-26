@@ -1,8 +1,10 @@
 //! Hardware is flat data of all the non-CPU components of the core, so that they can talk to each
 //! properly
 
-use crate::scheduler::Scheduler;
+mod scheduler;
+
 use crate::bus::{Bus,Timed,Access};
+use scheduler::Scheduler;
 
 
 #[derive(Default)]
@@ -17,5 +19,5 @@ impl Bus for Hardware{
     fn write8(&mut self, addr: u32, data: u8, access: Access) -> Timed<()>{todo!()}
     fn write16(&mut self, addr: u32, data: u16, access: Access) -> Timed<()>{todo!()}
     fn write32(&mut self, addr: u32, data: u32, access: Access) -> Timed<()>{todo!()}
-    fn internal_cycles(&mut self, cycles: u64 ){self.scheduler.now+=cycles;} 
+    fn internal_cycles(&mut self, cycles: u64 ){self.scheduler.tick(cycles);} 
 }
