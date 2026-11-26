@@ -1,16 +1,30 @@
+mod exception;
 mod psr;
 mod registers;
 mod unpredictable;
 
+use crate::bus::Bus;
 use psr::Psr;
 use registers::{Mode, RegisterAccess, RegisterFile};
 
 #[derive(Default, Debug)]
-struct CPU {
+pub struct CPU {
     registers: RegisterFile
 }
 
 impl CPU {
+    /// Execute exactly one instruction, or take a pending interrupt instead.
+    ///
+    /// Interrupts are only taken at instruction boundaries, as on hardware. Time advances
+    /// inside the instruction through `bus` (each access and each internal cycle), so devices
+    /// see accurate time even mid-instruction; scheduler events run between calls to `step`.
+    ///
+    /// `irq` is the state of the nIRQ line (true = asserted)
+    pub fn step<B: Bus>(&mut self, bus: &mut B, irq: bool) {
+        let _ = (bus, irq);
+        todo!("take IRQ if pending and unmasked, else fetch/decode/execute one instruction")
+    }
+
     /// The CPSR, decoded.
     fn status_register(&self) -> Psr {
         // Model::default OK, bc I expect the mode bits to always be well defined
