@@ -1,16 +1,20 @@
+mod decoder;
 mod exception;
+mod instruction;
 mod psr;
 mod registers;
 mod unpredictable;
 
-use crate::bus::Bus;
+use crate::bus::{Bus, Access};
 use exception::Exception;
 use psr::Psr;
 use registers::{Mode, Reg, RegisterAccess, RegisterFile};
 
 #[derive(Default, Debug)]
 pub struct CPU {
-    registers: RegisterFile
+    registers: RegisterFile,
+    pipeline: [u32; 2],
+    next_fetch: Access // need to calculate this on the fly in step   
 }
 
 impl CPU {

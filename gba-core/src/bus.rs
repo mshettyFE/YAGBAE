@@ -1,8 +1,9 @@
 //! System bus: address routing
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
 pub enum Access{
     NonSeq,
+    #[default] 
     Seq
 }
 
