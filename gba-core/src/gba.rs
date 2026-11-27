@@ -9,7 +9,8 @@
 
 use std::collections::BTreeSet;
 
-use crate::cpu::{CPU, Reg};
+use crate::cpu::CPU;
+use crate::state::CpuState;
 use crate::hardware::Hardware;
 
 /// Why `run` returned.
@@ -110,10 +111,10 @@ impl Gba {
         self.hardware.run_due_events();
     }
 
-    /// A register in the CPU's current mode, for tests. TODO: a debugger gets a designed
-    /// snapshot API, not this.
-    pub(crate) fn register(&self, reg: Reg) -> u32 {
-        self.cpu.register(reg)
+    /// The CPU as it is now: registers (current view and every bank), status registers,
+    /// pipeline. A copy, so it can be kept and compared with a later one.
+    pub fn cpu_state(&self) -> CpuState {
+        self.cpu.state()
     }
 
     /// Cycles since power-on.

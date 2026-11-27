@@ -10,7 +10,7 @@ keeps internals from leaking out piecemeal.
 |---|---|---|
 | 1 | `run` returns why it stopped (`Stop`) | `FrameDone`, `Breakpoint(addr)`, `StepLimit` |
 | 2 | Side-effect-free inspection (`peek` / `poke`, pure IO reads) | **done** |
-| 3 | Snapshots instead of leaked internals (`CpuState`, per-device views) | after 2 |
+| 3 | Snapshots instead of leaked internals (`CpuState`, per-device views) | **`CpuState` done**; devices next |
 | 4 | Hot-path hooks that cost nothing when unused (watchpoints) | after 2 |
 | 5 | Tracing as a runtime feature (instruction ring buffer, event timeline) | any time |
 | 6 | All state `Clone`, later serializable (save states, rewind) | mostly true already |
@@ -126,3 +126,37 @@ impl Gba {
   `Width` trait.
 - Not yet: devices with read side effects (none so far; later e.g. the sound FIFOs or serial
   data registers) will need `read` split the same way, a pure peek next to the reacting read.
+
+## 3. Snapshots
+
+Each part of the machine gives a snapshot: a plain value describing it now.
+
+- **Owned, not borrowed.** `gba.cpu_state()` returns a copy built on demand, not a struct of
+  references into the CPU, so a debugger can keep it across steps with no lifetime tying it
+  to `Gba`. The big use is **diffing**: snapshot before a step and after, show what changed;
+  traces and "what did this instruction do" are built that way.
+- **Public types of their own** (`gba_core::state`), not the internals. If `CpuState` held
+  `cpu::Mode` or `Psr`, they'd leak into the public interface (as `Reg` did, briefly). The
+  snapshot types are a small parallel set, each device converting into them: a little
+  duplication, in exchange for a stable interface: the internals can be reorganised freely
+  and only the conversion changes.
+- **Raw and decoded**: debuggers want `DISPSTAT = 0x0538` *and* "VBlank IRQ enabled, LYC 5,
+  in HBlank", so snapshots carry raw register values next to their decoded fields.
+- **Not save states.** A snapshot is a read-only, possibly lossy view, for looking at. A save
+  state must be complete and restorable (internal latches, the polling-mode dot counter).
+  Keeping them separate stops snapshots from having to expose everything, and save states
+  from being shaped by what's nice to display.
+- **One getter per device** (`cpu_state()`, later `ppu_state()`, `interrupt_state()`,
+  `wait_state()`, `scheduler_state()`), each cheap. A combined `MachineState` later if
+  whole-machine diffs per step turn out useful.
+
+| Snapshot | Contents |
+|---|---|
+| `CpuState` (done) | `registers: [u32; 16]` as the current mode sees them; the banked registers of every mode (`Banks`); CPSR and the five SPSRs as `StatusRegister` (raw + flags, I/F/T, mode, `None` for invalid mode bits); the pipeline (next instruction's address and the two fetched opcodes) |
+| `PpuState` | line, HBlank / VBlank flags, `DISPSTAT` raw + decoded enables and LYC |
+| `InterruptState` | `IE`, `IF`, `IME` raw + the pending enabled sources |
+| `WaitState` | `WAITCNT` raw + decoded costs per ROM window and save memory |
+| `SchedulerState` | `now`, the pending queue as `(time, event)` |
+
+`CpuState` replaced the `pub(crate) Gba::register` stopgap; tests read
+`gba.cpu_state().registers[n]`.

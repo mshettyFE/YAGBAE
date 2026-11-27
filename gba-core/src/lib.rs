@@ -7,6 +7,7 @@ mod bus;
 mod cpu;
 mod gba;
 mod hardware;
+pub mod state;
 
 pub use gba::{Gba, Stop};
 #[cfg(test)]

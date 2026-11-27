@@ -2,7 +2,7 @@
 //! reasons (step limit, frame done, breakpoints).
 
 use super::*;
-use crate::cpu::{CARTRIDGE_ENTRY, Reg};
+use crate::cpu::CARTRIDGE_ENTRY;
 
 const LINE: u64 = 1232;
 const FRAME: u64 = LINE * 228;
@@ -20,18 +20,18 @@ const B_SELF: u32 = 0xEAFF_FFFE; // b .
 #[test]
 fn starts_at_the_cartridge_in_system_mode() {
     let gba = Gba::new(rom(&[B_SELF]));
-    assert_eq!(gba.register(Reg::SP), 0x0300_7F00, "System mode's stack pointer");
-    assert_eq!(gba.register(Reg::PC), CARTRIDGE_ENTRY + 8, "pipeline filled from the entry point");
+    assert_eq!(gba.cpu_state().registers[13], 0x0300_7F00, "System mode's stack pointer");
+    assert_eq!(gba.cpu_state().registers[15], CARTRIDGE_ENTRY + 8, "pipeline filled from the entry point");
 }
 
 #[test]
 fn runs_a_rom_program() {
     let mut gba = Gba::new(rom(&[MOV_R0_1, ADD_R0_R0_1, ADD_R0_R0_1, B_SELF]));
     assert_eq!(gba.run(3), Stop::StepLimit, "exactly the steps asked for");
-    assert_eq!(gba.register(Reg::R0), 3);
+    assert_eq!(gba.cpu_state().registers[0], 3);
     // Then it spins on the branch-to-self.
     gba.run(10);
-    assert_eq!((gba.register(Reg::R0), gba.register(Reg::PC)), (3, CARTRIDGE_ENTRY + 0xC + 8));
+    assert_eq!((gba.cpu_state().registers[0], gba.cpu_state().registers[15]), (3, CARTRIDGE_ENTRY + 0xC + 8));
 }
 
 /// The first frame ends when VBlank starts (line 160); after that, every frame is a whole
@@ -62,9 +62,9 @@ fn breakpoint_stops_before_its_instruction() {
     let mut gba = Gba::new(rom(&[MOV_R0_1, ADD_R0_R0_1, ADD_R0_R0_1, B_SELF]));
     gba.add_breakpoint(CARTRIDGE_ENTRY + 8); // the second add
     assert_eq!(gba.run(100), Stop::Breakpoint(CARTRIDGE_ENTRY + 8));
-    assert_eq!(gba.register(Reg::R0), 2, "the mov and the first add ran, not the second add");
+    assert_eq!(gba.cpu_state().registers[0], 2, "the mov and the first add ran, not the second add");
     assert_eq!(gba.run(1), Stop::StepLimit, "resuming runs the instruction it stopped at");
-    assert_eq!(gba.register(Reg::R0), 3);
+    assert_eq!(gba.cpu_state().registers[0], 3);
 }
 
 /// In a loop, the breakpoint is hit again every time round; removing it lets the loop run.
@@ -103,5 +103,5 @@ fn peek_and_poke_through_the_console() {
     assert_eq!(gba.cycles(), cycles, "peeks cost no time");
     gba.poke32(0x0300_0000, 0x1234_5678);
     gba.run(1);
-    assert_eq!(gba.register(Reg::R2), 0x1234_5678, "the load sees the poked value");
+    assert_eq!(gba.cpu_state().registers[2], 0x1234_5678, "the load sees the poked value");
 }

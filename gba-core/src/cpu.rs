@@ -13,6 +13,7 @@ mod registers;
 #[cfg(test)]
 mod sanity_checks;
 mod shifter;
+mod snapshot;
 #[cfg(test)]
 mod test_asm;
 #[cfg(test)]
@@ -28,8 +29,7 @@ use decoder::decode_arm;
 use exception::Exception;
 use instruction::ArmInstruction;
 use psr::Psr;
-use registers::{Mode, RegisterAccess, RegisterFile};
-pub(crate) use registers::Reg;
+use registers::{Mode, Reg, RegisterAccess, RegisterFile};
 
 /// Where the BIOS jumps to start the cartridge: the start of GamePak ROM.
 pub(crate) const CARTRIDGE_ENTRY: u32 = 0x0800_0000;
@@ -77,12 +77,6 @@ impl CPU {
         self.registers.set_cpsr(Mode::SYS.bits()); // only the mode bits: I and F clear, ARM state
         self.set_pc(CARTRIDGE_ENTRY);
         self.flush_pipeline(bus);
-    }
-
-    /// A register in the current mode's bank, for tests and debuggers. PC reads as the next
-    /// fetch address.
-    pub fn register(&self, reg: Reg) -> u32 {
-        self.read_reg(reg)
     }
 
     /// The address of the instruction the next `step` executes (`pipeline[0]`): PC minus the
