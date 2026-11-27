@@ -29,6 +29,44 @@ impl Size {
     }
 }
 
+/// The value types a bus access moves: `u8`, `u16`, `u32`.
+pub trait Width: Copy {
+    const SIZE: Size;
+    /// The low `SIZE` bytes of `value`.
+    fn from_u32(value: u32) -> Self;
+    fn to_u32(self) -> u32;
+}
+
+impl Width for u8 {
+    const SIZE: Size = Size::Byte;
+    fn from_u32(value: u32) -> u8 {
+        value as u8
+    }
+    fn to_u32(self) -> u32 {
+        self as u32
+    }
+}
+
+impl Width for u16 {
+    const SIZE: Size = Size::Half;
+    fn from_u32(value: u32) -> u16 {
+        value as u16
+    }
+    fn to_u32(self) -> u32 {
+        self as u32
+    }
+}
+
+impl Width for u32 {
+    const SIZE: Size = Size::Word;
+    fn from_u32(value: u32) -> u32 {
+        value
+    }
+    fn to_u32(self) -> u32 {
+        self
+    }
+}
+
 pub struct Timed<T> {
       pub value: T,
       pub cycles: u32,

@@ -6,6 +6,7 @@
 //!
 //! Values from GBATEK ("GBA Memory Map").
 
+use super::{KB, MB};
 use crate::bus::Size;
 
 /// The three address windows GamePak ROM is seen through (`0x08`, `0x0A`, `0x0C`), each with
@@ -83,9 +84,6 @@ impl Mapping {
         }
     }
 }
-
-const KB: u32 = 1024;
-const MB: u32 = 1024 * KB;
 
 /// The GBA memory map, in address order. Gaps are unmapped.
 pub const GBA_MEMORY_MAP: &[Mapping] = &[

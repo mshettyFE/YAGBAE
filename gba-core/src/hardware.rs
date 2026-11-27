@@ -2,24 +2,215 @@
 //! properly
 
 mod memory_map;
-mod waitstates;
 mod scheduler;
+mod waitstates;
 
-use crate::bus::{Bus,Timed,Access};
+use crate::bus::{Access, Bus, Size, Timed, Width};
+use memory_map::{Target, decode};
 use scheduler::Scheduler;
+use waitstates::{WaitStates, waitstates};
 
+const KB: u32 = 1024;
+const MB: u32 = 1024 * KB;
 
-#[derive(Default)]
-struct Hardware{
-    scheduler:Scheduler    
+const BIOS_SIZE: u32 = 16 * KB;
+const EWRAM_SIZE: u32 = 256 * KB;
+const IWRAM_SIZE: u32 = 32 * KB;
+const IO_SIZE: u32 = KB;
+const PALETTE_SIZE: u32 = KB;
+const VRAM_SIZE: u32 = 96 * KB;
+const OAM_SIZE: u32 = KB;
+const MAX_ROM_SIZE: u32 = 32 * MB;
+const SAVE_SIZE: u32 = 64 * KB;
+
+/// VRAM offsets at or past this are object (sprite) tiles, where byte writes are ignored.
+/// TODO: in bitmap modes (DISPCNT mode 3-5) the background area extends to 0x14000.
+const VRAM_OBJ_START: u32 = 0x1_0000;
+
+/// What a read of an unmapped address returns.
+/// TODO: real open bus returns the last value the bus carried (usually the prefetched opcode).
+const OPEN_BUS: u32 = 0;
+
+pub(crate) struct Hardware {
+    bios: Box<[u8]>,
+    ewram: Box<[u8]>,
+    iwram: Box<[u8]>,
+    /// Plain storage for now. TODO: dispatch by offset to the device owning each register.
+    io: Box<[u8]>,
+    palette: Box<[u8]>,
+    vram: Box<[u8]>,
+    oam: Box<[u8]>,
+    rom: Box<[u8]>,
+    /// SRAM. TODO: Flash and EEPROM saves, which are command-driven rather than memory.
+    save: Box<[u8]>,
+    /// TODO: set by `WAITCNT` writes once IO dispatch exists.
+    waits: WaitStates,
+    scheduler: Scheduler,
 }
 
-impl Bus for Hardware{
-    fn read8(&mut self, addr: u32, access: Access) -> Timed<u8>{todo!()}
-    fn read16(&mut self, addr: u32, access: Access) -> Timed<u16>{todo!()}
-    fn read32(&mut self, addr: u32, access: Access) -> Timed<u32>{todo!()}
-    fn write8(&mut self, addr: u32, data: u8, access: Access) -> Timed<()>{todo!()}
-    fn write16(&mut self, addr: u32, data: u16, access: Access) -> Timed<()>{todo!()}
-    fn write32(&mut self, addr: u32, data: u32, access: Access) -> Timed<()>{todo!()}
-    fn internal_cycles(&mut self, cycles: u32){self.scheduler.tick(cycles);}
+impl Default for Hardware {
+    fn default() -> Hardware {
+        let zeroed = |size: u32| vec![0; size as usize].into_boxed_slice();
+        Hardware {
+            bios: zeroed(BIOS_SIZE),
+            ewram: zeroed(EWRAM_SIZE),
+            iwram: zeroed(IWRAM_SIZE),
+            io: zeroed(IO_SIZE),
+            palette: zeroed(PALETTE_SIZE),
+            vram: zeroed(VRAM_SIZE),
+            oam: zeroed(OAM_SIZE),
+            rom: Box::new([]),
+            save: zeroed(SAVE_SIZE),
+            waits: WaitStates::default(),
+            scheduler: Scheduler::default(),
+        }
+    }
 }
+
+impl Hardware {
+    /// Copy a BIOS image in. Panics if it's larger than 16 KB.
+    pub fn load_bios(&mut self, image: &[u8]) {
+        assert!(image.len() <= BIOS_SIZE as usize, "BIOS is {} bytes; at most {BIOS_SIZE}", image.len());
+        self.bios[..image.len()].copy_from_slice(image);
+    }
+
+    /// Insert a cartridge ROM. Panics if it's larger than 32 MB.
+    pub fn load_rom(&mut self, image: Vec<u8>) {
+        assert!(image.len() <= MAX_ROM_SIZE as usize, "ROM is {} bytes; at most {MAX_ROM_SIZE}", image.len());
+        self.rom = image.into_boxed_slice();
+    }
+
+    /// The access path for every read. Halfword and word accesses are forced down to alignment;
+    /// rotating misaligned loads is the CPU's job.
+    fn read<T: Width>(&mut self, addr: u32, access: Access) -> Timed<T> {
+        let Some(m) = decode(addr) else {
+            return self.charge(T::from_u32(OPEN_BUS), 1);
+        };
+        let aligned = align::<T>(addr);
+        let offset = m.offset(aligned);
+        let value = match m.target {
+            Target::Bios => load(&self.bios, offset),
+            Target::Ewram => load(&self.ewram, offset),
+            Target::Iwram => load(&self.iwram, offset),
+            Target::Io => load(&self.io, offset),
+            Target::Palette => load(&self.palette, offset),
+            Target::Vram => load(&self.vram, vram_offset(offset)),
+            Target::Oam => load(&self.oam, offset),
+            Target::Rom { .. } => self.load_rom_value(offset),
+            // 8-bit bus: wider reads see the addressed byte repeated across the value.
+            Target::Save => T::from_u32(self.save[m.offset(addr) as usize] as u32 * 0x0101_0101),
+        };
+        let cycles = waitstates(m, aligned, T::SIZE, access, &self.waits);
+        self.charge(value, cycles)
+    }
+
+    /// The access path for every write. Forced down to alignment like reads.
+    fn write<T: Width>(&mut self, addr: u32, data: T, access: Access) -> Timed<()> {
+        let Some(m) = decode(addr) else {
+            return self.charge((), 1);
+        };
+        let aligned = align::<T>(addr);
+        let offset = m.offset(aligned);
+        match m.target {
+            Target::Bios | Target::Rom { .. } => {} // read-only
+            Target::Ewram => store(&mut self.ewram, offset, data),
+            Target::Iwram => store(&mut self.iwram, offset, data),
+            Target::Io => store(&mut self.io, offset, data),
+            Target::Palette => store_video(&mut self.palette, offset, data),
+            Target::Vram => {
+                let offset = vram_offset(offset);
+                if T::SIZE != Size::Byte || offset < VRAM_OBJ_START {
+                    store_video(&mut self.vram, offset, data);
+                }
+            }
+            // Byte writes to OAM are ignored.
+            Target::Oam if T::SIZE == Size::Byte => {}
+            Target::Oam => store(&mut self.oam, offset, data),
+            // 8-bit bus: wider writes store the byte lane the address selects. Unverified.
+            Target::Save => {
+                let lane = addr & (T::SIZE.bytes() - 1);
+                self.save[m.offset(addr) as usize] = (data.to_u32() >> (8 * lane)) as u8;
+            }
+        }
+        let cycles = waitstates(m, aligned, T::SIZE, access, &self.waits);
+        self.charge((), cycles)
+    }
+
+    /// ROM, or past the end of a smaller ROM, the value the cartridge bus floats to: each
+    /// halfword reads as its own offset / 2.
+    fn load_rom_value<T: Width>(&self, offset: u32) -> T {
+        if (offset + T::SIZE.bytes()) as usize <= self.rom.len() {
+            return load(&self.rom, offset);
+        }
+        let half = |offset: u32| (offset >> 1) & 0xFFFF;
+        T::from_u32(match T::SIZE {
+            Size::Word => half(offset) | half(offset + 2) << 16,
+            Size::Half | Size::Byte => half(offset) >> (8 * (offset & 1)),
+        })
+    }
+
+    /// Advance time by an access's cost and hand it back with the value.
+    fn charge<T>(&mut self, value: T, cycles: u32) -> Timed<T> {
+        self.scheduler.tick(cycles);
+        Timed { value, cycles }
+    }
+}
+
+impl Bus for Hardware {
+    fn read8(&mut self, addr: u32, access: Access) -> Timed<u8> {
+        self.read(addr, access)
+    }
+    fn read16(&mut self, addr: u32, access: Access) -> Timed<u16> {
+        self.read(addr, access)
+    }
+    fn read32(&mut self, addr: u32, access: Access) -> Timed<u32> {
+        self.read(addr, access)
+    }
+    fn write8(&mut self, addr: u32, data: u8, access: Access) -> Timed<()> {
+        self.write(addr, data, access)
+    }
+    fn write16(&mut self, addr: u32, data: u16, access: Access) -> Timed<()> {
+        self.write(addr, data, access)
+    }
+    fn write32(&mut self, addr: u32, data: u32, access: Access) -> Timed<()> {
+        self.write(addr, data, access)
+    }
+    fn internal_cycles(&mut self, cycles: u32) {
+        self.scheduler.tick(cycles);
+    }
+}
+
+fn align<T: Width>(addr: u32) -> u32 {
+    addr & !(T::SIZE.bytes() - 1)
+}
+
+/// VRAM's 128 KB period holds 96 KB: the last 32 KB mirrors the 32 KB before it.
+fn vram_offset(offset: u32) -> u32 {
+    if offset >= VRAM_SIZE { offset - 32 * KB } else { offset }
+}
+
+/// Little-endian load of a `T` at `offset`.
+fn load<T: Width>(memory: &[u8], offset: u32) -> T {
+    let bytes = &memory[offset as usize..][..T::SIZE.bytes() as usize];
+    T::from_u32(bytes.iter().rev().fold(0, |value, &b| value << 8 | b as u32))
+}
+
+/// Little-endian store of a `T` at `offset`.
+fn store<T: Width>(memory: &mut [u8], offset: u32, data: T) {
+    let bytes = &mut memory[offset as usize..][..T::SIZE.bytes() as usize];
+    for (i, b) in bytes.iter_mut().enumerate() {
+        *b = (data.to_u32() >> (8 * i)) as u8;
+    }
+}
+
+/// Store to palette RAM or VRAM, whose 16-bit bus can't write a single byte: a byte write
+/// lands in both bytes of its halfword.
+fn store_video<T: Width>(memory: &mut [u8], offset: u32, data: T) {
+    match T::SIZE {
+        Size::Byte => store(memory, offset & !1, data.to_u32() as u16 * 0x0101),
+        Size::Half | Size::Word => store(memory, offset, data),
+    }
+}
+
+#[cfg(test)]
+mod tests;
