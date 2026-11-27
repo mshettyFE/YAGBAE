@@ -8,6 +8,7 @@ mod exception;
 mod instruction;
 mod multiply;
 mod psr;
+mod psr_transfer;
 mod registers;
 mod shifter;
 #[cfg(test)]
@@ -66,8 +67,7 @@ impl CPU {
         if irq && !psr.irq_disabled {
             // The instruction in pipeline[0] hasn't run yet; it's where the handler returns to.
             let next_instruction = self.pc().wrapping_sub(2 * self.instruction_size());
-            self.enter_exception(Exception::Irq, next_instruction);
-            self.flush_pipeline(bus);
+            self.take_exception(bus, Exception::Irq, next_instruction);
             return;
         }
 
@@ -116,10 +116,19 @@ impl CPU {
             ArmInstruction::MultiplyLong { signed, accumulate, set_flags, rd_hi, rd_lo, rs, rm, .. } => {
                 self.execute_multiply_long(bus, signed, accumulate, set_flags, rd_hi, rd_lo, rs, rm)
             }
+            ArmInstruction::Mrs { psr, rd, .. } => self.execute_mrs(psr, rd),
+            ArmInstruction::Msr { psr, field_mask, operand, .. } => self.execute_msr(psr, field_mask, operand),
+            ArmInstruction::Swi { .. } => {
+                let this_instruction = self.pc().wrapping_sub(8);
+                self.take_exception(bus, Exception::Swi, this_instruction);
+            }
+            ArmInstruction::Undefined { .. } => {
+                let this_instruction = self.pc().wrapping_sub(8);
+                self.take_exception(bus, Exception::Undefined, this_instruction);
+            }
             ArmInstruction::BlockTransfer { load, pre_index, up, psr_or_user, writeback, rn, registers, .. } => {
                 self.execute_block_transfer(bus, load, pre_index, up, psr_or_user, writeback, rn, registers)
             }
-            other => todo!("execute {other:?}"),
         }
     }
 
@@ -146,6 +155,13 @@ impl CPU {
         } else {
             bus.read32(addr, access).value
         }
+    }
+
+    /// Take an exception: the entry sequence, then refill the pipeline from the vector.
+    /// `instruction_addr` is as for `enter_exception`.
+    fn take_exception<B: Bus>(&mut self, bus: &mut B, exception: Exception, instruction_addr: u32) {
+        self.enter_exception(exception, instruction_addr);
+        self.flush_pipeline(bus);
     }
 
     /// Enter an exception: the ARM7TDMI's mechanical entry sequence.

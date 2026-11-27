@@ -53,3 +53,9 @@ pub(super) fn signed_halfword_store(kind: HalfwordKind) {
 pub(super) fn writeback_to_pc() {
     strict_violation!("load/store writeback with Rn = PC (unpredictable on hardware)");
 }
+
+/// MSR trying to change the CPSR's T bit. The ARM manual says the T bit must only change
+/// through BX (or exception entry/return); the write to T is ignored.
+pub(super) fn msr_changes_thumb_bit() {
+    strict_violation!("MSR changing the CPSR T bit (unpredictable on hardware)");
+}

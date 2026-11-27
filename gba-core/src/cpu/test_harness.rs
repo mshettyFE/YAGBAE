@@ -34,3 +34,14 @@ pub fn bus_with_words(words: &[(u32, u32)]) -> TestBus {
     }
     bus
 }
+
+/// A test bus with ARM code placed at explicit addresses, for programs whose pieces must
+/// live at fixed places (exception vectors, handlers): `bus_with_code(&[(0x08, &[...]), ...])`.
+/// Run it with `run_arm_on(bus, &[], ...)`.
+pub fn bus_with_code(segments: &[(u32, &[u32])]) -> TestBus {
+    let mut bus = TestBus::new(TEST_MEMORY_SIZE);
+    for &(addr, code) in segments {
+        bus.load_arm(addr, code);
+    }
+    bus
+}

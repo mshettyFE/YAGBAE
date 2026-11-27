@@ -265,6 +265,26 @@ pub fn smlal(rd_lo: Reg, rd_hi: Reg, rm: Reg, rs: Reg) -> u32 {
     multiply_long(true, true, rd_lo, rd_hi, rm, rs)
 }
 
+/// MSR field mask bits: f = flags (bits 31–24), s, x, c = control (bits 7–0).
+pub const FIELD_F: u8 = 0b1000;
+pub const FIELD_S: u8 = 0b0100;
+pub const FIELD_X: u8 = 0b0010;
+pub const FIELD_C: u8 = 0b0001;
+
+/// `MRS Rd, CPSR/SPSR`
+pub fn mrs(rd: Reg, psr: PsrKind) -> u32 {
+    encode_arm(ArmInstruction::Mrs { cond: Condition::Al, psr, rd })
+}
+/// `MSR CPSR/SPSR_<fields>, Rm`, e.g. `msr(PsrKind::Cpsr, FIELD_F | FIELD_C, R2)`.
+pub fn msr(psr: PsrKind, field_mask: u8, rm: Reg) -> u32 {
+    encode_arm(ArmInstruction::Msr { cond: Condition::Al, psr, field_mask, operand: MsrOperand::Register(rm) })
+}
+/// `MSR CPSR/SPSR_<fields>, #value`. Panics if `value` isn't an encodable immediate.
+pub fn msr_imm(psr: PsrKind, field_mask: u8, value: u32) -> u32 {
+    let ShifterOperand::Immediate(imm) = imm(value) else { unreachable!() };
+    encode_arm(ArmInstruction::Msr { cond: Condition::Al, psr, field_mask, operand: MsrOperand::Immediate(imm) })
+}
+
 /// `SWP Rd, Rm, [Rn]`
 pub fn swp(rd: Reg, rm: Reg, rn: Reg) -> u32 {
     encode_arm(ArmInstruction::Swap { cond: Condition::Al, byte: false, rn, rd, rm })
@@ -326,6 +346,24 @@ pub fn t_nop() -> u16 {
 mod tests {
     use super::*;
     use Reg::*;
+
+    /// MRS/MSR helpers. Expected opcodes from `arm-none-eabi-as -mcpu=arm7tdmi`.
+    #[test]
+    fn psr_transfer_helpers_match_the_assembler() {
+        use PsrKind::*;
+        let cases: [(u32, u32, &str); 7] = [
+            (mrs(R0, Cpsr), 0xE10F_0000, "mrs r0, cpsr"),
+            (mrs(R1, Spsr), 0xE14F_1000, "mrs r1, spsr"),
+            (msr(Cpsr, FIELD_F | FIELD_C, R2), 0xE129_F002, "msr cpsr_fc, r2"),
+            (msr(Spsr, FIELD_F, R3), 0xE168_F003, "msr spsr_f, r3"),
+            (msr_imm(Cpsr, FIELD_F, 0xF000_0000), 0xE328_F20F, "msr cpsr_f, #0xF0000000"),
+            (msr_imm(Cpsr, FIELD_C, 0x1F), 0xE321_F01F, "msr cpsr_c, #0x1F"),
+            (msr(Spsr, FIELD_F | FIELD_S | FIELD_X | FIELD_C, R4), 0xE16F_F004, "msr spsr_fsxc, r4"),
+        ];
+        for (got, expected, asm) in cases {
+            assert_eq!(got, expected, "{asm}: got {got:#010x}, assembler gives {expected:#010x}");
+        }
+    }
 
     /// Multiply helpers. Expected opcodes from `arm-none-eabi-as -mcpu=arm7tdmi`.
     #[test]
