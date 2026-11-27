@@ -1,5 +1,6 @@
 mod alu;
 mod condition;
+mod data_processing;
 mod decoder;
 mod exception;
 mod instruction;
@@ -9,11 +10,15 @@ mod shifter;
 #[cfg(test)]
 mod test_asm;
 #[cfg(test)]
+mod test_harness;
+#[cfg(test)]
 mod thumb_arm_equivalence;
 mod unpredictable;
 
 use crate::bus::{Bus, Access};
+use decoder::decode_arm;
 use exception::Exception;
+use instruction::ArmInstruction;
 use psr::Psr;
 use registers::{Mode, Reg, RegisterAccess, RegisterFile};
 
@@ -80,8 +85,33 @@ impl CPU {
 
     /// Decode and execute one opcode (ARM or THUMB according to `thumb`).
     fn execute<B: Bus>(&mut self, bus: &mut B, opcode: u32, thumb: bool) {
-        let _ = (bus, opcode, thumb);
-        todo!("check condition, decode, execute")
+        if thumb {
+            todo!("THUMB execution: {opcode:#06x}");
+        }
+        let instruction = decode_arm(opcode);
+        // A failing condition does nothing beyond the fetch `step` already made.
+        if !self.status_register().flags.satisfies(instruction.cond()) {
+            return;
+        }
+        match instruction {
+            ArmInstruction::DataProcessing { op, set_flags, rn, rd, operand2, .. } => {
+                self.execute_data_processing(bus, op, set_flags, rn, rd, operand2)
+            }
+            other => todo!("execute {other:?}"),
+        }
+    }
+
+    /// A general-purpose register in the current mode's bank. PC reads as the next fetch
+    /// address (this instruction + 8 / + 4).
+    fn read_reg(&self, reg: Reg) -> u32 {
+        self.registers.read(reg, self.mode())
+    }
+
+    /// Write a general-purpose register in the current mode's bank. Writing PC does not flush
+    /// the pipeline by itself; callers do that.
+    fn write_reg(&mut self, reg: Reg, value: u32) {
+        let mode = self.mode();
+        self.registers.write(reg, mode, value);
     }
 
     /// Read one instruction at `addr` (a word in ARM state, a halfword in THUMB), using and
@@ -295,13 +325,38 @@ mod tests {
         );
     }
 
-    /// A masked IRQ is ignored; reset leaves IRQs masked.
+    /// A masked IRQ is ignored (reset leaves IRQs masked): the instruction executes instead.
     #[test]
-    #[should_panic(expected = "check condition, decode, execute")]
     fn step_ignores_masked_irq() {
         let mut bus = TestBus::new(0x1000);
+        bus.load_arm(0, &[mov(Reg::R0, imm(7))]);
         let mut cpu = CPU::default();
         cpu.reset(&mut bus);
-        cpu.step(&mut bus, true); // reaches execute, which is still a stub
+        cpu.step(&mut bus, true);
+        assert_eq!(cpu.mode(), Mode::SVC);
+        assert_eq!(cpu.read_reg(Reg::R0), 7);
+    }
+
+    /// The normal path of `step`: execute pipeline[0], fetch one instruction sequentially at
+    /// PC, advance PC by 4.
+    #[test]
+    fn step_fetches_and_advances() {
+        let mut bus = TestBus::new(0x1000);
+        bus.load_arm(0, &[nop(), nop(), nop(), nop()]);
+        let mut cpu = CPU::default();
+        cpu.reset(&mut bus);
+        bus.transactions.clear();
+
+        cpu.step(&mut bus, false);
+        assert_eq!(cpu.pc(), 12);
+        cpu.step(&mut bus, false);
+        assert_eq!(cpu.pc(), 16);
+        assert_eq!(
+            bus.transactions,
+            [
+                fetch_read(8, Width::Word, Access::Seq, nop()),
+                fetch_read(12, Width::Word, Access::Seq, nop()),
+            ]
+        );
     }
 }

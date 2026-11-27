@@ -104,6 +104,9 @@ pub fn sub(rd: Reg, rn: Reg, operand2: ShifterOperand) -> u32 {
 pub fn subs(rd: Reg, rn: Reg, operand2: ShifterOperand) -> u32 {
     data_processing(AluOp::Sub, true, rd, rn, operand2)
 }
+pub fn rsb(rd: Reg, rn: Reg, operand2: ShifterOperand) -> u32 {
+    data_processing(AluOp::Rsb, false, rd, rn, operand2)
+}
 pub fn and(rd: Reg, rn: Reg, operand2: ShifterOperand) -> u32 {
     data_processing(AluOp::And, false, rd, rn, operand2)
 }
@@ -194,7 +197,7 @@ mod tests {
     /// Expected opcodes are `arm-none-eabi-as -mcpu=arm7tdmi` output for the assembly shown.
     #[test]
     fn arm_helpers_match_the_assembler() {
-        let cases: [(u32, u32, &str); 20] = [
+        let cases: [(u32, u32, &str); 21] = [
             (mov(R0, imm(1)), 0xE3A0_0001, "mov r0, #1"),
             (movs(R3, lsl(R4, 2)), 0xE1B0_3104, "movs r3, r4, lsl #2"),
             (mvn(R1, imm(0)), 0xE3E0_1000, "mvn r1, #0"),
@@ -202,6 +205,7 @@ mod tests {
             (adds(R2, R0, reg(R1)), 0xE090_2001, "adds r2, r0, r1"),
             (sub(SP, SP, imm(0x100)), 0xE24D_DC01, "sub sp, sp, #0x100"),
             (subs(R5, R5, imm(1)), 0xE255_5001, "subs r5, r5, #1"),
+            (rsb(R0, R1, reg(R2)), 0xE061_0002, "rsb r0, r1, r2"),
             (cmp(R0, imm(0xFF00_0000)), 0xE350_04FF, "cmp r0, #0xFF000000"),
             (and(R6, R7, lsr(R8, 3)), 0xE007_61A8, "and r6, r7, r8, lsr #3"),
             (orr(R9, R10, shifted_by(R11, ShiftType::Asr, R12)), 0xE18A_9C5B, "orr r9, r10, r11, asr r12"),
