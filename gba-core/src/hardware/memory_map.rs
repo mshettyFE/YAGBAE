@@ -57,6 +57,30 @@ pub struct Mapping {
     pub target: Target,
 }
 
+impl Mapping {
+    /// Whether `addr` falls in this entry's range (`start` inclusive, `end` exclusive).
+    pub const fn contains(&self, addr: u32) -> bool {
+        self.start <= addr && addr < self.end
+    }
+
+    /// The device offset `addr` reaches, with mirroring applied. `addr` must be in range.
+    pub const fn offset(&self, addr: u32) -> u32 {
+        debug_assert!(self.contains(addr));
+        (addr - self.start) % self.period
+    }
+
+    /// How many bus accesses an access of `bytes` (1, 2 or 4) takes on this device's bus.
+    /// A 32-bit access to a 16-bit device is split into two halfword accesses. An 8-bit device
+    /// takes one access whatever the width.
+    pub const fn accesses(&self, bytes: u32) -> u32 {
+        debug_assert!(matches!(bytes, 1 | 2 | 4));
+        match self.bus_width {
+            BusWidth::Bits16 if bytes == 4 => 2,
+            _ => 1,
+        }
+    }
+}
+
 const KB: u32 = 1024;
 const MB: u32 = 1024 * KB;
 
@@ -107,6 +131,50 @@ mod tests {
             let first_block = m.start >> 24;
             let last_block = (m.end - 1) >> 24;
             assert!(last_block - first_block < blocks, "{} spans blocks {first_block:#x}..={last_block:#x}", m.name);
+        }
+    }
+
+    fn mapping(name: &str) -> &'static Mapping {
+        GBA_MEMORY_MAP.iter().find(|m| m.name == name).unwrap_or_else(|| panic!("no mapping {name}"))
+    }
+
+    #[test]
+    fn contains_is_start_inclusive_end_exclusive() {
+        let bios = mapping("BIOS");
+        assert!(bios.contains(0x0000_0000));
+        assert!(bios.contains(0x0000_3FFF));
+        assert!(!bios.contains(0x0000_4000), "BIOS ends at 16 KB; the rest of the block is unmapped");
+        let save = mapping("Save");
+        assert!(save.contains(0x0FFF_FFFF), "the last mapped byte");
+        assert!(!save.contains(0x1000_0000));
+    }
+
+    #[test]
+    fn offsets_apply_mirroring() {
+        let cases = [
+            ("EWRAM", 0x0200_1234, 0x1234),
+            ("EWRAM", 0x0204_1234, 0x1234),     // one 256 KB mirror up
+            ("IWRAM", 0x03FF_FFFC, 0x7FFC),     // last word of the block: last word of IWRAM
+            ("Palette", 0x0500_0400, 0x000),    // 1 KB mirror
+            ("VRAM", 0x0602_0004, 0x0004),      // 128 KB mirror
+            ("VRAM", 0x0601_8000, 0x1_8000),    // the fold to 0x10000 is the VRAM handler's job
+            ("OAM", 0x07FF_FFFF, 0x3FF),
+            ("ROM (wait state 1)", 0x0A00_1234, 0x1234), // each window starts at ROM offset 0
+            ("Save", 0x0E01_0005, 0x0005),      // 64 KB mirror
+            ("IO", 0x0400_0130, 0x130),
+        ];
+        for (name, addr, offset) in cases {
+            assert_eq!(mapping(name).offset(addr), offset, "{name} at {addr:#010x}");
+        }
+    }
+
+    #[test]
+    fn accesses_depend_on_bus_width() {
+        // (region, accesses for 1, 2 and 4 bytes)
+        let cases = [("IWRAM", [1, 1, 1]), ("EWRAM", [1, 1, 2]), ("ROM (wait state 0)", [1, 1, 2]), ("Save", [1, 1, 1])];
+        for (name, expected) in cases {
+            let m = mapping(name);
+            assert_eq!([m.accesses(1), m.accesses(2), m.accesses(4)], expected, "{name}");
         }
     }
 }
