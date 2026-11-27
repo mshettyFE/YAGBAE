@@ -8,3 +8,7 @@ edition.workspace = true
 [features]
 # Panic on guest behavior that is unpredictable on hardware (e.g. SPSR access in User/System mode).
 strict = []
+
+[dev-dependencies]
+rand = "0.10.4"
+rand_chacha = "0.10.0"

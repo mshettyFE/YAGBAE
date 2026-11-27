@@ -2,6 +2,7 @@
 //! checks from the manual.
 
 use super::*;
+use crate::cpu::test_rng::{seeded, Rng};
 use AluOp::*;
 
 const OPS: [AluOp; 16] = [And, Eor, Sub, Rsb, Add, Adc, Sbc, Rsc, Tst, Teq, Cmp, Cmn, Orr, Mov, Bic, Mvn];
@@ -74,15 +75,9 @@ fn boundary_values_match_reference() {
 
 #[test]
 fn random_values_match_reference() {
-    let mut x: u32 = 0xA1B2_C3D4;
-    let mut next = || {
-        x ^= x << 13;
-        x ^= x >> 17;
-        x ^= x << 5;
-        x
-    };
+    let mut rng = seeded(0xA1B2_C3D4);
     for _ in 0..100_000 {
-        let (a, b, bits) = (next(), next(), next());
+        let (a, b, bits) = (rng.next_u32(), rng.next_u32(), rng.next_u32());
         let flags = Flags { n: bits & 1 != 0, z: bits & 2 != 0, c: bits & 4 != 0, v: bits & 8 != 0 };
         for op in OPS {
             check(op, a, b, bits & 16 != 0, flags);

@@ -18,6 +18,8 @@ mod test_asm;
 #[cfg(test)]
 mod test_harness;
 #[cfg(test)]
+mod test_rng;
+#[cfg(test)]
 mod thumb_arm_equivalence;
 mod thumb;
 mod transfer;

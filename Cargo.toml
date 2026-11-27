@@ -11,3 +11,12 @@ gba-core = { path = "gba-core" }
 
 [profile.release]
 lto = "thin"
+
+# Test-only random number generation is slow unoptimized; optimize just these dependencies in
+# dev/test builds (our own code stays at opt-level 0 for debugging).
+[profile.dev.package.rand_chacha]
+opt-level = 3
+[profile.dev.package.rand_core]
+opt-level = 3
+[profile.dev.package.rand]
+opt-level = 3

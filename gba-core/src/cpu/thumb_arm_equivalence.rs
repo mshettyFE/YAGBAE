@@ -15,6 +15,7 @@ use super::instruction::*;
 use super::registers::{Mode, Reg, RegisterAccess};
 use super::test_asm::{imm, nop, reg, shifted_by, t_nop};
 use super::CPU;
+use super::test_rng::{rng_for, Rng, RngExt};
 use crate::bus::test_bus::{TestBus, Transaction};
 
 /// The ARM equivalent of a THUMB instruction, and whether the C flag is meaningless
@@ -263,12 +264,7 @@ const MEMORY_SIZE: usize = 0x400;
 /// Where the instruction under test (and the pipeline's prefetches after it) live.
 const CODE: std::ops::Range<u32> = 0x200..0x210;
 
-fn xorshift(state: &mut u32) -> u32 {
-    *state ^= *state << 13;
-    *state ^= *state >> 17;
-    *state ^= *state << 5;
-    *state
-}
+const SEED: u64 = 0x5EED_1234;
 
 /// Starting state shared by both runs: R0–R14, NZCV, and memory contents.
 struct Start {
@@ -278,11 +274,13 @@ struct Start {
 }
 
 impl Start {
-    fn random(rng: &mut u32) -> Start {
+    fn random(rng: &mut impl Rng) -> Start {
+        let mut memory = vec![0; MEMORY_SIZE];
+        rng.fill_bytes(&mut memory);
         Start {
-            registers: std::array::from_fn(|_| xorshift(rng)),
-            flags: std::array::from_fn(|_| xorshift(rng) & 1 != 0),
-            memory: (0..MEMORY_SIZE).map(|_| xorshift(rng) as u8).collect(),
+            registers: std::array::from_fn(|_| rng.next_u32()),
+            flags: std::array::from_fn(|_| rng.random()),
+            memory,
         }
     }
 }
@@ -349,12 +347,12 @@ fn run(start: &Start, thumb: bool, program: &[u32]) -> Option<Outcome> {
 /// Every THUMB opcode with an ARM equivalent, from two random starting states each.
 #[test]
 fn thumb_matches_arm_equivalent() {
-    let mut rng = 0x5EED_1234;
     let mut compared = 0;
     for opcode in 0..=u16::MAX {
         let Some((arm, carry_meaningless)) = arm_equivalent(decode_thumb(opcode)) else { continue };
-        for _ in 0..2 {
-            let start = Start::random(&mut rng);
+        for state in 0..2u64 {
+            // Each (opcode, state) case has its own stream, so any case can be rerun alone.
+            let start = Start::random(&mut rng_for(SEED, (opcode as u64) << 1 | state));
             let thumb_run = run(&start, true, &[opcode as u32, t_nop() as u32, t_nop() as u32]);
             let arm_run = run(&start, false, &[arm, nop(), nop()]);
             let (Some(mut thumb_run), Some(mut arm_run)) = (thumb_run, arm_run) else { continue };

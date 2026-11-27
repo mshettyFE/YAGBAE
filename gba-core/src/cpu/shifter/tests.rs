@@ -2,6 +2,7 @@
 //! amount against a naive reference.
 
 use super::*;
+use crate::cpu::test_rng::{seeded, Rng};
 use ShiftType::*;
 
 // ---------------------------------------------------------------------------------------------
@@ -48,13 +49,8 @@ fn reference_immediate(shift: ShiftType, value: u32, amount: u8, carry: bool) ->
 /// Interesting values plus pseudo-random ones.
 fn test_values() -> Vec<u32> {
     let mut values = vec![0, 1, 2, 0x7FFF_FFFF, 0x8000_0000, 0x8000_0001, 0xFFFF_FFFF, 0xAAAA_AAAA, 0x5555_5555];
-    let mut x: u32 = 0xC0FF_EE11;
-    for _ in 0..64 {
-        x ^= x << 13;
-        x ^= x >> 17;
-        x ^= x << 5;
-        values.push(x);
-    }
+    let mut rng = seeded(0xC0FF_EE11);
+    values.extend((0..64).map(|_| rng.next_u32()));
     values
 }
 

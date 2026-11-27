@@ -55,13 +55,7 @@ fn register_fields() {
 
 use crate::cpu::instruction::{ArmInstruction, ThumbInstruction};
 
-/// Deterministic xorshift32, so a failing opcode is reproducible.
-fn xorshift(state: &mut u32) -> u32 {
-    *state ^= *state << 13;
-    *state ^= *state >> 17;
-    *state ^= *state << 5;
-    *state
-}
+use crate::cpu::test_rng::{seeded, Rng};
 
 /// Whether `op` is in the ARM data-processing class rather than one of the classes that
 /// share its encoding space (bits 27–26 = 00).
@@ -82,13 +76,13 @@ fn is_arm_data_processing(op: u32) -> bool {
 /// (condition, registers, immediates, shift amounts).
 #[test]
 fn arm_data_processing_roundtrip() {
-    let mut rng = 0xCAFE_F00D;
+    let mut rng = seeded(0xCAFE_F00D);
     let mut tested = 0;
     for class_bits in 0..(1u32 << 10) {
         let high = bits(class_bits, 9, 4); // -> bits 25–20
         let low = bits(class_bits, 3, 0); // -> bits 7–4
         for _ in 0..256 {
-            let random = xorshift(&mut rng) & 0xF00F_FF0F; // keep bits 27–20 and 7–4 clear
+            let random = rng.next_u32() & 0xF00F_FF0F; // keep bits 27–20 and 7–4 clear
             let op = random | (high << 20) | (low << 4);
             if !is_arm_data_processing(op) {
                 continue;
@@ -143,10 +137,10 @@ fn thumb_roundtrip_exhaustive() {
 /// decode, so only decode -> encode -> decode is required to be unchanged.
 #[test]
 fn arm_roundtrip_every_class() {
-    let mut rng = 0x1234_5678;
+    let mut rng = seeded(0x1234_5678);
     for class_bits in 0..(1u32 << 12) {
         for _ in 0..64 {
-            let random = xorshift(&mut rng) & 0xF00F_FF0F;
+            let random = rng.next_u32() & 0xF00F_FF0F;
             let op = random | (bits(class_bits, 11, 4) << 20) | (bits(class_bits, 3, 0) << 4);
             let instr = decode_arm(op);
             assert_eq!(decode_arm(encode_arm(instr)), instr, "{op:#010x} decoded as {instr:?}");

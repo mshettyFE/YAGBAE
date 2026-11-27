@@ -16,16 +16,18 @@
 #![cfg(not(feature = "strict"))]
 
 use super::psr::Psr;
+use super::test_rng::{rng_for, Rng, RngExt};
 use super::registers::{Mode, Reg, RegisterAccess};
 use super::CPU;
 use crate::bus::test_bus::{TestBus, Transaction, Width};
 use crate::bus::Access;
 
 const MEMORY_SIZE: usize = 0x1000;
-/// Runs in a normal `cargo test`. For a longer burn-in, override with environment variables:
-/// `SANITY_RUNS=1000000 SANITY_SEED=42 cargo test --release -p gba-core sanity`.
-const DEFAULT_RUNS: usize = 2_000;
-const DEFAULT_SEED: u32 = 0xDEC0_DE01;
+/// Runs in a normal `cargo test`. Override with environment variables:
+/// - longer burn-in: `SANITY_RUNS=1000000 SANITY_SEED=42 cargo test --release -p gba-core sanity`
+/// - replay one failing run: `SANITY_SEED=42 SANITY_RUN=2014 cargo test -p gba-core sanity`
+const DEFAULT_RUNS: u64 = 2_000;
+const DEFAULT_SEED: u64 = 0xDEC0_DE01;
 
 fn env_or<T: std::str::FromStr>(name: &str, default: T) -> T {
     std::env::var(name).ok().and_then(|v| v.parse().ok()).unwrap_or(default)
@@ -35,39 +37,29 @@ const STEPS_PER_RUN: usize = 20;
 const MODES: [Mode; 7] = [Mode::USR, Mode::FIQ, Mode::IRQ, Mode::SVC, Mode::ABT, Mode::UND, Mode::SYS];
 const EXCEPTION_MODES: [Mode; 5] = [Mode::FIQ, Mode::IRQ, Mode::SVC, Mode::ABT, Mode::UND];
 
-struct Rng(u32);
-
-impl Rng {
-    fn next(&mut self) -> u32 {
-        self.0 ^= self.0 << 13;
-        self.0 ^= self.0 >> 17;
-        self.0 ^= self.0 << 5;
-        self.0
-    }
-}
-
 /// A random start: random memory, random registers in every bank, random
 /// SPSRs, flags, mode, ARM/THUMB state and PC. Returns the CPU with its pipeline filled.
-fn random_start(rng: &mut Rng) -> (CPU, TestBus) {
+fn random_start(rng: &mut impl Rng) -> (CPU, TestBus) {
     let mut bus = TestBus::new(MEMORY_SIZE);
-    let memory: Vec<u8> = (0..MEMORY_SIZE).map(|_| rng.next() as u8).collect();
+    let mut memory = vec![0; MEMORY_SIZE];
+    rng.fill_bytes(&mut memory);
     bus.load(0, &memory);
 
     let mut cpu = CPU::default();
     for mode in MODES {
         for i in 0..15 {
-            cpu.registers.write(Reg::from_index(i), mode, rng.next());
+            cpu.registers.write(Reg::from_index(i), mode, rng.next_u32());
         }
     }
     for mode in EXCEPTION_MODES {
-        cpu.registers.set_spsr(mode, rng.next());
+        cpu.registers.set_spsr(mode, rng.next_u32());
     }
 
-    let mut psr = Psr::from_bits(rng.next(), Mode::USR); // random flags and masks
-    psr.mode = MODES[rng.next() as usize % MODES.len()];
-    psr.thumb = rng.next() & 1 != 0;
+    let mut psr = Psr::from_bits(rng.next_u32(), Mode::USR); // random flags and masks
+    psr.mode = MODES[rng.random_range(0..MODES.len())];
+    psr.thumb = rng.random();
     cpu.set_status_register(psr);
-    cpu.set_pc(rng.next());
+    cpu.set_pc(rng.next_u32());
     cpu.flush_pipeline(&mut bus);
     (cpu, bus)
 }
@@ -152,14 +144,16 @@ fn step_and_check(cpu: &mut CPU, bus: &mut TestBus, context: &str) {
 
 #[test]
 fn invariants_hold_for_random_instructions() {
-    let runs = env_or("SANITY_RUNS", DEFAULT_RUNS);
     let seed = env_or("SANITY_SEED", DEFAULT_SEED);
-    assert!(seed != 0, "xorshift needs a nonzero seed");
-    let mut rng = Rng(seed);
-    for run in 0..runs {
-        let (mut cpu, mut bus) = random_start(&mut rng);
+    // Each run has its own stream, so one run can be replayed without the others.
+    let runs = match std::env::var("SANITY_RUN").ok().and_then(|v| v.parse::<u64>().ok()) {
+        Some(run) => run..run + 1,
+        None => 0..env_or("SANITY_RUNS", DEFAULT_RUNS),
+    };
+    for run in runs {
+        let (mut cpu, mut bus) = random_start(&mut rng_for(seed, run));
         for step in 0..STEPS_PER_RUN {
-            step_and_check(&mut cpu, &mut bus, &format!("seed {seed:#x}, run {run}, step {step}"));
+            step_and_check(&mut cpu, &mut bus, &format!("SANITY_SEED={seed} SANITY_RUN={run}, step {step}"));
         }
     }
 }

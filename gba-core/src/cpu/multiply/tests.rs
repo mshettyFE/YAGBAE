@@ -6,14 +6,8 @@ use crate::bus::test_bus::Transaction;
 use crate::cpu::registers::Reg::*;
 use crate::cpu::test_asm::*;
 use crate::cpu::test_harness::run_arm;
+use crate::cpu::test_rng::{seeded, Rng};
 use crate::cpu::CPU;
-
-fn xorshift(x: &mut u32) -> u32 {
-    *x ^= *x << 13;
-    *x ^= *x >> 17;
-    *x ^= *x << 5;
-    *x
-}
 
 // ---------------------------------------------------------------------------------------------
 // Cycle counts
@@ -47,8 +41,8 @@ fn boundary_patterns() -> Vec<u32> {
 
 /// `count` deterministic pseudo-random values (same sequence every run).
 fn random_values(count: usize) -> Vec<u32> {
-    let mut x = 0x1357_9BDF;
-    (0..count).map(|_| xorshift(&mut x)).collect()
+    let mut rng = seeded(0x1357_9BDF);
+    (0..count).map(|_| rng.next_u32()).collect()
 }
 
 #[test]
@@ -94,13 +88,13 @@ fn run_multiply(program: u32, a: u32, b: u32, acc_lo: u32, acc_hi: u32) -> CPU {
 
 #[test]
 fn results_match_128_bit_arithmetic() {
-    let mut x = 0x2468_ACE0;
+    let mut rng = seeded(0x2468_ACE0);
     let edges = [0, 1, 2, 0x7FFF_FFFF, 0x8000_0000, 0xFFFF_FFFF];
     let mut inputs: Vec<(u32, u32)> = edges.iter().flat_map(|&a| edges.iter().map(move |&b| (a, b))).collect();
-    inputs.extend((0..300).map(|_| (xorshift(&mut x), xorshift(&mut x))));
+    inputs.extend((0..300).map(|_| (rng.next_u32(), rng.next_u32())));
 
     for (a, b) in inputs {
-        let (lo, hi) = (xorshift(&mut x), xorshift(&mut x));
+        let (lo, hi) = (rng.next_u32(), rng.next_u32());
         let acc = ((hi as u128) << 32) | lo as u128;
         let signed = |v: u32| v as i32 as i128;
         let split = |v: u128| (v as u32, (v >> 32) as u32);
