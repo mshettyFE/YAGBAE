@@ -3,6 +3,8 @@ mod exception;
 mod instruction;
 mod psr;
 mod registers;
+#[cfg(test)]
+mod test_asm;
 mod unpredictable;
 
 use crate::bus::{Bus, Access};
