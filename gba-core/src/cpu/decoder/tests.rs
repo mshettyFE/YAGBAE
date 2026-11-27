@@ -55,7 +55,7 @@ fn register_fields() {
 
 use crate::cpu::instruction::{ArmInstruction, ThumbInstruction};
 
-use crate::cpu::test_rng::{seeded, Rng};
+use crate::test_rng::{seeded, Rng};
 
 /// Whether `op` is in the ARM data-processing class rather than one of the classes that
 /// share its encoding space (bits 27–26 = 00).

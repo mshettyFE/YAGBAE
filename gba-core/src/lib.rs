@@ -6,3 +6,5 @@ pub const SCREEN_HEIGHT: usize = 160;
 pub mod bus;
 mod hardware;
 mod cpu;
+#[cfg(test)]
+mod test_rng;

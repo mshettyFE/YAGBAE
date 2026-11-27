@@ -1,4 +1,4 @@
-//! The random number source for all CPU tests.
+//! The random number source for all tests.
 //!
 //! `rng_for(seed, run)` gives a generator that depends only on `(seed, run)`: each run gets its
 //! own independent ChaCha8 stream, so a run can be replayed on its own, runs can execute in any

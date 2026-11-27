@@ -15,7 +15,7 @@ use super::instruction::*;
 use super::registers::{Mode, Reg, RegisterAccess};
 use super::test_asm::{imm, nop, reg, shifted_by, t_nop};
 use super::CPU;
-use super::test_rng::{rng_for, Rng, RngExt};
+use crate::test_rng::{rng_for, Rng, RngExt};
 use crate::bus::test_bus::{TestBus, Transaction};
 
 /// The ARM equivalent of a THUMB instruction, and whether the C flag is meaningless

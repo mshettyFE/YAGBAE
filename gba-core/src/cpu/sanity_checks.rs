@@ -30,7 +30,7 @@
 
 use super::decoder::{decode_arm, decode_thumb};
 use super::psr::Psr;
-use super::test_rng::{rng_for, Rng, RngExt};
+use crate::test_rng::{rng_for, Rng, RngExt};
 use super::registers::{Mode, Reg, RegisterAccess};
 use super::CPU;
 use crate::bus::test_bus::{TestBus, Transaction};

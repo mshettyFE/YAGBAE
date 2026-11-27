@@ -2,7 +2,7 @@
 //! amount against a naive reference.
 
 use super::*;
-use crate::cpu::test_rng::{seeded, Rng};
+use crate::test_rng::{seeded, Rng};
 use ShiftType::*;
 
 // ---------------------------------------------------------------------------------------------

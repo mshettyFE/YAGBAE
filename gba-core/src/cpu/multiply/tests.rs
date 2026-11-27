@@ -6,7 +6,7 @@ use crate::bus::test_bus::Transaction;
 use crate::cpu::registers::Reg::*;
 use crate::cpu::test_asm::*;
 use crate::cpu::test_harness::run_arm;
-use crate::cpu::test_rng::{seeded, Rng};
+use crate::test_rng::{seeded, Rng};
 use crate::cpu::CPU;
 
 // ---------------------------------------------------------------------------------------------
