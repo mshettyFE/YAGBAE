@@ -1,0 +1,49 @@
+//! The contract for devices that produce events: things happen to them at times no bus access
+//! or other event caused (the PPU's scanlines, timer overflows, the sound sequencer). Devices
+//! that only react (interrupts, wait states, DMA) don't implement it. See `design/scheduler.md`,
+//! "Producers and consumers".
+//!
+//! The trait's shape enforces the scheduler's rules:
+//! - Both filling modes exist for every producer: `schedule_next` (scheduling, the real mode)
+//!   and `poll` (polling, the reference it's checked against).
+//! - Handlers can't schedule: `on_event` gets the consumers it may signal, not the scheduler. If
+//!   a handler scheduled its own next occurrence, polling mode would run that prediction too,
+//!   and the equivalence test would compare the prediction with itself.
+
+use super::interrupts::Interrupts;
+use super::scheduler::{Event, Scheduler};
+
+/// A device with time-driven state.
+pub trait Clocked {
+    /// This device's events. The scheduler's `Event` wraps one variant per device.
+    type Event: Copy + Into<Event>;
+
+    /// Power-on, scheduling mode: seed the first events.
+    fn start(&mut self, scheduler: &mut Scheduler);
+
+    /// The effects of `event` (set flags, request interrupts, trigger DMA). Shared by both
+    /// modes. No scheduler access.
+    fn on_event(&mut self, event: Self::Event, signals: &mut Signals);
+
+    /// Scheduling mode, after `event` (due at `at`) has been handled: schedule what follows,
+    /// computed from `at` rather than `now` so late handling never drifts.
+    fn schedule_next(&mut self, event: Self::Event, at: u64, scheduler: &mut Scheduler);
+
+    /// Polling mode, once per cycle: advance the device's counters by one cycle and push the
+    /// events whose condition hits now, stamped `scheduler.now`.
+    fn poll(&mut self, scheduler: &mut Scheduler);
+}
+
+/// What an event handler may signal: the consumers. `Hardware` builds it by splitting borrows
+/// of its own fields.
+pub struct Signals<'a> {
+    pub interrupts: &'a mut Interrupts,
+    // Later: DMA triggers, sound FIFOs.
+}
+
+/// Handle one event in scheduling mode: the device's effects, then its prediction of what
+/// follows.
+pub fn dispatch<D: Clocked>(device: &mut D, event: D::Event, at: u64, signals: &mut Signals, scheduler: &mut Scheduler) {
+    device.on_event(event, signals);
+    device.schedule_next(event, at, scheduler);
+}

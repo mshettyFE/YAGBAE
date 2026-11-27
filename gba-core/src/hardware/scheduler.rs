@@ -5,17 +5,30 @@
 //! reference). Either way, `Hardware` pops due events at
 //! the sync points and hands them to the owning device. See `design/scheduler.md`.
 
-/// Work a device has to do at a given time.
+/// Work a device has to do at a given time: one variant per producing device (see
+/// `clocked.rs`), wrapping that device's own events.
 ///
-///NOTE: If events happen at same time step, the declaration order if Event 
-///breaks the tie
-
+///NOTE: If events happen at same time step, the declaration order of Event
+///breaks the tie: by device first (the order of the variants here), then by the device's own
+///event (the order of its variants).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Event {
+    Ppu(PpuEvent),
+}
+
+/// The PPU's events. TODO: moves to `ppu.rs` with the PPU.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum PpuEvent {
     /// The PPU reaches dot 960 of a line.
     HBlankStart,
     /// The PPU reaches the end of a line (dot 1232).
     LineEnd,
+}
+
+impl From<PpuEvent> for Event {
+    fn from(event: PpuEvent) -> Event {
+        Event::Ppu(event)
+    }
 }
 
 #[derive(Debug, Default)]

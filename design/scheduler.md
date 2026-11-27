@@ -34,7 +34,8 @@ for validation). Consuming the queue is the same code either way.
 ```
 
 ```rust
-enum Event { HBlankStart, LineEnd /* later: TimerOverflow(n), ... */ }
+enum Event { Ppu(PpuEvent) /* later: Timer(TimerEvent), Apu(ApuEvent), Serial(...) */ }
+enum PpuEvent { HBlankStart, LineEnd }
 
 struct Scheduler {
     now: u64,
@@ -49,7 +50,8 @@ struct Scheduler {
     time, then Event declaration order breaks tie
 - `Hardware::run_due_events()` pops and dispatches with a `match` on `Event`, calling the
   owning device's `on_event`.
-- **Handlers vs producers.** A timed device splits into:
+- **Handlers vs producers.** A timed device (a `Clocked` implementor, see "Producers and
+  consumers" below) splits into:
     - `on_event(event)`: the effects (set a flag, request an IRQ, trigger DMA). Shared by
       both modes. Never schedules anything itself.
     - `schedule_next(event, at)`: scheduling-mode producer, called after the handler;
@@ -104,6 +106,86 @@ Nothing else fills it; ordinary memory accesses only advance `now`.
 
 Identical in both: popped at the same sync points, same `(time, rank)` ordering, same
 `run_due_events` dispatch, same `on_event` handlers.
+
+## Producers and consumers
+
+Which devices touch the scheduler. The test: **does something happen to the device at a time
+that no bus access and no other event caused?** If so it must predict that time: a
+**producer**, which schedules events. If everything it does reacts to a register write or
+another device's event, it's a **consumer**: it implements effects and never touches the
+queue.
+
+Producers:
+
+| Device | Events | Kind |
+|---|---|---|
+| PPU | `HBlankStart`, `LineEnd` (VBlank, VCount fall out of `LineEnd`) | periodic, from power-on |
+| Timers 0–3 | overflow | one-shot from register writes (start/reload schedules, stop cancels); a running timer reschedules on overflow-reload |
+| Sound (APU) | frame sequencer (512 Hz: length, envelope, sweep); sample output at the mix rate | periodic, while sound is enabled |
+| Serial | transfer done | one-shot, from the `SIOCNT` start bit |
+
+- **Periodic** producers reschedule themselves in `schedule_next`, from the due time.
+- **Register-driven one-shots** are scheduled (or cancelled) by register writes; that's what
+  replacement in `schedule` is for.
+- **Counters are computed, not ticked**: a timer's counter value is
+  `reload + (now - start) / prescaler` when read. Only the moments something *happens* are
+  events; everything between is arithmetic.
+
+Consumers (react only):
+
+| Device | Reacts to |
+|---|---|
+| Interrupts | `request` from producers; register writes |
+| DMA | PPU HBlank/VBlank, sound FIFO requests, `DMAxCNT` writes |
+| Cascade timers (count-up) | the timer below's overflow; schedule nothing themselves |
+| Sound FIFOs | timer overflows (pop a sample, may request DMA) |
+| Keypad | host input, set between frames; IRQ checked when input or `KEYCNT` changes |
+
+Not on the scheduler: wait states and the prefetch buffer (caught up lazily at the next ROM
+access, like the timer counters), halt/stop (CPU states; the loop skips to `next_due()`), the
+cartridge RTC (host time, read on demand).
+
+### The `Clocked` trait (`hardware/clocked.rs`)
+
+Producers implement it; consumers don't.
+
+```rust
+trait Clocked {
+    type Event: Copy + Into<Event>;
+    fn start(&mut self, scheduler: &mut Scheduler);                     // seed first events
+    fn on_event(&mut self, event: Self::Event, signals: &mut Signals);  // effects only
+    fn schedule_next(&mut self, event: Self::Event, at: u64, scheduler: &mut Scheduler);
+    fn poll(&mut self, scheduler: &mut Scheduler);                      // polling mode, per cycle
+}
+
+struct Signals<'a> { interrupts: &'a mut Interrupts /* later: DMA triggers, FIFOs */ }
+```
+
+What the shape enforces:
+
+- **Every producer has both modes**: `schedule_next` can't ship without `poll`, so no device
+  silently escapes the equivalence test.
+- **Handlers can't schedule**: `on_event` gets `Signals` (the consumers), not the scheduler.
+- **The polling harness is generic**: "for every producer, `poll`".
+
+Decisions in it:
+
+- **Per-device event types**: `Event` wraps one enum per producer (`Event::Ppu(PpuEvent)`).
+  Each `on_event` matches only its own events, no `unreachable!` arms. The derived ordering
+  still gives a fixed same-cycle rank: by device (variant order of `Event`), then by the
+  device's own event. `run_due_events` keeps one `match`, an arm per device, so routing
+  stays in one place.
+- **A `Signals` context, not per-device arguments**: one trait signature means one parameter
+  type. `Hardware` builds it by destructuring itself (`let Hardware { ppu, interrupts, .. } =
+  self;`), which the borrow checker accepts. Costs a little narrowness (any producer can
+  signal any consumer, where per-device signatures showed exactly which); fine, since signals
+  only ever reach consumers, never other producers or memory.
+- `clocked::dispatch(device, event, at, signals, scheduler)`: scheduling mode's handling of
+  one event, `on_event` then `schedule_next`.
+
+Same-cycle ranks only matter between producers, so the rank question becomes concrete when
+timers arrive: a timer overflow and `HBlankStart` on the same cycle, which DMA trigger is seen
+first?
 
 ## Validation: scheduler equivalence (polling reference)
 

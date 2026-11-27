@@ -79,15 +79,18 @@ impl Interrupts {
 ## How devices reach it
 
 `Hardware` is one struct of devices, so a device's method can't reach a sibling field (the
-borrow checker won't split `self`). **Pass the targets in**:
+borrow checker won't split `self`). Producers get the consumers passed in, as `Signals`
+(`hardware/clocked.rs`), built by splitting `Hardware`'s borrows:
 
 ```rust
-self.ppu.on_event(event, &mut self.interrupts /* later: &mut self.dma */);
+let Hardware { ppu, interrupts, .. } = self;
+ppu.on_event(event, &mut Signals { interrupts /* later: DMA triggers */ });
 ```
 
-Every signal path is visible in the signature (the PPU can request interrupts and, later,
-trigger DMA, nothing else): the "one big struct, narrow method signatures" approach in
-`meta.md`. 
+Handlers call `signals.interrupts.request(irq)`. One `Signals` type for every producer (the
+`Clocked` trait needs one signature), so any producer can signal any consumer; signals only
+ever reach consumers, never other producers or memory. Details in `scheduler.md`, "The
+`Clocked` trait".
 
 ## Not yet
 

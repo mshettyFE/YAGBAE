@@ -1,6 +1,7 @@
 //! Hardware is flat data of all the non-CPU components of the core, so that they can talk to each
 //! properly
 
+mod clocked;
 mod interrupts;
 mod io;
 mod memory_map;
@@ -166,8 +167,9 @@ impl Hardware {
     pub fn run_due_events(&mut self) {
         while let Some((_, event)) = self.scheduler.pop_due() {
             match event {
-                // TODO: the PPU's handlers, with PPU timing.
-                Event::HBlankStart | Event::LineEnd => {}
+                // TODO with PPU timing: build `Signals` from the split borrows and call
+                // `clocked::dispatch(&mut self.ppu, event, at, &mut signals, &mut self.scheduler)`.
+                Event::Ppu(_) => {}
             }
         }
     }
