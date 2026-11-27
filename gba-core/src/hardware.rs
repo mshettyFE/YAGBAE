@@ -1,6 +1,7 @@
 //! Hardware is flat data of all the non-CPU components of the core, so that they can talk to each
 //! properly
 
+mod memory_map;
 mod scheduler;
 
 use crate::bus::{Bus,Timed,Access};
