@@ -2,6 +2,21 @@
 
 How the execute stage is structured, and how it gets validated.
 
+## Status
+
+Complete for both instruction sets: every ARM class and all 19 THUMB formats execute.
+Validated by layers 1–5 below; not yet against real hardware (layer 6, test ROMs).
+
+Where things live (`gba-core/src/cpu/`):
+
+| File | Contents |
+|---|---|
+| `cpu.rs` | `CPU`, `step`, `reset`, fetch, `flush_pipeline`, exceptions, dispatch, register helpers |
+| `condition.rs`, `shifter.rs`, `alu.rs` | pure functions: condition check, barrel shifter, ALU + flags |
+| `data_processing.rs`, `branch.rs`, `transfer.rs`, `block_transfer.rs`, `multiply.rs`, `psr_transfer.rs` | one executor per ARM instruction class |
+| `thumb.rs` | THUMB: routes most formats onto the ARM executors |
+| `unpredictable.rs` | every unpredictable case and the behavior chosen for it |
+
 ## Pipeline and PC 
 
 - 3-stage pipeline (fetch, decode, execute). Decode has no side effects, so it is not modelled
@@ -31,22 +46,47 @@ How the execute stage is structured, and how it gets validated.
 - `execute(bus, opcode, thumb)`: check condition (ARM only; THUMB only has conditional
   branches), decode with `decode_arm` / `decode_thumb`, dispatch on the instruction enum.
 - Condition check first: a failing condition does nothing except a small cycle cost.
-- Implementation order (each with its tests before moving on):
-    1. Condition evaluation
-    2. Barrel shifter (shifter operand + carry-out, including amount-0 special cases)
-    3. ALU + flags (data processing)
-    4. Branches (B, BL, BX), exercising `flush_pipeline`
-    5. Single data transfer, halfword transfer, swap (misaligned load rotation)
-    6. Block transfer (LDM/STM, `^` forms, empty lists, base in list)
-    7. Multiply / multiply long (flags, cycle counts by operand size)
-    8. MRS / MSR (field mask, User-mode restrictions), SWI / undefined exceptions
-    9. THUMB formats (most map onto the ARM implementations)
-- Rules that are easy to forget:
+ Rules that are easy to forget:
     - Loads/stores set `next_fetch = NonSeq`.
-    - Data processing with S and Rd = PC copies SPSR into CPSR (exception return).
+    - Data processing with S and Rd = PC copies SPSR into CPSR (exception return), but only
+      for operations that write Rd. Compares with Rd = PC are unpredictable (see below).
     - LDM with `^`: with PC in list = SPSR -> CPSR; without PC = User-mode registers.
     - PC as an operand reads + 8, but + 12 when the shift amount comes from a register.
     - THUMB ALU instructions always set flags.
+    - **Every write to PC must refill the pipeline.** Paths that write PC: data processing
+      (`flush_pipeline`), loads/LDM (`finish_load` / block transfer), branches, exceptions, and
+      `write_results` (multiplies, SWP, MRS). Base writeback never writes PC
+      (`write_back_base`). The burn-in's invariant 2 exists to catch new paths that forget.
+
+## Unpredictable and unverified behavior
+
+Unpredictable cases (the ARM manual leaves the result open). All live in `unpredictable.rs`;
+each picks a deterministic behavior and panics under the `strict` feature.
+
+| Case | Behavior chosen |
+|---|---|
+| SPSR read / write in USR or SYS (no SPSR exists) | read 0, write ignored |
+| invalid mode bits written to the CPSR | keep the current mode |
+| halfword "store" with a signed kind (L = 0, SH = 10/11) | does nothing |
+| load/store writeback with Rn = PC (single and block) | writeback skipped |
+| MSR changing the T bit | T kept |
+| compare (TST/TEQ/CMP/CMN) with S and Rd = PC | Rd ignored, flags set normally (older ARMs' TEQP copied SPSR -> CPSR) |
+| multiply, SWP or MRS with PC as a destination | value written to PC, treated as a branch |
+
+Not routed through `unpredictable.rs` but also unverified: BX to an ARM address with bit 1
+set (`flush_pipeline` aligns it down), and opcodes in the PSR-transfer / extension spaces that
+aren't a defined instruction (decoded as `Undefined`).
+
+ARM7TDMI behavior taken from GBATEK / hardware tests rather than ARM's documentation, so the
+first things to confirm with test ROMs:
+
+- misaligned LDRH rotates by 8; misaligned LDRSH behaves like LDRSB
+- empty LDM/STM list transfers R15 and moves Rn by 0x40; STM with Rn in the list stores the
+  old base only if Rn is the lowest register
+- MUL's C flag: architecturally meaningless, left unchanged here (the ARM7TDMI does set it
+  to something)
+- cycle counts: fetch/access-type/internal-cycle sequences follow the ARM manual's tables
+  but haven't been compared with hardware
 
 ## Validation strategy
 
@@ -57,19 +97,49 @@ No external CPU implementation. Layers, cheapest and broadest first:
 2. **Independent formulas**: check ALU carry/overflow with u64/i64 arithmetic, the barrel
    shifter against a deliberately simple bit-by-bit reference, multiplies against u64
    products. Random inputs. The main defense against bugs shared by THUMB and ARM.
-3. **Whole-instruction-set sanity checks** (one shared harness of random states + single step):
-    - Failing condition: every ARM opcode with a failing condition changes nothing except
-      PC += 4, and makes exactly one bus access.
-    - No panics: random opcodes from random states never panic (catches debug-mode overflow,
-      out-of-range shifts and indices). Run without `strict`.
-    - Invariants after every step: PC aligned, mode valid, at least one bus access, one fetch
-      (three if PC was written), other banks/SPSRs untouched unless an exception was taken.
-    - Determinism: the same start state twice gives the same result.
+3. **Whole-instruction-set sanity checks** (`cpu/sanity_checks.rs`): random memory (so random
+   code), random registers in every bank, random SPSRs/flags/mode/state/PC; 20 steps per run.
+   After every step:
+    1. the step starts with one fetch, at the old PC, of the old state's width
+    2. PC advanced by one instruction, or the step ends with the refill (N, S) of the target
+    3. PC aligned
+    4. CPSR mode bits valid
+    5. banked registers and SPSRs of uninvolved modes untouched
+
+   A panic in `step` also fails, so this doubles as the "nothing panics" check. Not run under
+   `strict` (random opcodes hit unpredictable cases). Dropped from the original plan: a
+   whole-ISA failing-condition check (`execute` checks the condition once, centrally, so unit
+   tests cover it) and a determinism check (two fresh CPUs from one seed can't differ;
+   revisit as a save-state round trip once save states exist).
+
+   Running it:
+    - `cargo test` runs 2,000 runs. `SANITY_RUNS`, `SANITY_SEED` override; `SANITY_RUN=r`
+      replays one run.
+    - Burn-in: `SANITY_COLLECT=1 SANITY_RUNS=… cargo test --release -p gba-core sanity -- --nocapture`
+      runs on all cores (~350k runs/s on 20 cores), prints each new failure group as it's
+      found plus progress every 10 s, and reports groups by (invariant, ARM/THUMB, class)
+      with a replayable example each. `SANITY_REPORT=path` keeps the report in a file.
+    - Randomness: one shared `test_rng` (ChaCha8, `rng_for(seed, run)` = one stream per
+      run). A `(seed, run)` identifies a case only for a given version of the test code, so
+      findings become fixed regression tests (`burn_in_findings_stay_fixed`).
+
+   Findings so far, all invariant 2 (PC changed without a pipeline refill), all fixed: base
+   writeback to PC in LDM/STM; compare with S + Rd = PC copying SPSR -> CPSR; multiply, SWP and
+   MRS with PC as a destination. After the fixes: 50 million runs (1 billion steps), 0 failures.
 4. **Spec unit tests** per instruction class, for clearly specified edge cases. Programs built
    with `test_asm`, run on `TestBus`, results checked via registers and `bus.transactions`.
-5. **THUMB/ARM equivalence** (`cpu/thumb_arm_equivalence.rs`, written, ignored until execute
-   works): every THUMB opcode with an exact ARM equivalent, from random states, must match.
-   Catches THUMB-specific bugs; cannot catch bugs shared with the ARM path (that's layer 2).
-6. **Test ROMs**: jsmolka's gba-tests (arm.gba, thumb.gba) report the failing test number
-   in a register, so they run before there is a PPU. armwrestler later (needs a display).
+5. **THUMB/ARM equivalence** (`cpu/thumb_arm_equivalence.rs`): every THUMB opcode with an
+   exact ARM equivalent (45,705 of 65,536), from two random states each, must match its ARM
+   equivalent. Catches THUMB-specific bugs; cannot catch bugs shared with the ARM path (that's
+   layer 2). Its THUMB -> ARM table is itself checked against assembler output.
+6. **Test ROMs** (next): jsmolka's gba-tests (arm.gba, thumb.gba) report the failing test
+   number in a register, so they run before there is a PPU. The first check against real
+   hardware rather than the manual, so the "unverified" list above is what to watch.
+   Needs ROM at `0x0800_0000`, a skip-BIOS start state (System mode, the BIOS's stack
+   pointers, PC = `0x0800_0000`), and end-of-test detection (its branch-to-self loop).
+   armwrestler later (needs a display).
+
+Decoder validation (separate from execution): exhaustive THUMB round trips, ARM round trips
+over every class pattern, and a one-off comparison of classification and fields against
+`objdump` (all canonical opcodes agree).
 
