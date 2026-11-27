@@ -179,6 +179,58 @@ pub fn ldrsh(rd: Reg, rn: Reg, offset: i32) -> u32 {
     halfword_imm(true, HalfwordKind::SignedHalfword, rd, rn, offset)
 }
 
+/// A register list as LDM/STM encode it: bit n set = Rn in the list.
+pub fn reg_list(registers: &[Reg]) -> u16 {
+    registers.iter().fold(0, |list, &r| list | (1 << r as u16))
+}
+
+/// Any LDM/STM. `pre_index`/`up` are the P/U bits (see `ldmia` etc. for the named forms),
+/// `psr_or_user` is the `^` suffix.
+pub fn block_transfer(load: bool, pre_index: bool, up: bool, psr_or_user: bool, writeback: bool, rn: Reg, registers: &[Reg]) -> u32 {
+    encode_arm(ArmInstruction::BlockTransfer {
+        cond: Condition::Al,
+        load,
+        pre_index,
+        up,
+        psr_or_user,
+        writeback,
+        rn,
+        registers: reg_list(registers),
+    })
+}
+pub fn ldmia(rn: Reg, writeback: bool, registers: &[Reg]) -> u32 {
+    block_transfer(true, false, true, false, writeback, rn, registers)
+}
+pub fn ldmib(rn: Reg, writeback: bool, registers: &[Reg]) -> u32 {
+    block_transfer(true, true, true, false, writeback, rn, registers)
+}
+pub fn ldmda(rn: Reg, writeback: bool, registers: &[Reg]) -> u32 {
+    block_transfer(true, false, false, false, writeback, rn, registers)
+}
+pub fn ldmdb(rn: Reg, writeback: bool, registers: &[Reg]) -> u32 {
+    block_transfer(true, true, false, false, writeback, rn, registers)
+}
+pub fn stmia(rn: Reg, writeback: bool, registers: &[Reg]) -> u32 {
+    block_transfer(false, false, true, false, writeback, rn, registers)
+}
+pub fn stmib(rn: Reg, writeback: bool, registers: &[Reg]) -> u32 {
+    block_transfer(false, true, true, false, writeback, rn, registers)
+}
+pub fn stmda(rn: Reg, writeback: bool, registers: &[Reg]) -> u32 {
+    block_transfer(false, false, false, false, writeback, rn, registers)
+}
+pub fn stmdb(rn: Reg, writeback: bool, registers: &[Reg]) -> u32 {
+    block_transfer(false, true, false, false, writeback, rn, registers)
+}
+/// `PUSH {...}` = `STMDB SP!, {...}`
+pub fn push(registers: &[Reg]) -> u32 {
+    stmdb(Reg::SP, true, registers)
+}
+/// `POP {...}` = `LDMIA SP!, {...}`
+pub fn pop(registers: &[Reg]) -> u32 {
+    ldmia(Reg::SP, true, registers)
+}
+
 /// `SWP Rd, Rm, [Rn]`
 pub fn swp(rd: Reg, rm: Reg, rn: Reg) -> u32 {
     encode_arm(ArmInstruction::Swap { cond: Condition::Al, byte: false, rn, rd, rm })
@@ -240,6 +292,24 @@ pub fn t_nop() -> u16 {
 mod tests {
     use super::*;
     use Reg::*;
+
+    /// Block transfer helpers. Expected opcodes from `arm-none-eabi-as -mcpu=arm7tdmi`.
+    #[test]
+    fn block_transfer_helpers_match_the_assembler() {
+        let cases: [(u32, u32, &str); 8] = [
+            (ldmia(R0, false, &[R1, R2]), 0xE890_0006, "ldmia r0, {r1, r2}"),
+            (stmdb(SP, true, &[R4, R5, R6, LR]), 0xE92D_4070, "stmdb sp!, {r4-r6, lr}"),
+            (ldmib(R3, true, &[R0]), 0xE9B3_0001, "ldmib r3!, {r0}"),
+            (stmda(R1, false, &[R2, R3]), 0xE801_000C, "stmda r1, {r2, r3}"),
+            (block_transfer(true, false, true, true, true, SP, &[R0, PC]), 0xE8FD_8001, "ldmia sp!, {r0, pc}^"),
+            (block_transfer(false, false, true, true, false, R0, &[R1]), 0xE8C0_0002, "stmia r0, {r1}^"),
+            (push(&[R0, R1]), 0xE92D_0003, "push {r0, r1}"),
+            (pop(&[R2, PC]), 0xE8BD_8004, "pop {r2, pc}"),
+        ];
+        for (got, expected, asm) in cases {
+            assert_eq!(got, expected, "{asm}: got {got:#010x}, assembler gives {expected:#010x}");
+        }
+    }
 
     /// Load/store helpers. Expected opcodes from `arm-none-eabi-as -mcpu=arm7tdmi`.
     #[test]

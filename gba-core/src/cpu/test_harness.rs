@@ -25,3 +25,12 @@ pub fn run_arm_on(mut bus: TestBus, program: &[u32], steps: usize, setup: impl F
     }
     (cpu, bus)
 }
+
+/// A test bus with `words` stored at the given addresses.
+pub fn bus_with_words(words: &[(u32, u32)]) -> TestBus {
+    let mut bus = TestBus::new(TEST_MEMORY_SIZE);
+    for &(addr, value) in words {
+        bus.poke32(addr, value);
+    }
+    bus
+}

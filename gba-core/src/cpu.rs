@@ -1,4 +1,5 @@
 mod alu;
+mod block_transfer;
 mod branch;
 mod condition;
 mod data_processing;
@@ -108,6 +109,9 @@ impl CPU {
                 self.execute_halfword_transfer(bus, load, kind, indexing, rn, rd, offset)
             }
             ArmInstruction::Swap { byte, rn, rd, rm, .. } => self.execute_swap(bus, byte, rn, rd, rm),
+            ArmInstruction::BlockTransfer { load, pre_index, up, psr_or_user, writeback, rn, registers, .. } => {
+                self.execute_block_transfer(bus, load, pre_index, up, psr_or_user, writeback, rn, registers)
+            }
             other => todo!("execute {other:?}"),
         }
     }
