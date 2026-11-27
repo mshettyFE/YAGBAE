@@ -10,11 +10,22 @@
 //!     5. Banked registers and SPSRs of modes not involved in the step are untouched. Involved:
 //!        the mode before, the mode after, and User mode (which LDM/STM `^` can reach).
 //!
+//! Modes (environment variables):
+//! - default: stop at the first violation, like any test.
+//! - `SANITY_RUNS=n`, `SANITY_SEED=s`: how many runs, from which seed.
+//! - `SANITY_RUN=r`: replay just run `r` (e.g. one taken from a report).
+//! - `SANITY_COLLECT=1`: burn-in. Record every violation instead of stopping (a failing run is
+//!   abandoned, since its state is invalid afterwards), run on all cores, and finish with a
+//!   report grouped by (invariant, ARM/THUMB, instruction class). `SANITY_REPORT=path` also
+//!   writes the report to a file. Panic messages are silenced while collecting, so filter to
+//!   this test: `SANITY_COLLECT=1 SANITY_RUNS=10000000 cargo test --release -p gba-core sanity`.
+//!
 //! Random opcodes hit unpredictable cases, which panic under `strict` by design, so these only
 //! run without it.
 
 #![cfg(not(feature = "strict"))]
 
+use super::decoder::{decode_arm, decode_thumb};
 use super::psr::Psr;
 use super::test_rng::{rng_for, Rng, RngExt};
 use super::registers::{Mode, Reg, RegisterAccess};
@@ -23,9 +34,7 @@ use crate::bus::test_bus::{TestBus, Transaction, Width};
 use crate::bus::Access;
 
 const MEMORY_SIZE: usize = 0x1000;
-/// Runs in a normal `cargo test`. Override with environment variables:
-/// - longer burn-in: `SANITY_RUNS=1000000 SANITY_SEED=42 cargo test --release -p gba-core sanity`
-/// - replay one failing run: `SANITY_SEED=42 SANITY_RUN=2014 cargo test -p gba-core sanity`
+/// Runs in a normal `cargo test` (see the module docs for the environment variables).
 const DEFAULT_RUNS: u64 = 2_000;
 const DEFAULT_SEED: u64 = 0xDEC0_DE01;
 
@@ -86,11 +95,60 @@ fn fetch_width(thumb: bool) -> Width {
     if thumb { Width::Half } else { Width::Word }
 }
 
-/// Run one step and check every invariant. `context` describes the step for failure messages.
-fn step_and_check(cpu: &mut CPU, bus: &mut TestBus, context: &str) {
+/// The properties every step must have, numbered as in the module docs (1–5), plus "didn't
+/// panic". Ordered by number, so reports list them in that order.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+enum Invariant {
+    /// `step` panicked.
+    NoPanic,
+    /// 1. The step starts with exactly one fetch, at the old PC, of the old state's width.
+    FetchFirst,
+    /// 2. PC advanced by one instruction, or the step ends with the refill of the new target.
+    PcAdvanceOrRefill,
+    /// 3. PC is aligned to the current instruction size.
+    PcAligned,
+    /// 4. The CPSR's mode bits are a valid mode.
+    ValidMode,
+    /// 5. Banked registers and SPSRs of modes not involved in the step are untouched.
+    OtherBanksUntouched,
+}
+
+/// One broken invariant: which, on what instruction, and the details.
+#[derive(Debug)]
+struct Violation {
+    invariant: Invariant,
+    opcode: u32,
+    thumb: bool,
+    detail: String,
+}
+
+impl Violation {
+    /// The decoded instruction's class, e.g. `BlockTransfer`.
+    fn class(&self) -> String {
+        let decoded = if self.thumb { format!("{:?}", decode_thumb(self.opcode as u16)) } else { format!("{:?}", decode_arm(self.opcode)) };
+        decoded.chars().take_while(|c| c.is_alphanumeric()).collect()
+    }
+
+    fn decoded(&self) -> String {
+        if self.thumb { format!("{:?}", decode_thumb(self.opcode as u16)) } else { format!("{:?}", decode_arm(self.opcode)) }
+    }
+}
+
+/// Return early with a `Violation` of `invariant` (an `Invariant`) unless `cond` holds.
+macro_rules! ensure {
+    ($cond:expr, $invariant:expr, $ctx:expr, $($msg:tt)*) => {
+        if !$cond {
+            return Err(Violation { invariant: $invariant, opcode: $ctx.0, thumb: $ctx.1, detail: format!($($msg)*) });
+        }
+    };
+}
+
+/// Run one step and check every invariant.
+fn step_and_check(cpu: &mut CPU, bus: &mut TestBus) -> Result<(), Violation> {
     let before = cpu.status_register();
     let pc_before = cpu.pc();
     let opcode = cpu.pipeline[0];
+    let ctx = (opcode, before.thumb);
     let others_before: Vec<(Mode, Vec<u32>)> = MODES.iter().map(|&m| (m, banked_state(cpu, m))).collect();
     bus.transactions.clear();
 
@@ -98,7 +156,7 @@ fn step_and_check(cpu: &mut CPU, bus: &mut TestBus, context: &str) {
 
     let after = cpu.status_register();
     let pc_after = cpu.pc();
-    let context = format!("{context}: opcode {opcode:#010x} ({}), {:?} -> {:?}", if before.thumb { "THUMB" } else { "ARM" }, before, after);
+    let states = format!("{before:?} -> {after:?}");
     let reads: Vec<(u32, Width, Access)> = bus
         .transactions
         .iter()
@@ -108,38 +166,130 @@ fn step_and_check(cpu: &mut CPU, bus: &mut TestBus, context: &str) {
         })
         .collect();
 
-    // The step starts with its fetch at the old PC.
+    // 1. The step starts with its fetch at the old PC.
     let first = bus.transactions.first().copied();
-    assert!(
-        matches!(first, Some(Transaction::Read { addr, width, .. }) if addr == pc_before && width == fetch_width(before.thumb)),
-        "1. first transaction should be the fetch at {pc_before:#x}: {first:?}\n{context}"
-    );
+    let fetch_ok = matches!(first, Some(Transaction::Read { addr, width, .. }) if addr == pc_before && width == fetch_width(before.thumb));
+    ensure!(fetch_ok, Invariant::FetchFirst, ctx, "first transaction should be the fetch at {pc_before:#x}: {first:?}; {states}");
 
-    // PC advanced by one instruction, or the step ends with the refill of the new target.
+    // 2. PC advanced by one instruction, or the step ends with the refill of the new target.
     if cpu.pipeline_flushed {
         let size = instruction_size(after.thumb);
         let width = fetch_width(after.thumb);
         let expected = [(pc_after.wrapping_sub(2 * size), width, Access::NonSeq), (pc_after.wrapping_sub(size), width, Access::Seq)];
-        assert!(reads.len() >= 3, "2. a flush needs the fetch plus two refill reads: {reads:x?}\n{context}");
-        assert_eq!(reads[reads.len() - 2..], expected, "2. refill fetches\n{context}");
+        ensure!(reads.len() >= 3, Invariant::PcAdvanceOrRefill, ctx, "a flush needs the fetch plus two refill reads: {reads:x?}; {states}");
+        ensure!(reads[reads.len() - 2..] == expected, Invariant::PcAdvanceOrRefill, ctx, "refill fetches {:x?}, expected {expected:x?}; {states}", &reads[reads.len() - 2..]);
     } else {
-        assert_eq!(pc_after, pc_before.wrapping_add(instruction_size(before.thumb)), "2. PC advance\n{context}");
-        assert_eq!(after.thumb, before.thumb, "2. state changed without a flush\n{context}");
+        let expected = pc_before.wrapping_add(instruction_size(before.thumb));
+        ensure!(pc_after == expected, Invariant::PcAdvanceOrRefill, ctx, "PC {pc_after:#x} after the step, expected {expected:#x} (no flush); {states}");
+        ensure!(after.thumb == before.thumb, Invariant::PcAdvanceOrRefill, ctx, "ARM/THUMB state changed without a flush; {states}");
     }
 
-    // PC aligned.
-    assert_eq!(pc_after % instruction_size(after.thumb), 0, "3. PC {pc_after:#x} misaligned\n{context}");
+    // 3. PC aligned.
+    ensure!(pc_after % instruction_size(after.thumb) == 0, Invariant::PcAligned, ctx, "PC {pc_after:#x} misaligned; {states}");
 
-    // Valid mode bits.
-    assert!(Mode::from_bits(cpu.registers.cpsr()).is_some(), "4. invalid mode bits in CPSR {:#010x}\n{context}", cpu.registers.cpsr());
+    // 4. Valid mode bits.
+    let cpsr = cpu.registers.cpsr();
+    ensure!(Mode::from_bits(cpsr).is_some(), Invariant::ValidMode, ctx, "invalid mode bits in CPSR {cpsr:#010x}; {states}");
 
-    // Uninvolved modes' banks untouched.
+    // 5. Uninvolved modes' banks untouched.
     for (mode, state_before) in others_before {
         let involved = mode == before.mode || mode == after.mode || matches!(mode, Mode::USR | Mode::SYS);
-        if !involved {
-            assert_eq!(banked_state(cpu, mode), state_before, "5. {mode:?} bank changed\n{context}");
+        let state_after = banked_state(cpu, mode);
+        ensure!(involved || state_after == state_before, Invariant::OtherBanksUntouched, ctx, "{mode:?} bank changed: {state_before:x?} -> {state_after:x?}; {states}");
+    }
+    Ok(())
+}
+
+/// Run `run` from `seed`: the random start, then `STEPS_PER_RUN` checked steps. Returns the
+/// first violation (with the step it happened at), if any.
+fn check_run(seed: u64, run: u64) -> Option<(usize, Violation)> {
+    let (mut cpu, mut bus) = random_start(&mut rng_for(seed, run));
+    for step in 0..STEPS_PER_RUN {
+        let opcode = cpu.pipeline[0];
+        let thumb = cpu.status_register().thumb;
+        let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| step_and_check(&mut cpu, &mut bus)));
+        let violation = match result {
+            Ok(Ok(())) => continue,
+            Ok(Err(violation)) => violation,
+            Err(panic) => {
+                let message = panic.downcast_ref::<String>().cloned()
+                    .or_else(|| panic.downcast_ref::<&str>().map(|s| s.to_string()))
+                    .unwrap_or_else(|| "<non-string panic>".to_string());
+                Violation { invariant: Invariant::NoPanic, opcode, thumb, detail: format!("step panicked: {message}") }
+            }
+        };
+        return Some((step, violation));
+    }
+    None
+}
+
+/// What failures are grouped by in a burn-in report.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+struct GroupKey {
+    invariant: Invariant,
+    thumb: bool,
+    /// The decoded instruction's class, e.g. `BlockTransfer`.
+    class: String,
+}
+
+/// A failing run: where it failed and how.
+#[derive(Debug)]
+struct Failure {
+    run: u64,
+    step: usize,
+    violation: Violation,
+}
+
+/// All failing runs in one group: how many, and the earliest as an example. Only that much is
+/// kept, so memory stays bounded however long a burn-in runs.
+#[derive(Debug)]
+struct Group {
+    count: u64,
+    example: Failure,
+}
+
+type Groups = std::collections::BTreeMap<GroupKey, Group>;
+
+fn record(groups: &mut Groups, failure: Failure) {
+    let v = &failure.violation;
+    let key = GroupKey { invariant: v.invariant, thumb: v.thumb, class: v.class() };
+    groups.entry(key).or_insert(Group { count: 0, example: failure }).count += 1;
+}
+
+fn merge(into: &mut Groups, from: Groups) {
+    for (key, group) in from {
+        match into.get_mut(&key) {
+            Some(existing) => {
+                existing.count += group.count;
+                if group.example.run < existing.example.run {
+                    existing.example = group.example;
+                }
+            }
+            None => {
+                into.insert(key, group);
+            }
         }
     }
+}
+
+/// The burn-in report: groups, most frequent first, with an example of each and how to replay it.
+fn report(seed: u64, runs: u64, groups: &Groups) -> String {
+    let failing: u64 = groups.values().map(|g| g.count).sum();
+    let mut sorted: Vec<(&GroupKey, &Group)> = groups.iter().collect();
+    sorted.sort_by_key(|(key, group)| (std::cmp::Reverse(group.count), (*key).clone()));
+
+    let mut out = format!(
+        "sanity burn-in: SANITY_SEED={seed}, {runs} runs x {STEPS_PER_RUN} steps: {failing} failing runs in {} groups\n",
+        sorted.len()
+    );
+    for (key, group) in sorted {
+        let Failure { run, step, violation: v } = &group.example;
+        let state = if key.thumb { "THUMB" } else { "ARM" };
+        out += &format!("\n{:>10}x  {:?}  {state} {}\n", group.count, key.invariant, key.class);
+        out += &format!("            e.g. SANITY_SEED={seed} SANITY_RUN={run} (step {step}): opcode {:#010x} = {}\n", v.opcode, v.decoded());
+        out += &format!("            {}\n", v.detail);
+    }
+    out
 }
 
 #[test]
@@ -150,10 +300,57 @@ fn invariants_hold_for_random_instructions() {
         Some(run) => run..run + 1,
         None => 0..env_or("SANITY_RUNS", DEFAULT_RUNS),
     };
+
+    if std::env::var("SANITY_COLLECT").is_ok_and(|v| v == "1") {
+        collect(seed, runs);
+        return;
+    }
     for run in runs {
-        let (mut cpu, mut bus) = random_start(&mut rng_for(seed, run));
-        for step in 0..STEPS_PER_RUN {
-            step_and_check(&mut cpu, &mut bus, &format!("SANITY_SEED={seed} SANITY_RUN={run}, step {step}"));
+        if let Some((step, v)) = check_run(seed, run) {
+            panic!(
+                "{:?} broken at SANITY_SEED={seed} SANITY_RUN={run}, step {step}: {} opcode {:#010x} = {}\n{}",
+                v.invariant,
+                if v.thumb { "THUMB" } else { "ARM" },
+                v.opcode,
+                v.decoded(),
+                v.detail
+            );
         }
     }
+}
+
+/// Burn-in: check every run on all cores, collecting violations, then report.
+fn collect(seed: u64, runs: std::ops::Range<u64>) {
+    let total = runs.end - runs.start;
+    let threads = std::thread::available_parallelism().map_or(1, |n| n.get()) as u64;
+    let quiet = std::panic::take_hook();
+    std::panic::set_hook(Box::new(|_| {})); // caught panics are reported, not printed
+    let groups: Groups = std::thread::scope(|scope| {
+        let workers: Vec<_> = (0..threads)
+            .map(|worker| {
+                let runs = runs.clone();
+                scope.spawn(move || {
+                    let mut groups = Groups::new();
+                    for run in runs.skip(worker as usize).step_by(threads as usize) {
+                        if let Some((step, violation)) = check_run(seed, run) {
+                            record(&mut groups, Failure { run, step, violation });
+                        }
+                    }
+                    groups
+                })
+            })
+            .collect();
+        let mut all = Groups::new();
+        for worker in workers {
+            merge(&mut all, worker.join().unwrap());
+        }
+        all
+    });
+    std::panic::set_hook(quiet);
+
+    let report = report(seed, total, &groups);
+    if let Ok(path) = std::env::var("SANITY_REPORT") {
+        std::fs::write(&path, &report).unwrap_or_else(|e| panic!("writing {path}: {e}"));
+    }
+    assert!(groups.is_empty(), "{report}");
 }
