@@ -1,7 +1,8 @@
 //! LDM/STM execution: addressing modes, writeback, the ARM7TDMI edge cases, `^`, and timing.
 //! Programs live at 0, data around 0x800.
 
-use crate::bus::test_bus::{Transaction, Width};
+use crate::bus::test_bus::{Transaction};
+use crate::bus::Size;
 use crate::bus::Access;
 use crate::cpu::registers::{Mode, Reg::*, RegisterAccess};
 use crate::cpu::test_asm::*;
@@ -154,7 +155,7 @@ fn ldm_with_s_without_pc_loads_user_registers() {
 fn ldm_timing() {
     let bus = bus_with_words(&[(0x800, 1), (0x804, 2)]);
     let (_, bus) = run_arm_on(bus, &[ldmia(R0, false, &[R1, R2]), nop()], 2, |cpu| cpu.write_reg(R0, 0x800));
-    let read = |addr, access, value| Transaction::Read { addr, width: Width::Word, access, value };
+    let read = |addr, access, value| Transaction::Read { addr, size: Size::Word, access, value };
     assert_eq!(
         bus.transactions,
         [
@@ -175,8 +176,8 @@ fn stm_timing() {
         cpu.write_reg(R1, 1);
         cpu.write_reg(R2, 2);
     });
-    let write = |addr, access, value| Transaction::Write { addr, width: Width::Word, access, value };
-    let read = |addr, access| Transaction::Read { addr, width: Width::Word, access, value: 0 };
+    let write = |addr, access, value| Transaction::Write { addr, size: Size::Word, access, value };
+    let read = |addr, access| Transaction::Read { addr, size: Size::Word, access, value: 0 };
     assert_eq!(
         bus.transactions,
         [read(8, Access::Seq), write(0x800, Access::NonSeq, 1), write(0x804, Access::Seq, 2), read(12, Access::NonSeq)]

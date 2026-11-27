@@ -2,7 +2,8 @@
 //! destination. ALU and shifter arithmetic are tested in their own modules; these check the
 //! wiring around them.
 
-use crate::bus::test_bus::{Transaction, Width};
+use crate::bus::test_bus::{Transaction};
+use crate::bus::Size;
 use crate::bus::Access;
 use crate::cpu::instruction::{Condition, ShiftType};
 use crate::cpu::registers::{Mode, Reg::*, RegisterAccess};
@@ -60,7 +61,7 @@ fn writing_pc_branches() {
         .transactions
         .iter()
         .map(|t| match *t {
-            Transaction::Read { addr, width: Width::Word, access, .. } => (addr, access),
+            Transaction::Read { addr, size: Size::Word, access, .. } => (addr, access),
             other => panic!("unexpected {other:?}"),
         })
         .collect();

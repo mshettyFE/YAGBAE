@@ -303,11 +303,12 @@ mod tests {
         assert_eq!(cpu.registers.read(Reg::PC, Mode::IRQ), 0x18, "PC = IRQ vector");
     }
 
-    use crate::bus::test_bus::{TestBus, Transaction, Width};
+    use crate::bus::test_bus::{TestBus, Transaction};
+use crate::bus::Size;
     use test_asm::*;
 
-    fn fetch_read(addr: u32, width: Width, access: Access, value: u32) -> Transaction {
-        Transaction::Read { addr, width, access, value }
+    fn fetch_read(addr: u32, size: Size, access: Access, value: u32) -> Transaction {
+        Transaction::Read { addr, size, access, value }
     }
 
     /// Reset fills the pipeline from the reset vector with one N and one S fetch, leaving PC at
@@ -325,8 +326,8 @@ mod tests {
         assert_eq!(
             bus.transactions,
             [
-                fetch_read(0, Width::Word, Access::NonSeq, nop()),
-                fetch_read(4, Width::Word, Access::Seq, mov(Reg::R0, imm(1))),
+                fetch_read(0, Size::Word, Access::NonSeq, nop()),
+                fetch_read(4, Size::Word, Access::Seq, mov(Reg::R0, imm(1))),
             ]
         );
     }
@@ -349,8 +350,8 @@ mod tests {
         assert_eq!(
             bus.transactions,
             [
-                fetch_read(0x100, Width::Half, Access::NonSeq, t_mov(Reg::R0, 1) as u32),
-                fetch_read(0x102, Width::Half, Access::Seq, t_nop() as u32),
+                fetch_read(0x100, Size::Half, Access::NonSeq, t_mov(Reg::R0, 1) as u32),
+                fetch_read(0x102, Size::Half, Access::Seq, t_nop() as u32),
             ]
         );
     }
@@ -377,8 +378,8 @@ mod tests {
         assert_eq!(
             bus.transactions,
             [
-                fetch_read(0x18, Width::Word, Access::NonSeq, nop()),
-                fetch_read(0x1C, Width::Word, Access::Seq, nop()),
+                fetch_read(0x18, Size::Word, Access::NonSeq, nop()),
+                fetch_read(0x1C, Size::Word, Access::Seq, nop()),
             ]
         );
     }
@@ -412,8 +413,8 @@ mod tests {
         assert_eq!(
             bus.transactions,
             [
-                fetch_read(8, Width::Word, Access::Seq, nop()),
-                fetch_read(12, Width::Word, Access::Seq, nop()),
+                fetch_read(8, Size::Word, Access::Seq, nop()),
+                fetch_read(12, Size::Word, Access::Seq, nop()),
             ]
         );
     }

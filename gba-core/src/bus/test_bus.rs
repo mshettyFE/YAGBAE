@@ -10,22 +10,14 @@
 
 use std::ops::{Deref, DerefMut};
 
-use super::{Access, Bus, Timed};
-
-/// Size of a bus access.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Width {
-    Byte,
-    Half,
-    Word,
-}
+use super::{Access, Bus, Size, Timed};
 
 /// One recorded bus cycle.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Transaction {
     /// `addr` is the address as requested, before alignment.
-    Read { addr: u32, width: Width, access: Access, value: u32 },
-    Write { addr: u32, width: Width, access: Access, value: u32 },
+    Read { addr: u32, size: Size, access: Access, value: u32 },
+    Write { addr: u32, size: Size, access: Access, value: u32 },
     Internal { cycles: u32 },
 }
 
@@ -180,34 +172,34 @@ impl<B: Bus> Bus for Recording<B> {
     fn read8(&mut self, addr: u32, access: Access) -> Timed<u8> {
         let t = self.inner.read8(addr, access);
         let value = t.value as u32;
-        self.record(Transaction::Read { addr, width: Width::Byte, access, value }, t)
+        self.record(Transaction::Read { addr, size: Size::Byte, access, value }, t)
     }
 
     fn read16(&mut self, addr: u32, access: Access) -> Timed<u16> {
         let t = self.inner.read16(addr, access);
         let value = t.value as u32;
-        self.record(Transaction::Read { addr, width: Width::Half, access, value }, t)
+        self.record(Transaction::Read { addr, size: Size::Half, access, value }, t)
     }
 
     fn read32(&mut self, addr: u32, access: Access) -> Timed<u32> {
         let t = self.inner.read32(addr, access);
         let value = t.value;
-        self.record(Transaction::Read { addr, width: Width::Word, access, value }, t)
+        self.record(Transaction::Read { addr, size: Size::Word, access, value }, t)
     }
 
     fn write8(&mut self, addr: u32, data: u8, access: Access) -> Timed<()> {
         let t = self.inner.write8(addr, data, access);
-        self.record(Transaction::Write { addr, width: Width::Byte, access, value: data as u32 }, t)
+        self.record(Transaction::Write { addr, size: Size::Byte, access, value: data as u32 }, t)
     }
 
     fn write16(&mut self, addr: u32, data: u16, access: Access) -> Timed<()> {
         let t = self.inner.write16(addr, data, access);
-        self.record(Transaction::Write { addr, width: Width::Half, access, value: data as u32 }, t)
+        self.record(Transaction::Write { addr, size: Size::Half, access, value: data as u32 }, t)
     }
 
     fn write32(&mut self, addr: u32, data: u32, access: Access) -> Timed<()> {
         let t = self.inner.write32(addr, data, access);
-        self.record(Transaction::Write { addr, width: Width::Word, access, value: data }, t)
+        self.record(Transaction::Write { addr, size: Size::Word, access, value: data }, t)
     }
 
     fn internal_cycles(&mut self, cycles: u32) {
@@ -287,8 +279,8 @@ mod tests {
         assert_eq!(
             bus.transactions,
             [
-                Transaction::Read { addr: 0, width: Width::Word, access: Access::NonSeq, value: 0xE3A0_0001 },
-                Transaction::Write { addr: 0x41, width: Width::Byte, access: Access::NonSeq, value: 0x7F },
+                Transaction::Read { addr: 0, size: Size::Word, access: Access::NonSeq, value: 0xE3A0_0001 },
+                Transaction::Write { addr: 0x41, size: Size::Byte, access: Access::NonSeq, value: 0x7F },
                 Transaction::Internal { cycles: 2 },
             ]
         );

@@ -3,7 +3,8 @@
 //! and the basic step (halfword fetches, PC += 2). Everything else is checked by
 //! `thumb_arm_equivalence`.
 
-use crate::bus::test_bus::{Transaction, Width};
+use crate::bus::test_bus::{Transaction};
+use crate::bus::Size;
 use crate::bus::Access;
 use crate::cpu::instruction::Condition;
 use crate::cpu::registers::{Mode, Reg::*, RegisterAccess};
@@ -21,7 +22,7 @@ fn step_fetches_halfwords_and_advances_by_2() {
     assert_eq!(cpu.pc(), 6);
     assert_eq!(
         bus.transactions,
-        [Transaction::Read { addr: 4, width: Width::Half, access: Access::Seq, value: t_nop() as u32 }]
+        [Transaction::Read { addr: 4, size: Size::Half, access: Access::Seq, value: t_nop() as u32 }]
     );
 }
 
@@ -39,7 +40,7 @@ fn pc_relative_load_clears_bit_1_of_pc() {
         .transactions
         .iter()
         .filter_map(|t| match *t {
-            Transaction::Read { addr, width: Width::Word, .. } => Some(addr),
+            Transaction::Read { addr, size: Size::Word, .. } => Some(addr),
             _ => None,
         })
         .collect();

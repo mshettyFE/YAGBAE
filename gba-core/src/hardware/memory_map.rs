@@ -6,14 +6,7 @@
 //!
 //! Values from GBATEK ("GBA Memory Map").
 
-/// Width of the data bus to a device. Decides access costs: a 32-bit access to a 16-bit
-/// device takes two accesses, and an 8-bit device only ever sees 8 bits.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum BusWidth {
-    Bits8,
-    Bits16,
-    Bits32,
-}
+use crate::bus::Size;
 
 /// What an address range is wired to.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -53,7 +46,9 @@ pub struct Mapping {
     /// The device repeats every `period` bytes across the range (mirroring). Equal to
     /// `end - start` when the device isn't mirrored.
     pub period: u32,
-    pub bus_width: BusWidth,
+    /// Width of the data bus to the device. Decides access costs: a word access to a
+    /// halfword-wide device takes two accesses; a byte-wide device only ever moves a byte.
+    pub bus_width: Size,
     pub target: Target,
 }
 
@@ -69,13 +64,12 @@ impl Mapping {
         (addr - self.start) % self.period
     }
 
-    /// How many bus accesses an access of `bytes` (1, 2 or 4) takes on this device's bus.
-    /// A 32-bit access to a 16-bit device is split into two halfword accesses. An 8-bit device
-    /// takes one access whatever the width.
-    pub const fn accesses(&self, bytes: u32) -> u32 {
-        debug_assert!(matches!(bytes, 1 | 2 | 4));
-        match self.bus_width {
-            BusWidth::Bits16 if bytes == 4 => 2,
+    /// How many bus accesses an access of `size` takes on this device's bus. A word access to
+    /// a halfword-wide device is split into two halfword accesses. A byte-wide device takes one
+    /// access whatever the size.
+    pub const fn accesses(&self, size: Size) -> u32 {
+        match (self.bus_width, size) {
+            (Size::Half, Size::Word) => 2,
             _ => 1,
         }
     }
@@ -86,19 +80,19 @@ const MB: u32 = 1024 * KB;
 
 /// The GBA memory map, in address order. Gaps are unmapped.
 pub const GBA_MEMORY_MAP: &[Mapping] = &[
-    Mapping { name: "BIOS", start: 0x0000_0000, end: 0x0000_4000, period: 16 * KB, bus_width: BusWidth::Bits32, target: Target::Bios },
-    Mapping { name: "EWRAM", start: 0x0200_0000, end: 0x0300_0000, period: 256 * KB, bus_width: BusWidth::Bits16, target: Target::Ewram },
-    Mapping { name: "IWRAM", start: 0x0300_0000, end: 0x0400_0000, period: 32 * KB, bus_width: BusWidth::Bits32, target: Target::Iwram },
+    Mapping { name: "BIOS", start: 0x0000_0000, end: 0x0000_4000, period: 16 * KB, bus_width: Size::Word, target: Target::Bios },
+    Mapping { name: "EWRAM", start: 0x0200_0000, end: 0x0300_0000, period: 256 * KB, bus_width: Size::Half, target: Target::Ewram },
+    Mapping { name: "IWRAM", start: 0x0300_0000, end: 0x0400_0000, period: 32 * KB, bus_width: Size::Word, target: Target::Iwram },
     // Only 0x000..0x400 holds registers (plus one mirrored at 0x800, handled by the IO
     // dispatcher); the rest of the block is unused.
-    Mapping { name: "IO", start: 0x0400_0000, end: 0x0400_0400, period: KB, bus_width: BusWidth::Bits32, target: Target::Io },
-    Mapping { name: "Palette", start: 0x0500_0000, end: 0x0600_0000, period: KB, bus_width: BusWidth::Bits16, target: Target::Palette },
-    Mapping { name: "VRAM", start: 0x0600_0000, end: 0x0700_0000, period: 128 * KB, bus_width: BusWidth::Bits16, target: Target::Vram },
-    Mapping { name: "OAM", start: 0x0700_0000, end: 0x0800_0000, period: KB, bus_width: BusWidth::Bits32, target: Target::Oam },
-    Mapping { name: "ROM (wait state 0)", start: 0x0800_0000, end: 0x0A00_0000, period: 32 * MB, bus_width: BusWidth::Bits16, target: Target::Rom { wait_state: 0 } },
-    Mapping { name: "ROM (wait state 1)", start: 0x0A00_0000, end: 0x0C00_0000, period: 32 * MB, bus_width: BusWidth::Bits16, target: Target::Rom { wait_state: 1 } },
-    Mapping { name: "ROM (wait state 2)", start: 0x0C00_0000, end: 0x0E00_0000, period: 32 * MB, bus_width: BusWidth::Bits16, target: Target::Rom { wait_state: 2 } },
-    Mapping { name: "Save", start: 0x0E00_0000, end: 0x1000_0000, period: 64 * KB, bus_width: BusWidth::Bits8, target: Target::Save },
+    Mapping { name: "IO", start: 0x0400_0000, end: 0x0400_0400, period: KB, bus_width: Size::Word, target: Target::Io },
+    Mapping { name: "Palette", start: 0x0500_0000, end: 0x0600_0000, period: KB, bus_width: Size::Half, target: Target::Palette },
+    Mapping { name: "VRAM", start: 0x0600_0000, end: 0x0700_0000, period: 128 * KB, bus_width: Size::Half, target: Target::Vram },
+    Mapping { name: "OAM", start: 0x0700_0000, end: 0x0800_0000, period: KB, bus_width: Size::Word, target: Target::Oam },
+    Mapping { name: "ROM (wait state 0)", start: 0x0800_0000, end: 0x0A00_0000, period: 32 * MB, bus_width: Size::Half, target: Target::Rom { wait_state: 0 } },
+    Mapping { name: "ROM (wait state 1)", start: 0x0A00_0000, end: 0x0C00_0000, period: 32 * MB, bus_width: Size::Half, target: Target::Rom { wait_state: 1 } },
+    Mapping { name: "ROM (wait state 2)", start: 0x0C00_0000, end: 0x0E00_0000, period: 32 * MB, bus_width: Size::Half, target: Target::Rom { wait_state: 2 } },
+    Mapping { name: "Save", start: 0x0E00_0000, end: 0x1000_0000, period: 64 * KB, bus_width: Size::Byte, target: Target::Save },
 ];
 
 #[cfg(test)]
@@ -170,11 +164,11 @@ mod tests {
 
     #[test]
     fn accesses_depend_on_bus_width() {
-        // (region, accesses for 1, 2 and 4 bytes)
+        // (region, accesses for a byte, halfword and word access)
         let cases = [("IWRAM", [1, 1, 1]), ("EWRAM", [1, 1, 2]), ("ROM (wait state 0)", [1, 1, 2]), ("Save", [1, 1, 1])];
         for (name, expected) in cases {
             let m = mapping(name);
-            assert_eq!([m.accesses(1), m.accesses(2), m.accesses(4)], expected, "{name}");
+            assert_eq!([m.accesses(Size::Byte), m.accesses(Size::Half), m.accesses(Size::Word)], expected, "{name}");
         }
     }
 }

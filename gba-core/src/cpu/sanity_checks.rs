@@ -33,7 +33,8 @@ use super::psr::Psr;
 use super::test_rng::{rng_for, Rng, RngExt};
 use super::registers::{Mode, Reg, RegisterAccess};
 use super::CPU;
-use crate::bus::test_bus::{TestBus, Transaction, Width};
+use crate::bus::test_bus::{TestBus, Transaction};
+use crate::bus::Size;
 use crate::bus::Access;
 
 const MEMORY_SIZE: usize = 0x1000;
@@ -94,8 +95,8 @@ fn instruction_size(thumb: bool) -> u32 {
     if thumb { 2 } else { 4 }
 }
 
-fn fetch_width(thumb: bool) -> Width {
-    if thumb { Width::Half } else { Width::Word }
+fn fetch_size(thumb: bool) -> Size {
+    if thumb { Size::Half } else { Size::Word }
 }
 
 /// The properties every step must have, numbered as in the module docs (1–5), plus "didn't
@@ -160,24 +161,24 @@ fn step_and_check(cpu: &mut CPU, bus: &mut TestBus) -> Result<(), Violation> {
     let after = cpu.status_register();
     let pc_after = cpu.pc();
     let states = format!("{before:?} -> {after:?}");
-    let reads: Vec<(u32, Width, Access)> = bus
+    let reads: Vec<(u32, Size, Access)> = bus
         .transactions
         .iter()
         .filter_map(|t| match *t {
-            Transaction::Read { addr, width, access, .. } => Some((addr, width, access)),
+            Transaction::Read { addr, size, access, .. } => Some((addr, size, access)),
             _ => None,
         })
         .collect();
 
     // 1. The step starts with its fetch at the old PC.
     let first = bus.transactions.first().copied();
-    let fetch_ok = matches!(first, Some(Transaction::Read { addr, width, .. }) if addr == pc_before && width == fetch_width(before.thumb));
+    let fetch_ok = matches!(first, Some(Transaction::Read { addr, size, .. }) if addr == pc_before && size == fetch_size(before.thumb));
     ensure!(fetch_ok, Invariant::FetchFirst, ctx, "first transaction should be the fetch at {pc_before:#x}: {first:?}; {states}");
 
     // 2. PC advanced by one instruction, or the step ends with the refill of the new target.
     if cpu.pipeline_flushed {
         let size = instruction_size(after.thumb);
-        let width = fetch_width(after.thumb);
+        let width = fetch_size(after.thumb);
         let expected = [(pc_after.wrapping_sub(2 * size), width, Access::NonSeq), (pc_after.wrapping_sub(size), width, Access::Seq)];
         ensure!(reads.len() >= 3, Invariant::PcAdvanceOrRefill, ctx, "a flush needs the fetch plus two refill reads: {reads:x?}; {states}");
         ensure!(reads[reads.len() - 2..] == expected, Invariant::PcAdvanceOrRefill, ctx, "refill fetches {:x?}, expected {expected:x?}; {states}", &reads[reads.len() - 2..]);

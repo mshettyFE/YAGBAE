@@ -1,6 +1,7 @@
 //! Branch execution: targets, the link register, state switching and refill fetches.
 
-use crate::bus::test_bus::{Transaction, Width};
+use crate::bus::test_bus::{Transaction};
+use crate::bus::Size;
 use crate::bus::Access;
 use crate::cpu::instruction::Condition;
 use crate::cpu::registers::Reg::*;
@@ -8,11 +9,11 @@ use crate::cpu::test_asm::*;
 use crate::cpu::test_harness::run_arm;
 
 /// (address, width, access) of each read, for checking refill fetches.
-fn reads(transactions: &[Transaction]) -> Vec<(u32, Width, Access)> {
+fn reads(transactions: &[Transaction]) -> Vec<(u32, Size, Access)> {
     transactions
         .iter()
         .map(|t| match *t {
-            Transaction::Read { addr, width, access, .. } => (addr, width, access),
+            Transaction::Read { addr, size, access, .. } => (addr, size, access),
             other => panic!("unexpected {other:?}"),
         })
         .collect()
@@ -25,7 +26,7 @@ fn b_jumps_and_refills() {
     assert_eq!(cpu.read_reg(LR), 0, "B doesn't touch LR");
     assert_eq!(
         reads(&bus.transactions),
-        [(8, Width::Word, Access::Seq), (0x40, Width::Word, Access::NonSeq), (0x44, Width::Word, Access::Seq)],
+        [(8, Size::Word, Access::Seq), (0x40, Size::Word, Access::NonSeq), (0x44, Size::Word, Access::Seq)],
         "2S + 1N"
     );
 }
@@ -48,7 +49,7 @@ fn branch_not_taken_just_advances() {
     // Reset leaves Z clear, so BEQ fails.
     let (cpu, bus) = run_arm(&[cond(b(branch_offset(0, 0x40)), Condition::Eq)], 1, |_| {});
     assert_eq!(cpu.pc(), 12);
-    assert_eq!(reads(&bus.transactions), [(8, Width::Word, Access::Seq)]);
+    assert_eq!(reads(&bus.transactions), [(8, Size::Word, Access::Seq)]);
 }
 
 #[test]
@@ -58,7 +59,7 @@ fn bx_to_thumb() {
     assert_eq!(cpu.pc(), 0x104, "THUMB: PC = target + 4");
     assert_eq!(
         reads(&bus.transactions),
-        [(8, Width::Word, Access::Seq), (0x100, Width::Half, Access::NonSeq), (0x102, Width::Half, Access::Seq)],
+        [(8, Size::Word, Access::Seq), (0x100, Size::Half, Access::NonSeq), (0x102, Size::Half, Access::Seq)],
         "refill uses THUMB halfword fetches"
     );
 }

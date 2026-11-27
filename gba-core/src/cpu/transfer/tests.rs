@@ -1,7 +1,8 @@
 //! Load/store execution: addressing modes, widths, misaligned behavior, PC special cases and
 //! bus timing. Programs live at 0, data around 0x800.
 
-use crate::bus::test_bus::{TestBus, Transaction, Width};
+use crate::bus::test_bus::{TestBus, Transaction};
+use crate::bus::Size;
 use crate::bus::Access;
 use crate::cpu::instruction::{HalfwordKind, HalfwordOffset, Indexing, ShiftType, TransferOffset};
 use crate::cpu::registers::Reg::*;
@@ -180,10 +181,10 @@ fn load_timing() {
         bus.transactions,
         [
             // Fetch of address 8, past the two-instruction program, so it reads empty memory.
-            Transaction::Read { addr: 8, width: Width::Word, access: Access::Seq, value: 0 },
-            Transaction::Read { addr: 0x800, width: Width::Word, access: Access::NonSeq, value: 7 },
+            Transaction::Read { addr: 8, size: Size::Word, access: Access::Seq, value: 0 },
+            Transaction::Read { addr: 0x800, size: Size::Word, access: Access::NonSeq, value: 7 },
             Transaction::Internal { cycles: 1 },
-            Transaction::Read { addr: 12, width: Width::Word, access: Access::NonSeq, value: 0 },
+            Transaction::Read { addr: 12, size: Size::Word, access: Access::NonSeq, value: 0 },
         ]
     );
 }
@@ -198,9 +199,9 @@ fn store_timing() {
     assert_eq!(
         bus.transactions,
         [
-            Transaction::Read { addr: 8, width: Width::Word, access: Access::Seq, value: 0 },
-            Transaction::Write { addr: 0x800, width: Width::Word, access: Access::NonSeq, value: 3 },
-            Transaction::Read { addr: 12, width: Width::Word, access: Access::NonSeq, value: 0 },
+            Transaction::Read { addr: 8, size: Size::Word, access: Access::Seq, value: 0 },
+            Transaction::Write { addr: 0x800, size: Size::Word, access: Access::NonSeq, value: 3 },
+            Transaction::Read { addr: 12, size: Size::Word, access: Access::NonSeq, value: 0 },
         ]
     );
 }
@@ -215,9 +216,9 @@ fn swap_timing() {
     assert_eq!(
         bus.transactions,
         [
-            Transaction::Read { addr: 8, width: Width::Word, access: Access::Seq, value: 0 },
-            Transaction::Read { addr: 0x800, width: Width::Word, access: Access::NonSeq, value: 1 },
-            Transaction::Write { addr: 0x800, width: Width::Word, access: Access::NonSeq, value: 2 },
+            Transaction::Read { addr: 8, size: Size::Word, access: Access::Seq, value: 0 },
+            Transaction::Read { addr: 0x800, size: Size::Word, access: Access::NonSeq, value: 1 },
+            Transaction::Write { addr: 0x800, size: Size::Word, access: Access::NonSeq, value: 2 },
             Transaction::Internal { cycles: 1 },
         ]
     );
