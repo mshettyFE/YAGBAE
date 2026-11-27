@@ -12,14 +12,34 @@ use exception::Exception;
 use psr::Psr;
 use registers::{Mode, Reg, RegisterAccess, RegisterFile};
 
+/// The ARM7TDMI core.
+///
+/// Pipeline model: `pipeline[0]` is the next opcode to execute, `pipeline[1]` the one fetched
+/// after it. R15 always holds the address of the *next fetch*, which is the executing
+/// instruction + 8 (ARM) or + 4 (THUMB), so instructions read PC with no special case.
+///
+/// A new `CPU` must be `reset` before stepping, to fill the pipeline from the reset vector.
 #[derive(Default, Debug)]
 pub struct CPU {
     registers: RegisterFile,
     pipeline: [u32; 2],
-    next_fetch: Access // need to calculate this on the fly in step   
+    /// Access type of the next instruction fetch: `Seq` after a fetch, `NonSeq` after a data
+    /// access (loads/stores set this) or a pipeline flush.
+    next_fetch: Access,
+    /// Set by `flush_pipeline`. If in a step, the step doesn't also advance PC.
+    pipeline_flushed: bool,
 }
 
 impl CPU {
+    /// Power-on reset: registers to their reset state (SVC mode, ARM state, IRQ/FIQ masked,
+    /// PC = 0) and the pipeline refilled from the reset vector. On hardware, reset behaves like
+    /// a branch to 0, so it reuses `flush_pipeline`: the first `step` then executes the
+    /// instruction at address 0.
+    pub fn reset<B: Bus>(&mut self, bus: &mut B) {
+        self.registers = RegisterFile::default();
+        self.flush_pipeline(bus);
+    }
+
     /// Execute exactly one instruction, or take a pending interrupt instead.
     ///
     /// Interrupts are only taken at instruction boundaries, as on hardware. Time advances
@@ -28,8 +48,47 @@ impl CPU {
     ///
     /// `irq` is the state of the nIRQ line (true = asserted)
     pub fn step<B: Bus>(&mut self, bus: &mut B, irq: bool) {
-        let _ = (bus, irq);
-        todo!("take IRQ if pending and unmasked, else fetch/decode/execute one instruction")
+        let psr = self.status_register();
+        if irq && !psr.irq_disabled {
+            // The instruction in pipeline[0] hasn't run yet; it's where the handler returns to.
+            let next_instruction = self.pc().wrapping_sub(2 * self.instruction_size());
+            self.enter_exception(Exception::Irq, next_instruction);
+            self.flush_pipeline(bus);
+            return;
+        }
+
+        // On hardware, the next instruction is fetched in the first cycle of this
+        // one, before any of its data accesses. PC itself only advances after execution, so
+        // the instruction still reads PC as its own address + 8 / + 4.
+        let opcode = self.pipeline[0];
+        self.pipeline[0] = self.pipeline[1];
+        self.pipeline[1] = self.fetch(bus, self.pc());
+        self.pipeline_flushed = false;
+
+        self.execute(bus, opcode, psr.thumb);
+
+        if !self.pipeline_flushed {
+            let next = self.pc().wrapping_add(self.instruction_size());
+            self.set_pc(next);
+        }
+    }
+
+    /// Decode and execute one opcode (ARM or THUMB according to `thumb`).
+    fn execute<B: Bus>(&mut self, bus: &mut B, opcode: u32, thumb: bool) {
+        let _ = (bus, opcode, thumb);
+        todo!("check condition, decode, execute")
+    }
+
+    /// Read one instruction at `addr` (a word in ARM state, a halfword in THUMB), using and
+    /// then updating `next_fetch`. Does not change PC.
+    fn fetch<B: Bus>(&mut self, bus: &mut B, addr: u32) -> u32 {
+        let access = self.next_fetch;
+        self.next_fetch = Access::Seq;
+        if self.status_register().thumb {
+            bus.read16(addr, access).value as u32
+        } else {
+            bus.read32(addr, access).value
+        }
     }
 
     /// Enter an exception: the ARM7TDMI's mechanical entry sequence.
@@ -71,12 +130,33 @@ impl CPU {
     /// PC, exception entry and exception return. For an exception return, restore CPSR from
     /// SPSR first, so the refill fetches in the restored state (ARM or THUMB).
     ///
-    /// The refill is two fetches, 1N + 2S cycles together with the first fetch of the next
-    /// step: one non-sequential fetch at PC, one sequential at PC + 4 (ARM) or PC + 2 (THUMB).
-    /// Afterwards PC reads as the fetch address: current instruction + 8 (ARM) or + 4 (THUMB).
+    /// The refill is a non-sequential fetch at PC then a sequential one at PC + 4 (ARM) or
+    /// PC + 2 (THUMB). PC is
+    /// first forced to alignment (the low bits are ignored, as on hardware), and afterwards
+    /// points at the next fetch: the target + 8 (ARM) or + 4 (THUMB).
     fn flush_pipeline<B: Bus>(&mut self, bus: &mut B) {
-        let _ = bus;
-        todo!("discard prefetched opcodes; refill with an N fetch then an S fetch in the current state")
+        let size = self.instruction_size();
+        let target = self.pc() & !(size - 1);
+        self.next_fetch = Access::NonSeq;
+        self.pipeline[0] = self.fetch(bus, target);
+        self.pipeline[1] = self.fetch(bus, target.wrapping_add(size));
+        self.set_pc(target.wrapping_add(2 * size));
+        self.pipeline_flushed = true;
+    }
+
+    /// 4 in ARM state, 2 in THUMB state.
+    fn instruction_size(&self) -> u32 {
+        if self.status_register().thumb { 2 } else { 4 }
+    }
+
+    /// R15: the address of the next fetch. PC isn't banked, so the mode doesn't matter.
+    fn pc(&self) -> u32 {
+        self.registers.read(Reg::PC, self.mode())
+    }
+
+    fn set_pc(&mut self, value: u32) {
+        let mode = self.mode();
+        self.registers.write(Reg::PC, mode, value);
     }
 
     /// The CPSR, decoded.
@@ -128,5 +208,95 @@ mod tests {
         assert_eq!(cpu.registers.read(Reg::LR, Mode::IRQ), 0x0800_0106, "LR_irq = next + 4");
         assert_eq!(cpu.registers.read(Reg::LR, Mode::USR), 0, "User LR untouched");
         assert_eq!(cpu.registers.read(Reg::PC, Mode::IRQ), 0x18, "PC = IRQ vector");
+    }
+
+    use crate::bus::test_bus::{TestBus, Transaction, Width};
+    use test_asm::*;
+
+    fn fetch_read(addr: u32, width: Width, access: Access, value: u32) -> Transaction {
+        Transaction::Read { addr, width, access, value }
+    }
+
+    /// Reset fills the pipeline from the reset vector with one N and one S fetch, leaving PC at
+    /// the next fetch address (0 + 8).
+    #[test]
+    fn reset_fills_pipeline_from_vector() {
+        let mut bus = TestBus::new(0x1000);
+        bus.load_arm(0, &[nop(), mov(Reg::R0, imm(1))]);
+        let mut cpu = CPU::default();
+        cpu.reset(&mut bus);
+
+        assert_eq!(cpu.pipeline, [nop(), mov(Reg::R0, imm(1))]);
+        assert_eq!(cpu.pc(), 8);
+        assert_eq!(cpu.mode(), Mode::SVC);
+        assert_eq!(
+            bus.transactions,
+            [
+                fetch_read(0, Width::Word, Access::NonSeq, nop()),
+                fetch_read(4, Width::Word, Access::Seq, mov(Reg::R0, imm(1))),
+            ]
+        );
+    }
+
+    /// A flush in THUMB state fetches halfwords and forces PC to halfword alignment.
+    #[test]
+    fn flush_in_thumb_fetches_halfwords() {
+        let mut bus = TestBus::new(0x1000);
+        bus.load_thumb(0x100, &[t_mov(Reg::R0, 1), t_nop()]);
+        let mut cpu = CPU::default();
+        let mut psr = cpu.status_register();
+        psr.thumb = true;
+        cpu.set_status_register(psr);
+        cpu.set_pc(0x101);
+
+        cpu.flush_pipeline(&mut bus);
+
+        assert_eq!(cpu.pipeline, [t_mov(Reg::R0, 1) as u32, t_nop() as u32]);
+        assert_eq!(cpu.pc(), 0x104);
+        assert_eq!(
+            bus.transactions,
+            [
+                fetch_read(0x100, Width::Half, Access::NonSeq, t_mov(Reg::R0, 1) as u32),
+                fetch_read(0x102, Width::Half, Access::Seq, t_nop() as u32),
+            ]
+        );
+    }
+
+    /// A pending, unmasked IRQ is taken instead of executing: LR points 4 past the instruction
+    /// that would have run, and the pipeline is refilled from the IRQ vector.
+    #[test]
+    fn step_takes_unmasked_irq() {
+        let mut bus = TestBus::new(0x1000);
+        bus.load_arm(0x18, &[nop(), nop()]);
+        let mut cpu = CPU::default();
+        cpu.reset(&mut bus);
+        let mut psr = cpu.status_register();
+        psr.irq_disabled = false;
+        cpu.set_status_register(psr);
+        bus.transactions.clear();
+
+        cpu.step(&mut bus, true);
+
+        // Pipeline held the instructions at 0 and 4; the one at 0 is next to run.
+        assert_eq!(cpu.registers.read(Reg::LR, Mode::IRQ), 0 + 4);
+        assert_eq!(cpu.mode(), Mode::IRQ);
+        assert_eq!(cpu.pc(), 0x18 + 8);
+        assert_eq!(
+            bus.transactions,
+            [
+                fetch_read(0x18, Width::Word, Access::NonSeq, nop()),
+                fetch_read(0x1C, Width::Word, Access::Seq, nop()),
+            ]
+        );
+    }
+
+    /// A masked IRQ is ignored; reset leaves IRQs masked.
+    #[test]
+    #[should_panic(expected = "check condition, decode, execute")]
+    fn step_ignores_masked_irq() {
+        let mut bus = TestBus::new(0x1000);
+        let mut cpu = CPU::default();
+        cpu.reset(&mut bus);
+        cpu.step(&mut bus, true); // reaches execute, which is still a stub
     }
 }
