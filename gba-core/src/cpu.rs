@@ -5,6 +5,8 @@ mod psr;
 mod registers;
 #[cfg(test)]
 mod test_asm;
+#[cfg(test)]
+mod thumb_arm_equivalence;
 mod unpredictable;
 
 use crate::bus::{Bus, Access};
