@@ -5,6 +5,7 @@ use super::instruction::{DataProcessing, ShiftAmount, ShifterOperand};
 use super::psr::Psr;
 use super::registers::{Reg, RegisterAccess};
 use super::shifter::{rotated_immediate, shift_by_immediate, shift_by_register};
+use super::unpredictable;
 use super::CPU;
 use crate::bus::Bus;
 
@@ -36,11 +37,16 @@ impl CPU {
         let (result, flags) = alu(op, a, operand.value, operand.carry, psr.flags);
 
         if set_flags {
-            if rd == Reg::PC {
-                // Exception return: restore the CPSR from the current mode's SPSR.
+            if rd == Reg::PC && op.writes_result() {
+                // Exception return: restore the CPSR from the current mode's SPSR. (The PC
+                // write and pipeline refill below then happen in the restored state.)
                 let spsr = self.registers.spsr(psr.mode);
                 self.set_status_register(Psr::from_bits(spsr, psr.mode));
             } else {
+                if rd == Reg::PC {
+                    // A compare with Rd = PC: Rd should be zero for compares, so ignore it.
+                    unpredictable::compare_with_pc_destination();
+                }
                 let mut new = psr;
                 new.flags = flags;
                 self.set_status_register(new);
