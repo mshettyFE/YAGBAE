@@ -40,7 +40,7 @@ impl CPU {
         let cycles = if accumulate { m + 1 } else { m };
         bus.internal_cycles(cycles);
 
-        self.write_reg(rd, result);
+        self.write_results(bus, &[(rd, result)]);
         if set_flags {
             self.set_nz(result >> 31 != 0, result == 0);
         }
@@ -65,8 +65,7 @@ impl CPU {
         let cycles = if accumulate { m + 2 } else { m + 1 };
         bus.internal_cycles(cycles);
 
-        self.write_reg(rd_lo, result as u32);
-        self.write_reg(rd_hi, (result >> 32) as u32);
+        self.write_results(bus, &[(rd_lo, result as u32), (rd_hi, (result >> 32) as u32)]);
         if set_flags {
             self.set_nz(result >> 63 != 0, result == 0);
         }

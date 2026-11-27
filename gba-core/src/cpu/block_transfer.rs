@@ -53,7 +53,7 @@ impl CPU {
         if load {
             // Write back first, so a loaded Rn overwrites it.
             if writeback {
-                self.write_reg(rn, final_base);
+                self.write_back_base(rn, final_base);
             }
             for reg in in_list {
                 let value = bus.read32(addr, access).value;
@@ -81,7 +81,7 @@ impl CPU {
                 // Writeback happens after the first store, so later registers (including a
                 // later Rn) see the new base.
                 if i == 0 && writeback {
-                    self.write_reg(rn, final_base);
+                    self.write_back_base(rn, final_base);
                 }
                 addr = addr.wrapping_add(4);
                 access = Access::Seq;

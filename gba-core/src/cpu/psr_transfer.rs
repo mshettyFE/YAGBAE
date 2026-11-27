@@ -16,18 +16,19 @@ use super::registers::{Mode, RegisterAccess};
 use super::shifter::rotated_immediate;
 use super::unpredictable;
 use super::CPU;
+use crate::bus::Bus;
 
 /// The CPSR's T bit.
 const T_BIT: u32 = 1 << 5;
 
 impl CPU {
-    pub(super) fn execute_mrs(&mut self, instruction: Mrs) {
+    pub(super) fn execute_mrs<B: Bus>(&mut self, bus: &mut B, instruction: Mrs) {
         let Mrs { psr, rd } = instruction;
         let value = match psr {
             PsrKind::Cpsr => self.registers.cpsr(),
             PsrKind::Spsr => self.registers.spsr(self.mode()),
         };
-        self.write_reg(rd, value);
+        self.write_results(bus, &[(rd, value)]);
     }
 
     pub(super) fn execute_msr(&mut self, instruction: Msr) {

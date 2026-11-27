@@ -59,3 +59,16 @@ pub(super) fn writeback_to_pc() {
 pub(super) fn msr_changes_thumb_bit() {
     strict_violation!("MSR changing the CPSR T bit (unpredictable on hardware)");
 }
+
+/// A compare (TST/TEQ/CMP/CMN) with S and Rd = PC. On older ARMs this copied SPSR into CPSR
+/// (TEQP and friends); on ARMv4 Rd is a should-be-zero field for compares. Rd is ignored and
+/// the flags are set normally. 
+pub(super) fn compare_with_pc_destination() {
+    strict_violation!("compare with Rd = PC (unpredictable on ARMv4)");
+}
+
+/// A multiply, SWP or MRS with PC as a destination register. The value is written to PC and
+/// the write treated as a branch (the pipeline is refilled), so the CPU stays consistent.
+pub(super) fn pc_as_destination() {
+    strict_violation!("multiply/SWP/MRS with PC as a destination (unpredictable on hardware)");
+}

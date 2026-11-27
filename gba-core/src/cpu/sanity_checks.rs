@@ -408,3 +408,41 @@ fn collect(seed: u64, runs: std::ops::Range<u64>) {
     write_report(&report);
     assert!(groups.is_empty(), "{report}");
 }
+
+/// The burn-in's findings, as fixed regression tests: one opcode per group, run once from a
+/// fixed state (independent of the random streams), with flags chosen so its condition passes.
+/// Each must satisfy every invariant.
+#[test]
+fn burn_in_findings_stay_fixed() {
+    // (opcode, what it is, flags N Z C V that make its condition pass)
+    let cases: [(u32, &str, [bool; 4]); 6] = [
+        (0xB8EF_2283, "STMIALT PC!, {R0, R1, R7, R9, SP}^ (writeback to PC)", [true, false, false, false]),
+        (0xE350_FA9B, "CMP R0, #0x09B00000 with Rd field = PC (S + Rd = PC on a compare)", [false; 4]),
+        (0x40FF_0A9D, "SMLALSMI R0, PC, SP, R10 (RdHi = PC)", [true, false, false, false]),
+        (0x801F_2E92, "MULSHI PC, R2, LR (Rd = PC)", [false, false, true, false]),
+        (0x3103_FA0B, "MRSCC PC, CPSR (Rd = PC)", [false; 4]),
+        (0xE10E_FB9F, "SWP PC, PC, [LR] (Rd = PC)", [false; 4]),
+    ];
+    for (opcode, asm, [n, z, c, v]) in cases {
+        let mut bus = TestBus::new(MEMORY_SIZE);
+        bus.load_arm(0, &[opcode]);
+        let mut cpu = CPU::default();
+        cpu.reset(&mut bus); // SVC mode
+        // Large, distinct register values, so a result written to PC can't happen to equal the
+        // PC the step would have had anyway (memory is mirrored, so they're all valid addresses).
+        for i in 0..15 {
+            cpu.write_reg(Reg::from_index(i), 0x9E37_79B9u32.wrapping_mul(i + 1));
+        }
+        let mut psr = cpu.status_register();
+        psr.flags = super::psr::Flags { n, z, c, v };
+        cpu.set_status_register(psr);
+        // A THUMB, ABT-mode SPSR: what made the compare case switch state without a refill.
+        cpu.registers.set_spsr(Mode::SVC, 0x0000_0037);
+
+        let cond = decode_arm(opcode).cond();
+        assert!(psr.flags.satisfies(cond), "{asm}: test setup must make {cond:?} pass");
+        if let Err(v) = step_and_check(&mut cpu, &mut bus) {
+            panic!("{asm} ({opcode:#010x}): {:?} broken: {}", v.invariant, v.detail);
+        }
+    }
+}

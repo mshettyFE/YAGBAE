@@ -100,7 +100,7 @@ impl CPU {
         };
         bus.internal_cycles(1);
         self.next_fetch = Access::NonSeq;
-        self.write_reg(rd, old);
+        self.write_results(bus, &[(rd, old)]);
     }
 
     /// The address to access, and the address to write back to Rn (if any).
@@ -124,7 +124,9 @@ impl CPU {
     pub(super) fn finish_load<B: Bus>(&mut self, bus: &mut B, rn: Reg, writeback: Option<u32>, rd: Reg, value: u32) {
         bus.internal_cycles(1);
         self.next_fetch = Access::NonSeq;
-        self.write_back(rn, writeback); // before Rd, so a loaded Rd = Rn wins
+        if let Some(addr) = writeback {
+            self.write_back_base(rn, addr); // before Rd, so a loaded Rd = Rn wins
+        }
         self.write_reg(rd, value);
         if rd == Reg::PC {
             self.flush_pipeline(bus);
@@ -133,18 +135,11 @@ impl CPU {
 
     fn finish_store(&mut self, rn: Reg, writeback: Option<u32>) {
         self.next_fetch = Access::NonSeq;
-        self.write_back(rn, writeback);
-    }
-
-    fn write_back(&mut self, rn: Reg, writeback: Option<u32>) {
         if let Some(addr) = writeback {
-            if rn == Reg::PC {
-                unpredictable::writeback_to_pc();
-            } else {
-                self.write_reg(rn, addr);
-            }
+            self.write_back_base(rn, addr);
         }
     }
+
 }
 
 #[cfg(test)]

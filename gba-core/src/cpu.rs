@@ -106,7 +106,7 @@ impl CPU {
         use ArmInstruction as A;
         match instruction {
             A::DataProcessing(_, i) => self.execute_data_processing(bus, i),
-            A::Mrs(_, i) => self.execute_mrs(i),
+            A::Mrs(_, i) => self.execute_mrs(bus, i),
             A::Msr(_, i) => self.execute_msr(i),
             A::Multiply(_, i) => self.execute_multiply(bus, i),
             A::MultiplyLong(_, i) => self.execute_multiply_long(bus, i),
@@ -139,6 +139,30 @@ impl CPU {
     fn write_reg(&mut self, reg: Reg, value: u32) {
         let mode = self.mode();
         self.registers.write(reg, mode, value);
+    }
+
+    /// Write back a load/store's base register (single and block transfers). PC as the base with
+    /// writeback is unpredictable; the writeback is skipped, since writing PC here would bypass
+    /// the pipeline refill.
+    fn write_back_base(&mut self, rn: Reg, value: u32) {
+        if rn == Reg::PC {
+            unpredictable::writeback_to_pc();
+        } else {
+            self.write_reg(rn, value);
+        }
+    }
+
+    /// Write the result registers of an instruction for which a PC destination is
+    /// unpredictable (multiplies, SWP, MRS). A PC destination is treated as a branch, so the
+    /// pipeline is refilled and stays consistent with PC.
+    fn write_results<B: Bus>(&mut self, bus: &mut B, results: &[(Reg, u32)]) {
+        for &(reg, value) in results {
+            self.write_reg(reg, value);
+        }
+        if results.iter().any(|&(reg, _)| reg == Reg::PC) {
+            unpredictable::pc_as_destination();
+            self.flush_pipeline(bus);
+        }
     }
 
     /// Read one instruction at `addr` (a word in ARM state, a halfword in THUMB), using and
