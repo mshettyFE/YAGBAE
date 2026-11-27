@@ -2,13 +2,15 @@
 //! properly
 
 mod interrupts;
+mod io;
 mod memory_map;
 mod scheduler;
 mod waitstates;
 
 use crate::bus::{Access, Bus, Size, Timed, Width};
+use interrupts::Interrupts;
 use memory_map::{Target, decode};
-use scheduler::Scheduler;
+use scheduler::{Event, Scheduler};
 use waitstates::WaitStates;
 
 const KB: u32 = 1024;
@@ -36,15 +38,17 @@ pub(crate) struct Hardware {
     bios: Box<[u8]>,
     ewram: Box<[u8]>,
     iwram: Box<[u8]>,
-    /// Plain storage for now. TODO: dispatch by offset to the device owning each register.
-    io: Box<[u8]>,
+    /// IO registers no device owns yet (see `io.rs`). Shrinks as devices are added.
+    io_fallback: Box<[u8]>,
     palette: Box<[u8]>,
     vram: Box<[u8]>,
     oam: Box<[u8]>,
     rom: Box<[u8]>,
     /// SRAM. TODO: Flash and EEPROM saves, which are command-driven rather than memory.
     save: Box<[u8]>,
-    /// `WAITCNT`. TODO: reached by `WAITCNT` writes once IO dispatch exists.
+    /// `IE`, `IF`, `IME`.
+    interrupts: Interrupts,
+    /// `WAITCNT`, and what accesses cost.
     wait_states: WaitStates,
     scheduler: Scheduler,
 }
@@ -56,12 +60,13 @@ impl Default for Hardware {
             bios: zeroed(BIOS_SIZE),
             ewram: zeroed(EWRAM_SIZE),
             iwram: zeroed(IWRAM_SIZE),
-            io: zeroed(IO_SIZE),
+            io_fallback: zeroed(IO_SIZE),
             palette: zeroed(PALETTE_SIZE),
             vram: zeroed(VRAM_SIZE),
             oam: zeroed(OAM_SIZE),
             rom: Box::new([]),
             save: zeroed(SAVE_SIZE),
+            interrupts: Interrupts::default(),
             wait_states: WaitStates::default(),
             scheduler: Scheduler::default(),
         }
@@ -93,7 +98,7 @@ impl Hardware {
             Target::Bios => load(&self.bios, offset),
             Target::Ewram => load(&self.ewram, offset),
             Target::Iwram => load(&self.iwram, offset),
-            Target::Io => load(&self.io, offset),
+            Target::Io => self.io_read(offset),
             Target::Palette => load(&self.palette, offset),
             Target::Vram => load(&self.vram, vram_offset(offset)),
             Target::Oam => load(&self.oam, offset),
@@ -116,7 +121,7 @@ impl Hardware {
             Target::Bios | Target::Rom { .. } => {} // read-only
             Target::Ewram => store(&mut self.ewram, offset, data),
             Target::Iwram => store(&mut self.iwram, offset, data),
-            Target::Io => store(&mut self.io, offset, data),
+            Target::Io => self.io_write(offset, data),
             Target::Palette => store_video(&mut self.palette, offset, data),
             Target::Vram => {
                 let offset = vram_offset(offset);
@@ -148,6 +153,23 @@ impl Hardware {
             Size::Word => half(offset) | half(offset + 2) << 16,
             Size::Half | Size::Byte => half(offset) >> (8 * (offset & 1)),
         })
+    }
+
+    /// The CPU's IRQ input. Not inlined to keep Hardware interface intact
+    pub fn irq_line(&self) -> bool {
+        self.interrupts.irq_line()
+    }
+
+    /// Hand every due event to the device that owns it, one at a time (a handler can schedule
+    /// an event that's already due). Runs at the sync points: after each CPU instruction or DMA
+    /// unit, and before any IO access. See `design/scheduler.md`.
+    pub fn run_due_events(&mut self) {
+        while let Some((_, event)) = self.scheduler.pop_due() {
+            match event {
+                // TODO: the PPU's handlers, with PPU timing.
+                Event::HBlankStart | Event::LineEnd => {}
+            }
+        }
     }
 
     /// Advance time by an access's cost and hand it back with the value.

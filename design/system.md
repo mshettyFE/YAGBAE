@@ -63,36 +63,9 @@ and the equivalence test: `scheduler.md`. Implemented in `hardware/scheduler.rs`
 
 ## 3. IO register dispatch
 
-`Target::Io` accesses go to `Hardware::io_read16` / `io_write16` instead of a plain array.
-
-```rust
-fn io_read16(&mut self, offset: u32) -> u16;
-fn io_write16(&mut self, offset: u32, value: u16, mask: u16);  // mask = bytes being written
-```
-
-- **Halfword granularity**, because the registers are 16-bit. A word access is two halfword
-  accesses (low then high). A byte read takes one byte of the halfword.
-- **Byte writes carry a mask** (`0x00FF` or `0xFF00`) instead of read-modify-write: some
-  registers react to the write itself (`IF` acknowledges written 1 bits; DMA/timer control
-  start things), so writing back the unchanged byte would be wrong.
-- Dispatch is a `match` on the offset, calling the owning device. Each device stores its own
-  registers and applies its own read-only / write-only bits.
-- **Fallback**: offsets nobody owns yet go to the existing 1 KB array, so games reading back
-  an unimplemented register see what they wrote. Shrinks as devices are added.
-- `WAITCNT` (`0x204`) writes decode into `WaitStates`. The decoder gets back the tests removed
-  from `waitstates.rs` (every field, and `0x4317` = the common "3/1" setting).
-
-Initial owners:
-
-| Offset | Register | Owner |
-|---|---|---|
-| `0x000` | `DISPCNT` | `Ppu` (stored; used by rendering later) |
-| `0x004` | `DISPSTAT` | `Ppu` |
-| `0x006` | `VCOUNT` (read-only) | `Ppu` |
-| `0x200` | `IE` | `Interrupts` |
-| `0x202` | `IF` (write 1 to acknowledge) | `Interrupts` |
-| `0x204` | `WAITCNT` | `WaitStates` |
-| `0x208` | `IME` | `Interrupts` |
+`Target::Io` accesses go to `Hardware::io_read16` / `io_write16`, a `match` on the offset
+calling the owning device; devices are direct fields of `Hardware`. Halfword granularity,
+byte masks, the fallback array, `WAITCNT`, and the initial register owners: `io_dispatch.md`.
 
 ## 4. Interrupts
 

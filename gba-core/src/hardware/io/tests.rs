@@ -1,0 +1,118 @@
+//! IO dispatch through the real bus path: routing to `Interrupts` and `WaitStates`, byte /
+//! halfword / word conversion, and the fallback storage.
+
+use crate::bus::Access::{NonSeq, Seq};
+use crate::bus::Bus;
+use crate::hardware::Hardware;
+use crate::hardware::interrupts::Irq;
+
+const IO: u32 = 0x0400_0000;
+const IE: u32 = IO + 0x200;
+const IF: u32 = IO + 0x202;
+const WAITCNT: u32 = IO + 0x204;
+const IME: u32 = IO + 0x208;
+
+fn read16(hw: &mut Hardware, addr: u32) -> u16 {
+    hw.read16(addr, NonSeq).value
+}
+
+#[test]
+fn interrupt_registers_route_to_interrupts() {
+    let mut hw = Hardware::default();
+    hw.write16(IE, Irq::VBlank.bit() | Irq::Timer0.bit(), NonSeq);
+    hw.write16(IME, 1, NonSeq);
+    assert_eq!(read16(&mut hw, IE), Irq::VBlank.bit() | Irq::Timer0.bit());
+    assert_eq!(read16(&mut hw, IME), 1);
+    assert!(!hw.irq_line(), "nothing requested yet");
+    hw.interrupts.request(Irq::VBlank);
+    assert_eq!(read16(&mut hw, IF), Irq::VBlank.bit());
+    assert!(hw.irq_line());
+}
+
+/// Games commonly acknowledge with a halfword write of the bit they handled.
+#[test]
+fn writing_if_acknowledges() {
+    let mut hw = Hardware::default();
+    hw.interrupts.request(Irq::VBlank);
+    hw.interrupts.request(Irq::HBlank);
+    hw.write16(IF, Irq::VBlank.bit(), NonSeq);
+    assert_eq!(read16(&mut hw, IF), Irq::HBlank.bit());
+}
+
+/// A word at 0x200 covers IE (low half) and IF (high half): one store sets IE and acknowledges
+/// IF, each through its own register's rules.
+#[test]
+fn a_word_access_is_two_halfword_registers() {
+    let mut hw = Hardware::default();
+    hw.interrupts.request(Irq::Dma0);
+    hw.interrupts.request(Irq::Keypad);
+    hw.write32(IE, (Irq::Dma0.bit() as u32) << 16 | Irq::Keypad.bit() as u32, NonSeq);
+    assert_eq!(read16(&mut hw, IE), Irq::Keypad.bit());
+    assert_eq!(read16(&mut hw, IF), Irq::Keypad.bit(), "Dma0 acknowledged, Keypad still pending");
+    assert_eq!(hw.read32(IE, NonSeq).value, (Irq::Keypad.bit() as u32) << 16 | Irq::Keypad.bit() as u32);
+}
+
+/// A byte write to IF's high byte acknowledges only high-byte bits, even though the halfword
+/// it lands in also holds the low byte.
+#[test]
+fn byte_writes_reach_registers_with_a_mask() {
+    let mut hw = Hardware::default();
+    hw.interrupts.request(Irq::VBlank); // bit 0, low byte
+    hw.interrupts.request(Irq::Dma0); // bit 8, high byte
+    hw.write8(IF + 1, 0xFF, NonSeq);
+    assert_eq!(read16(&mut hw, IF), Irq::VBlank.bit());
+    // And byte reads take one byte of the register.
+    hw.write16(IE, 0x1234, NonSeq);
+    assert_eq!([hw.read8(IE, NonSeq).value, hw.read8(IE + 1, NonSeq).value], [0x34, 0x12]);
+}
+
+#[test]
+fn waitcnt_routes_to_wait_states_and_changes_rom_timing() {
+    let mut hw = Hardware::default();
+    hw.load_rom(vec![0; 0x100]);
+    assert_eq!(hw.read16(0x0800_0002, Seq).cycles, 3, "reset: window 0 sequential = 2 wait states");
+    hw.write16(WAITCNT, 0x4317, NonSeq);
+    assert_eq!(read16(&mut hw, WAITCNT), 0x4317);
+    assert_eq!(hw.read16(0x0800_0002, Seq).cycles, 2, "3/1 setting: 1 wait state");
+    assert_eq!(hw.read16(0x0800_0002, NonSeq).cycles, 4);
+}
+
+/// The usual startup idiom: read WAITCNT, OR in bits, write it back.
+#[test]
+fn waitcnt_read_modify_write_by_byte() {
+    let mut hw = Hardware::default();
+    hw.write16(WAITCNT, 0x4000, NonSeq); // prefetch enable
+    let low = hw.read8(WAITCNT, NonSeq).value;
+    hw.write8(WAITCNT, low | 0x17, NonSeq);
+    assert_eq!(read16(&mut hw, WAITCNT), 0x4017, "the high byte survives a low-byte write");
+}
+
+/// Registers nobody owns yet keep what's written, at every width.
+#[test]
+fn unowned_registers_fall_back_to_storage() {
+    let mut hw = Hardware::default();
+    let bg0cnt = IO + 0x008;
+    hw.write32(bg0cnt, 0xAABB_CCDD, NonSeq);
+    assert_eq!(hw.read32(bg0cnt, NonSeq).value, 0xAABB_CCDD);
+    hw.write8(bg0cnt + 1, 0x11, NonSeq);
+    assert_eq!(read16(&mut hw, bg0cnt), 0x11DD);
+    assert_eq!(hw.read8(bg0cnt + 3, NonSeq).value, 0xAA);
+}
+
+/// IME's register is bit 0 only; the halfword after it (0x20A) is fallback storage, so a word
+/// write to IME reaches both without one affecting the other.
+#[test]
+fn word_write_to_ime_splits_into_ime_and_the_next_halfword() {
+    let mut hw = Hardware::default();
+    hw.write32(IME, 0x1234_FFFF, NonSeq);
+    assert_eq!(read16(&mut hw, IME), 1);
+    assert_eq!(read16(&mut hw, IME + 2), 0x1234);
+}
+
+/// IO registers are on a 32-bit bus with no wait states, including through the dispatch.
+#[test]
+fn io_accesses_cost_one_cycle() {
+    let mut hw = Hardware::default();
+    assert_eq!(hw.read16(IE, NonSeq).cycles, 1);
+    assert_eq!(hw.write32(IE, 0, NonSeq).cycles, 1);
+}

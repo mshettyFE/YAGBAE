@@ -1,0 +1,89 @@
+//! IO register dispatch: routes accesses to the IO block to the device owning each register.
+//!
+//! Registers are 16-bit, so everything goes through `io_read16` / `io_write16`. A word access is
+//! two halfword accesses (low, then high). A byte write is a halfword write with a byte mask
+//! rather than a read-modify-write, because some registers react to the write itself (`IF`
+//! acknowledges the bits written as 1), so writing back the untouched byte would be wrong.
+//! Offsets no device owns yet go to `io_fallback`as plain storage. See `design/io_dispatch.md`.
+
+use super::interrupts::{IE, IF, IME};
+use super::waitstates::WAITCNT;
+use super::{Hardware, Size, Width};
+
+/// Which bytes of a 16-bit register a write touches. Every register's `write` takes one.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum ByteMask {
+    Low,
+    High,
+    Both,
+}
+
+impl ByteMask {
+    /// The mask as bits: 1s over the bytes being written.
+    pub(super) const fn bits(self) -> u16 {
+        match self {
+            ByteMask::Low => 0x00FF,
+            ByteMask::High => 0xFF00,
+            ByteMask::Both => 0xFFFF,
+        }
+    }
+}
+
+impl Hardware {
+    /// Read the IO block at `offset`, which is aligned to `T`'s size.
+    pub(super) fn io_read<T: Width>(&mut self, offset: u32) -> T {
+        self.run_due_events();
+        T::from_u32(match T::SIZE {
+            Size::Byte => (self.io_read16(offset & !1) >> (8 * (offset & 1))) as u32,
+            Size::Half => self.io_read16(offset) as u32,
+            Size::Word => self.io_read16(offset) as u32 | (self.io_read16(offset + 2) as u32) << 16,
+        })
+    }
+
+    /// Write the IO block at `offset`, which is aligned to `T`'s size.
+    pub(super) fn io_write<T: Width>(&mut self, offset: u32, data: T) {
+        self.run_due_events();
+        let data = data.to_u32();
+        match T::SIZE {
+            Size::Byte => {
+                // The byte goes in its lane; the mask says which lane is being written.
+                let (value, mask) = if offset & 1 == 0 { (data, ByteMask::Low) } else { (data << 8, ByteMask::High) };
+                self.io_write16(offset & !1, value as u16, mask);
+            }
+            Size::Half => self.io_write16(offset, data as u16, ByteMask::Both),
+            Size::Word => {
+                self.io_write16(offset, data as u16, ByteMask::Both);
+                self.io_write16(offset + 2, (data >> 16) as u16, ByteMask::Both);
+            }
+        }
+    }
+
+    fn io_read16(&mut self, offset: u32) -> u16 {
+        match offset {
+            IE | IF | IME => self.interrupts.read(offset),
+            WAITCNT => self.wait_states.read(),
+            _ => {
+                let at = offset as usize;
+                u16::from_le_bytes([self.io_fallback[at], self.io_fallback[at + 1]])
+            }
+        }
+    }
+
+    fn io_write16(&mut self, offset: u32, value: u16, mask: ByteMask) {
+        match offset {
+            IE | IF | IME => self.interrupts.write(offset, value, mask),
+            WAITCNT => self.wait_states.write(value, mask),
+            _ => {
+                let at = offset as usize;
+                for (i, byte) in [ByteMask::Low, ByteMask::High].into_iter().enumerate() {
+                    if mask.bits() & byte.bits() != 0 {
+                        self.io_fallback[at + i] = (value >> (8 * i)) as u8;
+                    }
+                }
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests;

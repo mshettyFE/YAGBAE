@@ -46,7 +46,7 @@ impl Interrupts {
     pub fn pending(&self) -> bool;            // IE & IF != 0
     pub fn irq_line(&self) -> bool;           // IME && pending()
     pub fn read(&self, offset: u32) -> u16;   // IE / IF / IME, for IO dispatch
-    pub fn write(&mut self, offset: u32, value: u16, mask: u16);
+    pub fn write(&mut self, offset: u32, value: u16, mask: ByteMask);
 }
 ```
 
@@ -54,8 +54,8 @@ impl Interrupts {
   can't drift from the register layout. 
 - **`pending()` and `irq_line()` are separate**: halt (later) wakes on `IE & IF` *regardless
   of `IME`*; the CPU's IRQ input also needs `IME`.
-- **Writes use the IO dispatch's byte mask** (`system.md` section 3):
-    - `IE`: `enable = (enable & !mask) | (value & mask)`.
+- **Writes use the IO dispatch's byte mask** (`io_dispatch.md`):
+    - `IE`: `enable = (enable & !mask) | (value & mask)`, with `mask` = `ByteMask::bits()`.
     - `IF`: `flags &= !(value & mask)`, so acknowledging clears only bits written as 1, and a
       byte write leaves the other byte's flags alone. Why the mask is passed in rather than
       read-modify-write.

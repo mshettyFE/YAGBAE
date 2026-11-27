@@ -35,6 +35,7 @@
 //!
 //! Values from GBATEK ("GBA Memory Map", "WAITCNT"). See `design/waitcnt.md`.
 
+use super::io::ByteMask;
 use super::memory_map::{Mapping, RomWindow, Target};
 use crate::bus::{Access, Size};
 
@@ -62,9 +63,9 @@ impl WaitStates {
         self.register
     }
 
-    /// Write `WAITCNT`'s bytes selected by `mask` (`0x00FF`, `0xFF00` or `0xFFFF`).
-    pub fn write(&mut self, value: u16, mask: u16) {
-        let mask = mask & WRITABLE;
+    /// Write `WAITCNT`'s bytes selected by `mask`.
+    pub fn write(&mut self, value: u16, mask: ByteMask) {
+        let mask = mask.bits() & WRITABLE;
         self.register = (self.register & !mask) | (value & mask);
     }
 

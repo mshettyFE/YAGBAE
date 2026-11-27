@@ -31,7 +31,7 @@ struct WaitStates { register: u16 }
 
 impl WaitStates {
     fn read(&self) -> u16;                          // the register
-    fn write(&mut self, value: u16, mask: u16);     // merge bytes, keep bit 15
+    fn write(&mut self, value: u16, mask: ByteMask); // merge bytes, keep bit 15
     fn cost(&self, mapping: &Mapping, addr: u32, size: Size, access: Access) -> u32;
 }
 ```

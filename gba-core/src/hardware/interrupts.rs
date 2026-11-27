@@ -6,6 +6,8 @@
 //!
 //! Values from GBATEK ("Interrupt Control").
 
+use super::io::ByteMask;
+
 /// IO offsets of the interrupt registers.
 pub const IE: u32 = 0x200;
 pub const IF: u32 = 0x202;
@@ -93,9 +95,10 @@ impl Interrupts {
         }
     }
 
-    /// Write the register at IO `offset`. `mask` selects the bytes being written (`0x00FF`,
-    /// `0xFF00`, or `0xFFFF`), so a byte write leaves the other byte alone.
-    pub fn write(&mut self, offset: u32, value: u16, mask: u16) {
+    /// Write the register at IO `offset`. `mask` selects the bytes being written, so a byte
+    /// write leaves the other byte alone.
+    pub fn write(&mut self, offset: u32, value: u16, mask: ByteMask) {
+        let mask = mask.bits();
         let written = value & mask;
         match offset {
             IE => self.enable = (self.enable & !mask) | written,

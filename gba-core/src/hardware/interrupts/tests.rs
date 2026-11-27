@@ -1,10 +1,7 @@
 //! Requests, the IRQ line, and register reads/writes with byte masks.
 
 use super::*;
-
-const ALL_BYTES: u16 = 0xFFFF;
-const LOW_BYTE: u16 = 0x00FF;
-const HIGH_BYTE: u16 = 0xFF00;
+use crate::hardware::io::ByteMask;
 
 /// The bit numbers match GBATEK's table.
 #[test]
@@ -30,7 +27,7 @@ fn repeated_requests_collapse() {
     interrupts.request(Irq::HBlank);
     interrupts.request(Irq::HBlank);
     assert_eq!(interrupts.read(IF), Irq::HBlank.bit());
-    interrupts.write(IF, Irq::HBlank.bit(), ALL_BYTES);
+    interrupts.write(IF, Irq::HBlank.bit(), ByteMask::Both);
     assert_eq!(interrupts.read(IF), 0, "one acknowledge clears it");
 }
 
@@ -43,10 +40,10 @@ fn line_needs_master_enable_and_request() {
             for enabled in [false, true] {
                 for requested in [false, true] {
                     let mut interrupts = Interrupts::default();
-                    interrupts.write(IME, master as u16, ALL_BYTES);
+                    interrupts.write(IME, master as u16, ByteMask::Both);
                     // Enable every *other* source too, so only this source's bit decides.
                     let others = !irq.bit() & 0x3FFF;
-                    interrupts.write(IE, if enabled { irq.bit() } else { others }, ALL_BYTES);
+                    interrupts.write(IE, if enabled { irq.bit() } else { others }, ByteMask::Both);
                     if requested {
                         interrupts.request(irq);
                     }
@@ -65,9 +62,9 @@ fn acknowledging_clears_only_bits_written_as_1() {
     for irq in [Irq::VBlank, Irq::HBlank, Irq::Dma0, Irq::Keypad] {
         interrupts.request(irq);
     }
-    interrupts.write(IF, Irq::HBlank.bit(), ALL_BYTES);
+    interrupts.write(IF, Irq::HBlank.bit(), ByteMask::Both);
     assert_eq!(interrupts.read(IF), Irq::VBlank.bit() | Irq::Dma0.bit() | Irq::Keypad.bit());
-    interrupts.write(IF, 0, ALL_BYTES);
+    interrupts.write(IF, 0, ByteMask::Both);
     assert_eq!(interrupts.read(IF), Irq::VBlank.bit() | Irq::Dma0.bit() | Irq::Keypad.bit(), "writing 0 does nothing");
 }
 
@@ -78,30 +75,30 @@ fn byte_acknowledge_leaves_the_other_byte_alone() {
     let mut interrupts = Interrupts::default();
     interrupts.request(Irq::VBlank); // low byte
     interrupts.request(Irq::Dma0); // high byte
-    interrupts.write(IF, 0xFFFF, LOW_BYTE);
+    interrupts.write(IF, 0xFFFF, ByteMask::Low);
     assert_eq!(interrupts.read(IF), Irq::Dma0.bit());
-    interrupts.write(IF, 0xFFFF, HIGH_BYTE);
+    interrupts.write(IF, 0xFFFF, ByteMask::High);
     assert_eq!(interrupts.read(IF), 0);
 }
 
 #[test]
 fn enable_byte_writes_merge() {
     let mut interrupts = Interrupts::default();
-    interrupts.write(IE, 0x1234, ALL_BYTES);
-    interrupts.write(IE, 0xFFAB, LOW_BYTE);
+    interrupts.write(IE, 0x1234, ByteMask::Both);
+    interrupts.write(IE, 0xFFAB, ByteMask::Low);
     assert_eq!(interrupts.read(IE), 0x12AB);
-    interrupts.write(IE, 0xCDFF, HIGH_BYTE);
+    interrupts.write(IE, 0xCDFF, ByteMask::High);
     assert_eq!(interrupts.read(IE), 0xCDAB);
 }
 
 #[test]
 fn master_enable_is_bit_0_only() {
     let mut interrupts = Interrupts::default();
-    interrupts.write(IME, 0xFFFE, ALL_BYTES);
+    interrupts.write(IME, 0xFFFE, ByteMask::Both);
     assert_eq!(interrupts.read(IME), 0, "bit 0 clear: off, other bits ignored");
-    interrupts.write(IME, 0x0001, ALL_BYTES);
+    interrupts.write(IME, 0x0001, ByteMask::Both);
     assert_eq!(interrupts.read(IME), 1);
-    interrupts.write(IME, 0x0000, HIGH_BYTE);
+    interrupts.write(IME, 0x0000, ByteMask::High);
     assert_eq!(interrupts.read(IME), 1, "a high-byte write doesn't touch bit 0");
 }
 

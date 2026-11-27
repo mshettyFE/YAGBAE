@@ -2,18 +2,15 @@
 //! read/write behavior.
 
 use super::*;
+use crate::hardware::io::ByteMask;
 use crate::bus::Access::{NonSeq, Seq};
 use crate::bus::Size::{Byte, Half, Word};
 use crate::hardware::memory_map::mapping;
 
-const ALL_BYTES: u16 = 0xFFFF;
-const LOW_BYTE: u16 = 0x00FF;
-const HIGH_BYTE: u16 = 0xFF00;
-
 /// Wait states with `WAITCNT` = `register`.
 fn with(register: u16) -> WaitStates {
     let mut waits = WaitStates::default();
-    waits.write(register, ALL_BYTES);
+    waits.write(register, ByteMask::Both);
     waits
 }
 
@@ -141,10 +138,10 @@ fn bit_15_is_read_only() {
 #[test]
 fn byte_writes_merge() {
     let mut waits = with(0x0400); // window 2 sequential fast
-    waits.write(0x0003, LOW_BYTE); // save memory = 8, high byte untouched
+    waits.write(0x0003, ByteMask::Low); // save memory = 8, high byte untouched
     assert_eq!(waits.read(), 0x0403);
     assert_eq!([half(&waits, "Save", NonSeq), half(&waits, "ROM (wait state 2)", Seq)], [1 + 8, 1 + 1]);
-    waits.write(0x0000, HIGH_BYTE);
+    waits.write(0x0000, ByteMask::High);
     assert_eq!(waits.read(), 0x0003);
     assert_eq!(half(&waits, "ROM (wait state 2)", Seq), 1 + 8);
 }
