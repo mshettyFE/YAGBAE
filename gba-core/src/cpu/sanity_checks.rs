@@ -16,9 +16,12 @@
 //! - `SANITY_RUN=r`: replay just run `r` (e.g. one taken from a report).
 //! - `SANITY_COLLECT=1`: burn-in. Record every violation instead of stopping (a failing run is
 //!   abandoned, since its state is invalid afterwards), run on all cores, and finish with a
-//!   report grouped by (invariant, ARM/THUMB, instruction class). `SANITY_REPORT=path` also
-//!   writes the report to a file. Panic messages are silenced while collecting, so filter to
-//!   this test: `SANITY_COLLECT=1 SANITY_RUNS=10000000 cargo test --release -p gba-core sanity`.
+//!   report grouped by (invariant, ARM/THUMB, instruction class). While running, it prints each
+//!   new group the moment it's found and a progress line every 10 seconds (to see them live,
+//!   pass `-- --nocapture`). `SANITY_REPORT=path` also writes the report to a file, rewritten
+//!   every 10 seconds, so it always shows the current state. Panic messages are silenced while
+//!   collecting, so filter to this test:
+//!   `SANITY_COLLECT=1 SANITY_RUNS=10000000 cargo test --release -p gba-core sanity -- --nocapture`
 //!
 //! Random opcodes hit unpredictable cases, which panic under `strict` by design, so these only
 //! run without it.
@@ -250,23 +253,33 @@ struct Group {
 
 type Groups = std::collections::BTreeMap<GroupKey, Group>;
 
-fn record(groups: &mut Groups, failure: Failure) {
+/// Add a failing run to the shared groups. A failure starting a new group is printed right
+/// away; within a group, the earliest run is kept as the example.
+fn record(groups: &std::sync::Mutex<Groups>, seed: u64, failure: Failure) {
+    use std::collections::btree_map::Entry;
     let v = &failure.violation;
     let key = GroupKey { invariant: v.invariant, thumb: v.thumb, class: v.class() };
-    groups.entry(key).or_insert(Group { count: 0, example: failure }).count += 1;
-}
-
-fn merge(into: &mut Groups, from: Groups) {
-    for (key, group) in from {
-        match into.get_mut(&key) {
-            Some(existing) => {
-                existing.count += group.count;
-                if group.example.run < existing.example.run {
-                    existing.example = group.example;
-                }
-            }
-            None => {
-                into.insert(key, group);
+    let mut groups = groups.lock().unwrap();
+    match groups.entry(key) {
+        Entry::Vacant(slot) => {
+            let key = slot.key();
+            let state = if key.thumb { "THUMB" } else { "ARM" };
+            eprintln!(
+                "new group: {:?} {state} {}: SANITY_SEED={seed} SANITY_RUN={} (step {}): opcode {:#010x} = {}",
+                key.invariant,
+                key.class,
+                failure.run,
+                failure.step,
+                v.opcode,
+                v.decoded()
+            );
+            slot.insert(Group { count: 1, example: failure });
+        }
+        Entry::Occupied(mut slot) => {
+            let group = slot.get_mut();
+            group.count += 1;
+            if failure.run < group.example.run {
+                group.example = failure;
             }
         }
     }
@@ -319,38 +332,79 @@ fn invariants_hold_for_random_instructions() {
     }
 }
 
-/// Burn-in: check every run on all cores, collecting violations, then report.
+/// Burn-in: check every run on all cores, collecting violations, reporting progress live, then
+/// a final report.
 fn collect(seed: u64, runs: std::ops::Range<u64>) {
+    use std::sync::atomic::{AtomicBool, AtomicU64, Ordering::Relaxed};
+    use std::sync::Mutex;
+    use std::time::{Duration, Instant};
+
+    const PROGRESS_EVERY: Duration = Duration::from_secs(10);
     let total = runs.end - runs.start;
     let threads = std::thread::available_parallelism().map_or(1, |n| n.get()) as u64;
+    let report_path = std::env::var("SANITY_REPORT").ok();
+    let write_report = |text: &str| {
+        if let Some(path) = &report_path {
+            std::fs::write(path, text).unwrap_or_else(|e| panic!("writing {path}: {e}"));
+        }
+    };
+    let groups = Mutex::new(Groups::new());
+    let done = AtomicU64::new(0);
+    let finished = AtomicBool::new(false);
+    let started = Instant::now();
+
+    eprintln!("sanity burn-in: SANITY_SEED={seed}, {total} runs x {STEPS_PER_RUN} steps on {threads} threads");
     let quiet = std::panic::take_hook();
     std::panic::set_hook(Box::new(|_| {})); // caught panics are reported, not printed
-    let groups: Groups = std::thread::scope(|scope| {
+    std::thread::scope(|scope| {
+        // Progress: a status line and a fresh report every PROGRESS_EVERY until the workers finish.
+        scope.spawn(|| {
+            let mut last = Instant::now();
+            while !finished.load(Relaxed) {
+                std::thread::sleep(Duration::from_millis(100));
+                if last.elapsed() < PROGRESS_EVERY {
+                    continue;
+                }
+                last = Instant::now();
+                let runs_done = done.load(Relaxed);
+                let elapsed = started.elapsed().as_secs_f64();
+                let rate = runs_done as f64 / elapsed;
+                let remaining = (total - runs_done) as f64 / rate.max(1.0);
+                let groups = groups.lock().unwrap();
+                let failing: u64 = groups.values().map(|g| g.count).sum();
+                eprintln!(
+                    "[{elapsed:>6.0}s] {runs_done}/{total} runs ({:.1}%), {rate:.0} runs/s, ~{remaining:.0}s left; \
+                     {failing} failing runs in {} groups",
+                    100.0 * runs_done as f64 / total as f64,
+                    groups.len()
+                );
+                write_report(&format!("IN PROGRESS: {runs_done} of {total} runs done\n{}", report(seed, runs_done, &groups)));
+            }
+        });
+
         let workers: Vec<_> = (0..threads)
             .map(|worker| {
-                let runs = runs.clone();
+                let (runs, groups, done) = (runs.clone(), &groups, &done);
                 scope.spawn(move || {
-                    let mut groups = Groups::new();
                     for run in runs.skip(worker as usize).step_by(threads as usize) {
                         if let Some((step, violation)) = check_run(seed, run) {
-                            record(&mut groups, Failure { run, step, violation });
+                            record(groups, seed, Failure { run, step, violation });
                         }
+                        done.fetch_add(1, Relaxed);
                     }
-                    groups
                 })
             })
             .collect();
-        let mut all = Groups::new();
         for worker in workers {
-            merge(&mut all, worker.join().unwrap());
+            worker.join().unwrap();
         }
-        all
+        finished.store(true, Relaxed);
     });
     std::panic::set_hook(quiet);
 
+    let groups = groups.into_inner().unwrap();
     let report = report(seed, total, &groups);
-    if let Ok(path) = std::env::var("SANITY_REPORT") {
-        std::fs::write(&path, &report).unwrap_or_else(|e| panic!("writing {path}: {e}"));
-    }
+    eprintln!("finished in {:.0}s", started.elapsed().as_secs_f64());
+    write_report(&report);
     assert!(groups.is_empty(), "{report}");
 }
