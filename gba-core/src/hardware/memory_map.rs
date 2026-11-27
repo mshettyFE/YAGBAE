@@ -104,6 +104,34 @@ pub const GBA_MEMORY_MAP: &[Mapping] = &[
     Mapping { name: "Save", start: 0x0E00_0000, end: 0x1000_0000, period: 64 * KB, bus_width: Size::Byte, target: Target::Save },
 ];
 
+/// For each top address byte (`addr >> 24`), the index of the entry living in that 16 MB
+/// block, if any. Built at compile time from the map, so the two can't disagree.
+const BY_TOP_BYTE: [Option<usize>; 256] = {
+    let mut table = [None; 256];
+    let mut i = 0;
+    while i < GBA_MEMORY_MAP.len() {
+        let m = &GBA_MEMORY_MAP[i];
+        let mut block = m.start >> 24;
+        while block <= (m.end - 1) >> 24 {
+            table[block as usize] = Some(i);
+            block += 1;
+        }
+        i += 1;
+    }
+    table
+};
+
+/// The entry `addr` falls in, or `None` if it's unmapped.
+/// One table lookup plus a range check
+pub fn decode(addr: u32) -> Option<&'static Mapping> {
+    let index = match BY_TOP_BYTE[(addr >> 24) as usize] {
+        Some(index) => index,
+        None => return None, // nothing lives in this 16 MB block
+    };
+    let m = &GBA_MEMORY_MAP[index];
+    m.contains(addr).then_some(m)
+}
+
 /// The entry named `name`, for tests that want a specific region. Panics if there isn't one.
 #[cfg(test)]
 pub(super) fn mapping(name: &str) -> &'static Mapping {
@@ -170,6 +198,18 @@ mod tests {
         ];
         for (name, addr, offset) in cases {
             assert_eq!(mapping(name).offset(addr), offset, "{name} at {addr:#010x}");
+        }
+    }
+
+    /// The table lookup agrees with a plain search of the map, at every block's edges and
+    /// middle, and just past each entry's end.
+    #[test]
+    fn decode_agrees_with_a_linear_search() {
+        let search = |addr: u32| GBA_MEMORY_MAP.iter().find(|m| m.contains(addr));
+        let mut addrs: Vec<u32> = (0..=255u32).flat_map(|b| [b << 24, (b << 24) | 0x80_0000, (b << 24) | 0xFF_FFFF]).collect();
+        addrs.extend(GBA_MEMORY_MAP.iter().flat_map(|m| [m.end - 1, m.end]));
+        for addr in addrs {
+            assert_eq!(decode(addr), search(addr), "{addr:#010x}");
         }
     }
 
