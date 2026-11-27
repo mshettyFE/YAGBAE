@@ -5,6 +5,8 @@
 //! reference). Either way, `Hardware` pops due events at
 //! the sync points and hands them to the owning device. See `design/scheduler.md`.
 
+pub use super::ppu::PpuEvent;
+
 /// Work a device has to do at a given time: one variant per producing device (see
 /// `clocked.rs`), wrapping that device's own events.
 ///
@@ -14,15 +16,6 @@
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Event {
     Ppu(PpuEvent),
-}
-
-/// The PPU's events. TODO: moves to `ppu.rs` with the PPU.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
-pub enum PpuEvent {
-    /// The PPU reaches dot 960 of a line.
-    HBlankStart,
-    /// The PPU reaches the end of a line (dot 1232).
-    LineEnd,
 }
 
 impl From<PpuEvent> for Event {
@@ -36,7 +29,8 @@ pub struct Scheduler {
     /// Cycles since power-on.
     pub now: u64,
     /// Pending `(time, event)`, sorted earliest first, so the next one due is at the front.
-    /// Each event value appears at most once. Should stay small
+    /// When scheduling, each event value appears at most once (`schedule` replaces); when
+    /// polling, occurrences can pile up between sync points (`push`). Should stay small
     queue: Vec<(u64, Event)>,
 }
 
@@ -45,13 +39,22 @@ impl Scheduler {
         self.now += cycles as u64;
     }
 
-    /// Queue `event` for time `at`, replacing any pending occurrence of the same event.
-    /// `at` may be in the past; it's then due at the next sync point.
+    /// Queue `event` for time `at`, replacing any pending occurrence of the same event: a new
+    /// prediction supersedes the old one. For scheduling mode. `at` may be in the past; it's
+    /// then due at the next sync point.
     pub fn schedule(&mut self, event: Event, at: u64) {
         self.cancel(event);
+        self.push(event, at);
+    }
+
+    /// Queue `event` for time `at`, keeping any pending occurrences. 
+    /// Use with polling mode, since
+    /// an event that happens every line is found once per line, and several lines can pass
+    /// between sync points: each occurrence must be handled, in order.
+    pub fn push(&mut self, event: Event, at: u64) {
         let entry = (at, event);
         // Insert after every entry that pops before this one.
-        let index = self.queue.partition_point(|&queued| queued < entry);
+        let index = self.queue.partition_point(|&queued| queued <= entry);
         self.queue.insert(index, entry);
     }
 

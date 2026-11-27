@@ -110,3 +110,16 @@ fn matches_a_naive_queue() {
         assert_eq!(s.next_due(), model.iter().map(|&(at, _)| at).min(), "op {op}");
     }
 }
+
+/// `push` keeps every occurrence (polling mode finds an event once per line, and several lines
+/// can pass between sync points); they pop in time order.
+#[test]
+fn push_keeps_every_occurrence() {
+    let mut s = Scheduler::default();
+    s.push(LINE_END, 2464);
+    s.push(LINE_END, 1232);
+    s.push(HBLANK_START, 960);
+    s.push(HBLANK_START, 2192);
+    s.now = 3000;
+    assert_eq!(s.drain_due(), [(960, HBLANK_START), (1232, LINE_END), (2192, HBLANK_START), (2464, LINE_END)]);
+}

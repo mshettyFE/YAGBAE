@@ -5,12 +5,15 @@ mod clocked;
 mod interrupts;
 mod io;
 mod memory_map;
+mod ppu;
 mod scheduler;
 mod waitstates;
 
 use crate::bus::{Access, Bus, Size, Timed, Width};
+use clocked::{Clocked, Signals, Timing, dispatch};
 use interrupts::Interrupts;
 use memory_map::{Target, decode};
+use ppu::Ppu;
 use scheduler::{Event, Scheduler};
 use waitstates::WaitStates;
 
@@ -47,17 +50,31 @@ pub(crate) struct Hardware {
     rom: Box<[u8]>,
     /// SRAM. TODO: Flash and EEPROM saves, which are command-driven rather than memory.
     save: Box<[u8]>,
-    /// `IE`, `IF`, `IME`.
+    /// Consumer: `IE`, `IF`, `IME`.
     interrupts: Interrupts,
-    /// `WAITCNT`, and what accesses cost.
+    /// Consumer: `WAITCNT`, and what accesses cost.
     wait_states: WaitStates,
+    /// Producer: scanline timing.
+    ppu: Ppu,
     scheduler: Scheduler,
+    /// How producers fill the scheduler
+    timing: Timing,
+    /// Every event handled, in order, for comparing the two timing modes; test only.
+    #[cfg(test)]
+    event_log: Vec<(u64, Event)>,
 }
 
+/// Scheduling mode.
 impl Default for Hardware {
     fn default() -> Hardware {
+        Hardware::new(Timing::Scheduling)
+    }
+}
+
+impl Hardware {
+    pub fn new(timing: Timing) -> Hardware {
         let zeroed = |size: u32| vec![0; size as usize].into_boxed_slice();
-        Hardware {
+        let mut hardware = Hardware {
             bios: zeroed(BIOS_SIZE),
             ewram: zeroed(EWRAM_SIZE),
             iwram: zeroed(IWRAM_SIZE),
@@ -69,12 +86,20 @@ impl Default for Hardware {
             save: zeroed(SAVE_SIZE),
             interrupts: Interrupts::default(),
             wait_states: WaitStates::default(),
+            ppu: Ppu::default(),
             scheduler: Scheduler::default(),
+            timing,
+            #[cfg(test)]
+            event_log: Vec::new(),
+        };
+        // Power-on: when scheduling, producers seed their first events. When polling, their
+        // counters start at zero and `poll` finds the events.
+        if timing == Timing::Scheduling {
+            hardware.ppu.start(&mut hardware.scheduler);
         }
+        hardware
     }
-}
 
-impl Hardware {
     /// Copy a BIOS image in. Panics if it's larger than 16 KB.
     pub fn load_bios(&mut self, image: &[u8]) {
         assert!(image.len() <= BIOS_SIZE as usize, "BIOS is {} bytes; at most {BIOS_SIZE}", image.len());
@@ -165,18 +190,34 @@ impl Hardware {
     /// an event that's already due). Runs at the sync points: after each CPU instruction or DMA
     /// unit, and before any IO access. See `design/scheduler.md`.
     pub fn run_due_events(&mut self) {
-        while let Some((_, event)) = self.scheduler.pop_due() {
+        while let Some((at, event)) = self.scheduler.pop_due() {
+            #[cfg(test)]
+            self.event_log.push((at, event));
+            // Split the borrows: the producer, the consumers it may signal, and the queue.
+            let Hardware { ppu, interrupts, scheduler, timing, .. } = self;
+            let mut signals = Signals { interrupts };
             match event {
-                // TODO with PPU timing: build `Signals` from the split borrows and call
-                // `clocked::dispatch(&mut self.ppu, event, at, &mut signals, &mut self.scheduler)`.
-                Event::Ppu(_) => {}
+                Event::Ppu(event) => dispatch(ppu, event, at, &mut signals, scheduler, *timing),
+            }
+        }
+    }
+
+    /// Advance time. When polling, one cycle at a time, with every producer polled each cycle.
+    fn advance(&mut self, cycles: u32) {
+        match self.timing {
+            Timing::Scheduling => self.scheduler.tick(cycles),
+            Timing::Polling => {
+                for _ in 0..cycles {
+                    self.scheduler.tick(1);
+                    self.ppu.poll(&mut self.scheduler);
+                }
             }
         }
     }
 
     /// Advance time by an access's cost and hand it back with the value.
     fn charge<T>(&mut self, value: T, cycles: u32) -> Timed<T> {
-        self.scheduler.tick(cycles);
+        self.advance(cycles);
         Timed { value, cycles }
     }
 }
@@ -201,7 +242,7 @@ impl Bus for Hardware {
         self.write(addr, data, access)
     }
     fn internal_cycles(&mut self, cycles: u32) {
-        self.scheduler.tick(cycles);
+        self.advance(cycles);
     }
 }
 

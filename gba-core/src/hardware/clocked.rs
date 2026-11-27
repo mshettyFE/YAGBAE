@@ -30,7 +30,9 @@ pub trait Clocked {
     fn schedule_next(&mut self, event: Self::Event, at: u64, scheduler: &mut Scheduler);
 
     /// Polling mode, once per cycle: advance the device's counters by one cycle and push the
-    /// events whose condition hits now, stamped `scheduler.now`.
+    /// events whose condition hits now, stamped `scheduler.now`. Use `Scheduler::push`, not
+    /// `schedule`: several occurrences can pile up between sync points, and replacing would
+    /// lose all but the last.
     fn poll(&mut self, scheduler: &mut Scheduler);
 }
 
@@ -41,9 +43,21 @@ pub struct Signals<'a> {
     // Later: DMA triggers, sound FIFOs.
 }
 
-/// Handle one event in scheduling mode: the device's effects, then its prediction of what
-/// follows.
-pub fn dispatch<D: Clocked>(device: &mut D, event: D::Event, at: u64, signals: &mut Signals, scheduler: &mut Scheduler) {
+/// How producers fill the scheduler's queue. Chosen by `Hardware` at construction.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Timing {
+    /// Producers predict their events (`start`, `schedule_next`).
+    #[default]
+    Scheduling,
+    /// Producers count every cycle and push events as they happen (`poll`).
+    Polling,
+}
+
+/// Handle one event: the device's effects, then, when scheduling, its prediction of what
+/// follows. When polling, `poll` finds the next occurrence instead.
+pub fn dispatch<D: Clocked>(device: &mut D, event: D::Event, at: u64, signals: &mut Signals, scheduler: &mut Scheduler, timing: Timing) {
     device.on_event(event, signals);
-    device.schedule_next(event, at, scheduler);
+    if timing == Timing::Scheduling {
+        device.schedule_next(event, at, scheduler);
+    }
 }

@@ -43,8 +43,12 @@ struct Scheduler {
 }
 ```
 
-- `schedule(event, at)`: each `Event` value is in the queue at most once; scheduling it
-  again replaces the old entry as the invalidation mechanism.
+- `schedule(event, at)` (scheduling mode): each `Event` value is in the queue at most once;
+  scheduling it again replaces the old entry as the invalidation mechanism.
+- `push(event, at)` (polling mode): keeps pending occurrences. Polling finds an every-line
+  event once per line, and several lines can pass between sync points; replacing would lose
+  all but the last.  Scheduling mode never has two pending, since a producer predicts
+  the next occurrence only after handling the current one.
 - `pop_due() -> Option<(u64, Event)>`: the earliest event with time <= `now`.
 - **Ordering is `(time, rank)`**, with a fixed rank per `Event` kind. If events land at same 
     time, then Event declaration order breaks tie
@@ -88,10 +92,10 @@ Nothing else fills it; ordinary memory accesses only advance `now`.
 
 **Polling mode**: at the moment things happen, every cycle.
 
-- Time advances in `tick(cycles)`. In polling mode `tick` walks one cycle at a time, calling
-  every timed device's `poll()`.
+- Time advances in `Hardware::advance(cycles)`. In polling mode it walks one cycle at a time,
+  calling every timed device's `poll()`.
 - `poll()` advances the device's counter and, when a condition hits (dot counter reaches
-  960), pushes the event stamped `now`.
+  960), pushes the event stamped `now` (with `push`, not `schedule`).
 - So the queue is usually empty: it only holds events that happened since the last sync
   point and are waiting to be popped there.
 
@@ -230,6 +234,11 @@ first?
   stalled, time advances by each DMA access, and events can come due mid-transfer (a long
   transfer can span an HBlank). Hence "after each DMA unit" in the sync points above, the same
   in both versions (`system.md` section 6).
-- Structure: the mode decides only which producer runs. Polling mode = advance one cycle at
-  a time, call every timed device's `poll()`, then the same `run_due_events()`; scheduling
-  mode = jump `now` by access costs and let `schedule_next` keep the queue filled.
+- Structure: `Hardware` owns the mode (`Timing::{Scheduling, Polling}`, chosen in
+  `Hardware::new`, fixed for the machine's lifetime) and it decides only which producer
+  runs. Polling mode = advance one cycle at a time, call every timed device's `poll()`, then
+  the same `run_due_events()`, with no `start` and no `schedule_next`; scheduling mode = jump
+  `now` by access costs and let `start` / `schedule_next` keep the queue filled.
+- Implemented for the PPU (`ppu/tests.rs`, `both_modes_handle_the_same_events`): the
+  handled `(time, event)` streams of the two modes, logged by `Hardware` under `cfg(test)`,
+  are compared over 10 frames of random sync points.
