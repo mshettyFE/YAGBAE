@@ -96,18 +96,9 @@ Initial owners:
 
 ## 4. Interrupts
 
-```rust
-struct Interrupts { enable: u16 /* IE */, flags: u16 /* IF */, master: bool /* IME */ }
-
-enum Irq { VBlank, HBlank, VCount, /* later: Timer0..3, Serial, Dma0..3, Keypad, GamePak */ }
-```
-
-- `request(irq)` sets the `IF` bit. Devices call it; they never touch the CPU.
-- `irq_line() = IME && (IE & IF) != 0`, passed to `cpu.step`. The CPU's own I bit is the
-  CPU's business (already handled in `step`).
-- `IF` writes clear the bits written as 1.
-- The test ROMs don't use interrupts, but `DISPSTAT`'s IRQ-enable bits mean nothing without
-  this, and it's small.
+`Interrupts` stores the requests (`IE` / `IF` / `IME`) and derives the CPU's IRQ line;
+devices call `request(irq)` and never touch the CPU. Design, latching, how devices reach it,
+and tests: `interrupts.md`.
 
 ## 5. PPU timing (no rendering)
 
