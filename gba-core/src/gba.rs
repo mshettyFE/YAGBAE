@@ -54,4 +54,6 @@ impl Gba {
 }
 
 #[cfg(test)]
+mod rom_tests;
+#[cfg(test)]
 mod tests;
