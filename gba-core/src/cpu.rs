@@ -1,3 +1,4 @@
+mod condition;
 mod decoder;
 mod exception;
 mod instruction;
