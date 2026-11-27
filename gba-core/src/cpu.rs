@@ -14,6 +14,7 @@ mod test_asm;
 mod test_harness;
 #[cfg(test)]
 mod thumb_arm_equivalence;
+mod transfer;
 mod unpredictable;
 
 use crate::bus::{Bus, Access};
@@ -100,6 +101,13 @@ impl CPU {
             }
             ArmInstruction::Branch { link, offset, .. } => self.execute_branch(bus, link, offset),
             ArmInstruction::BranchExchange { rm, .. } => self.execute_branch_exchange(bus, rm),
+            ArmInstruction::SingleTransfer { load, byte, indexing, rn, rd, offset, .. } => {
+                self.execute_single_transfer(bus, load, byte, indexing, rn, rd, offset)
+            }
+            ArmInstruction::HalfwordTransfer { load, kind, indexing, rn, rd, offset, .. } => {
+                self.execute_halfword_transfer(bus, load, kind, indexing, rn, rd, offset)
+            }
+            ArmInstruction::Swap { byte, rn, rd, rm, .. } => self.execute_swap(bus, byte, rn, rd, rm),
             other => todo!("execute {other:?}"),
         }
     }

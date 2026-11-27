@@ -9,7 +9,12 @@ pub const TEST_MEMORY_SIZE: usize = 0x1000;
 /// Load `program` (ARM opcodes) at address 0, reset, apply `setup` (registers, flags, mode),
 /// then run `steps` instructions with no interrupts.
 pub fn run_arm(program: &[u32], steps: usize, setup: impl FnOnce(&mut CPU)) -> (CPU, TestBus) {
-    let mut bus = TestBus::new(TEST_MEMORY_SIZE);
+    run_arm_on(TestBus::new(TEST_MEMORY_SIZE), program, steps, setup)
+}
+
+/// `run_arm` on a bus the caller has already filled with data (`poke*`/`load`). The program is
+/// loaded at address 0 on top of it.
+pub fn run_arm_on(mut bus: TestBus, program: &[u32], steps: usize, setup: impl FnOnce(&mut CPU)) -> (CPU, TestBus) {
     bus.load_arm(0, program);
     let mut cpu = CPU::default();
     cpu.reset(&mut bus);

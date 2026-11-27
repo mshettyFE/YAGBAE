@@ -126,24 +126,66 @@ pub fn nop() -> u32 {
     mov(Reg::R0, reg(Reg::R0))
 }
 
-/// `LDR`/`STR` with an immediate offset, pre-indexed, no writeback: `[rn, #offset]`.
-fn transfer(load: bool, rd: Reg, rn: Reg, offset: i32) -> u32 {
+/// Any LDR/STR/LDRB/STRB, e.g. `single_transfer(true, false, R0, R1, offset, Indexing::post_indexed(true))`.
+pub fn single_transfer(load: bool, byte: bool, rd: Reg, rn: Reg, offset: TransferOffset, indexing: Indexing) -> u32 {
+    encode_arm(ArmInstruction::SingleTransfer { cond: Condition::Al, load, byte, indexing, rn, rd, offset })
+}
+
+/// A register offset `Rm, <shift> #amount` for LDR/STR.
+pub fn reg_offset(rm: Reg, shift: ShiftType, amount: u8) -> TransferOffset {
+    TransferOffset::Register { rm, shift, amount }
+}
+
+/// `[rn, #offset]` with a signed byte offset.
+fn transfer_imm(load: bool, byte: bool, rd: Reg, rn: Reg, offset: i32) -> u32 {
     assert!(offset.unsigned_abs() < 4096, "offset {offset} doesn't fit 12 bits");
-    encode_arm(ArmInstruction::SingleTransfer {
-        cond: Condition::Al,
-        load,
-        byte: false,
-        indexing: Indexing { pre_index: true, up: offset >= 0, writeback: false },
-        rn,
-        rd,
-        offset: TransferOffset::Immediate(offset.unsigned_abs() as u16),
-    })
+    let imm = TransferOffset::Immediate(offset.unsigned_abs() as u16);
+    single_transfer(load, byte, rd, rn, imm, Indexing::offset(offset >= 0))
 }
 pub fn ldr(rd: Reg, rn: Reg, offset: i32) -> u32 {
-    transfer(true, rd, rn, offset)
+    transfer_imm(true, false, rd, rn, offset)
 }
 pub fn str(rd: Reg, rn: Reg, offset: i32) -> u32 {
-    transfer(false, rd, rn, offset)
+    transfer_imm(false, false, rd, rn, offset)
+}
+pub fn ldrb(rd: Reg, rn: Reg, offset: i32) -> u32 {
+    transfer_imm(true, true, rd, rn, offset)
+}
+pub fn strb(rd: Reg, rn: Reg, offset: i32) -> u32 {
+    transfer_imm(false, true, rd, rn, offset)
+}
+
+/// Any LDRH/STRH/LDRSB/LDRSH.
+pub fn halfword_transfer(load: bool, kind: HalfwordKind, rd: Reg, rn: Reg, offset: HalfwordOffset, indexing: Indexing) -> u32 {
+    encode_arm(ArmInstruction::HalfwordTransfer { cond: Condition::Al, load, kind, indexing, rn, rd, offset })
+}
+
+/// `[rn, #offset]` with a signed byte offset (8 bits).
+fn halfword_imm(load: bool, kind: HalfwordKind, rd: Reg, rn: Reg, offset: i32) -> u32 {
+    assert!(offset.unsigned_abs() < 256, "offset {offset} doesn't fit 8 bits");
+    let imm = HalfwordOffset::Immediate(offset.unsigned_abs() as u8);
+    halfword_transfer(load, kind, rd, rn, imm, Indexing::offset(offset >= 0))
+}
+pub fn ldrh(rd: Reg, rn: Reg, offset: i32) -> u32 {
+    halfword_imm(true, HalfwordKind::UnsignedHalfword, rd, rn, offset)
+}
+pub fn strh(rd: Reg, rn: Reg, offset: i32) -> u32 {
+    halfword_imm(false, HalfwordKind::UnsignedHalfword, rd, rn, offset)
+}
+pub fn ldrsb(rd: Reg, rn: Reg, offset: i32) -> u32 {
+    halfword_imm(true, HalfwordKind::SignedByte, rd, rn, offset)
+}
+pub fn ldrsh(rd: Reg, rn: Reg, offset: i32) -> u32 {
+    halfword_imm(true, HalfwordKind::SignedHalfword, rd, rn, offset)
+}
+
+/// `SWP Rd, Rm, [Rn]`
+pub fn swp(rd: Reg, rm: Reg, rn: Reg) -> u32 {
+    encode_arm(ArmInstruction::Swap { cond: Condition::Al, byte: false, rn, rd, rm })
+}
+/// `SWPB Rd, Rm, [Rn]`
+pub fn swpb(rd: Reg, rm: Reg, rn: Reg) -> u32 {
+    encode_arm(ArmInstruction::Swap { cond: Condition::Al, byte: true, rn, rd, rm })
 }
 
 /// `B` with a byte offset relative to the pipelined PC (this instruction + 8).
@@ -198,6 +240,29 @@ pub fn t_nop() -> u16 {
 mod tests {
     use super::*;
     use Reg::*;
+
+    /// Load/store helpers. Expected opcodes from `arm-none-eabi-as -mcpu=arm7tdmi`.
+    #[test]
+    fn transfer_helpers_match_the_assembler() {
+        let cases: [(u32, u32, &str); 13] = [
+            (ldrb(R0, R1, 4), 0xE5D1_0004, "ldrb r0, [r1, #4]"),
+            (strb(R2, R3, -1), 0xE543_2001, "strb r2, [r3, #-1]"),
+            (single_transfer(true, false, R4, R5, TransferOffset::Immediate(8), Indexing::post_indexed(true)), 0xE495_4008, "ldr r4, [r5], #8"),
+            (single_transfer(false, false, R6, R7, TransferOffset::Immediate(4), Indexing::pre_indexed(false)), 0xE527_6004, "str r6, [r7, #-4]!"),
+            (single_transfer(true, false, R0, R1, reg_offset(R2, ShiftType::Lsl, 2), Indexing::offset(true)), 0xE791_0102, "ldr r0, [r1, r2, lsl #2]"),
+            (single_transfer(false, false, R3, R4, reg_offset(R5, ShiftType::Lsl, 0), Indexing::post_indexed(false)), 0xE604_3005, "str r3, [r4], -r5"),
+            (ldrh(R0, R1, 6), 0xE1D1_00B6, "ldrh r0, [r1, #6]"),
+            (strh(R2, R3, -2), 0xE143_20B2, "strh r2, [r3, #-2]"),
+            (ldrsb(R4, R5, 1), 0xE1D5_40D1, "ldrsb r4, [r5, #1]"),
+            (halfword_transfer(true, HalfwordKind::SignedHalfword, R6, R7, HalfwordOffset::Register(R0), Indexing::offset(true)), 0xE197_60F0, "ldrsh r6, [r7, r0]"),
+            (halfword_transfer(true, HalfwordKind::UnsignedHalfword, R1, R2, HalfwordOffset::Immediate(2), Indexing::post_indexed(true)), 0xE0D2_10B2, "ldrh r1, [r2], #2"),
+            (swp(R0, R1, R2), 0xE102_0091, "swp r0, r1, [r2]"),
+            (swpb(R3, R4, R5), 0xE145_3094, "swpb r3, r4, [r5]"),
+        ];
+        for (got, expected, asm) in cases {
+            assert_eq!(got, expected, "{asm}: got {got:#010x}, assembler gives {expected:#010x}");
+        }
+    }
 
     /// Expected opcodes are `arm-none-eabi-as -mcpu=arm7tdmi` output for the assembly shown.
     #[test]

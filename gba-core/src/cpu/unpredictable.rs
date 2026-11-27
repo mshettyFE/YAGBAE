@@ -4,6 +4,7 @@
 //! which accidentally trigger these paths fail loudly in tests, while normal builds keep
 //! running guest code that real hardware would also keep running.
 
+use super::instruction::HalfwordKind;
 use super::registers::Mode;
 
 /// Panics when built with the `strict` feature; does nothing otherwise.
@@ -40,4 +41,15 @@ pub(super) fn invalid_mode_bits(psr_bits: u32, current: Mode) -> Mode {
         psr_bits & 0b11111
     );
     current
+}
+
+/// A halfword-transfer store with a signed kind (L = 0, SH = 10/11). Not defined on ARMv4T
+/// (on ARMv5 these encodings became LDRD/STRD). Does nothing.
+pub(super) fn signed_halfword_store(kind: HalfwordKind) {
+    strict_violation!("store with signed halfword kind {kind:?} (not defined on ARMv4T)");
+}
+
+/// A load/store writing back to PC as the base register. The writeback is skipped.
+pub(super) fn writeback_to_pc() {
+    strict_violation!("load/store writeback with Rn = PC (unpredictable on hardware)");
 }

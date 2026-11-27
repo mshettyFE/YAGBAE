@@ -90,6 +90,23 @@ pub struct Indexing {
     pub writeback: bool,
 }
 
+impl Indexing {
+    /// `[rn, ±offset]`: offset applied before the access, no writeback.
+    pub const fn offset(up: bool) -> Indexing {
+        Indexing { pre_index: true, up, writeback: false }
+    }
+
+    /// `[rn, ±offset]!`: offset applied before the access, written back to Rn.
+    pub const fn pre_indexed(up: bool) -> Indexing {
+        Indexing { pre_index: true, up, writeback: true }
+    }
+
+    /// `[rn], ±offset`: access at Rn, then Rn ± offset written back.
+    pub const fn post_indexed(up: bool) -> Indexing {
+        Indexing { pre_index: false, up, writeback: false }
+    }
+}
+
 // ---------------------------------------------------------------------------------------------
 // ARM
 // ---------------------------------------------------------------------------------------------
