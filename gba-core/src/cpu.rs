@@ -10,6 +10,8 @@ mod multiply;
 mod psr;
 mod psr_transfer;
 mod registers;
+#[cfg(test)]
+mod sanity_checks;
 mod shifter;
 #[cfg(test)]
 mod test_asm;
