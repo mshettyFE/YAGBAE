@@ -2,6 +2,7 @@
 //! properly
 
 mod memory_map;
+mod waitstates;
 mod scheduler;
 
 use crate::bus::{Bus,Timed,Access};

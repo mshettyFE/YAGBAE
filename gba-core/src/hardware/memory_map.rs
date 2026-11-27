@@ -8,6 +8,15 @@
 
 use crate::bus::Size;
 
+/// The three address windows GamePak ROM is seen through (`0x08`, `0x0A`, `0x0C`), each with
+/// its own `WAITCNT` wait-state settings.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RomWindow {
+    Ws0,
+    Ws1,
+    Ws2,
+}
+
 /// What an address range is wired to.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Target {
@@ -30,7 +39,7 @@ pub enum Target {
     /// GamePak ROM, up to 32 MB, read-only, seen through three windows with separately
     /// configurable wait states (`WAITCNT`). Not mirrored: reads past the end of a smaller ROM
     /// return a value derived from the address, which the ROM handler produces.
-    Rom { wait_state: u8 },
+    Rom { window: RomWindow },
     /// GamePak save memory (SRAM / Flash), on an 8-bit bus.
     Save,
 }
@@ -89,11 +98,17 @@ pub const GBA_MEMORY_MAP: &[Mapping] = &[
     Mapping { name: "Palette", start: 0x0500_0000, end: 0x0600_0000, period: KB, bus_width: Size::Half, target: Target::Palette },
     Mapping { name: "VRAM", start: 0x0600_0000, end: 0x0700_0000, period: 128 * KB, bus_width: Size::Half, target: Target::Vram },
     Mapping { name: "OAM", start: 0x0700_0000, end: 0x0800_0000, period: KB, bus_width: Size::Word, target: Target::Oam },
-    Mapping { name: "ROM (wait state 0)", start: 0x0800_0000, end: 0x0A00_0000, period: 32 * MB, bus_width: Size::Half, target: Target::Rom { wait_state: 0 } },
-    Mapping { name: "ROM (wait state 1)", start: 0x0A00_0000, end: 0x0C00_0000, period: 32 * MB, bus_width: Size::Half, target: Target::Rom { wait_state: 1 } },
-    Mapping { name: "ROM (wait state 2)", start: 0x0C00_0000, end: 0x0E00_0000, period: 32 * MB, bus_width: Size::Half, target: Target::Rom { wait_state: 2 } },
+    Mapping { name: "ROM (wait state 0)", start: 0x0800_0000, end: 0x0A00_0000, period: 32 * MB, bus_width: Size::Half, target: Target::Rom { window: RomWindow::Ws0 } },
+    Mapping { name: "ROM (wait state 1)", start: 0x0A00_0000, end: 0x0C00_0000, period: 32 * MB, bus_width: Size::Half, target: Target::Rom { window: RomWindow::Ws1 } },
+    Mapping { name: "ROM (wait state 2)", start: 0x0C00_0000, end: 0x0E00_0000, period: 32 * MB, bus_width: Size::Half, target: Target::Rom { window: RomWindow::Ws2 } },
     Mapping { name: "Save", start: 0x0E00_0000, end: 0x1000_0000, period: 64 * KB, bus_width: Size::Byte, target: Target::Save },
 ];
+
+/// The entry named `name`, for tests that want a specific region. Panics if there isn't one.
+#[cfg(test)]
+pub(super) fn mapping(name: &str) -> &'static Mapping {
+    GBA_MEMORY_MAP.iter().find(|m| m.name == name).unwrap_or_else(|| panic!("no mapping {name}"))
+}
 
 #[cfg(test)]
 mod tests {
@@ -126,10 +141,6 @@ mod tests {
             let last_block = (m.end - 1) >> 24;
             assert!(last_block - first_block < blocks, "{} spans blocks {first_block:#x}..={last_block:#x}", m.name);
         }
-    }
-
-    fn mapping(name: &str) -> &'static Mapping {
-        GBA_MEMORY_MAP.iter().find(|m| m.name == name).unwrap_or_else(|| panic!("no mapping {name}"))
     }
 
     #[test]
