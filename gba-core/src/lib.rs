@@ -3,8 +3,11 @@
 pub const SCREEN_WIDTH: usize = 240;
 pub const SCREEN_HEIGHT: usize = 160;
 
-pub mod bus;
-mod hardware;
+mod bus;
 mod cpu;
+mod gba;
+mod hardware;
+
+pub use gba::Gba;
 #[cfg(test)]
 mod test_rng;

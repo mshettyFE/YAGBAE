@@ -30,6 +30,8 @@ pub struct Ppu {
     vcount: u16,
     hblank: bool,
     vblank: bool,
+    /// Set on entering VBlank; taken by the frame loop.
+    frame_done: bool,
     /// Polling mode only: the dot within the line, counted cycle by cycle.
     dot: u32,
 }
@@ -45,6 +47,11 @@ impl Ppu {
 
     pub fn in_vblank(&self) -> bool {
         self.vblank
+    }
+
+    /// Whether a frame has finished (VBlank started) since the last call.
+    pub fn take_frame_done(&mut self) -> bool {
+        std::mem::take(&mut self.frame_done)
     }
 }
 
@@ -63,6 +70,9 @@ impl Clocked for Ppu {
                 self.hblank = false;
                 self.vcount = (self.vcount + 1) % LINES_PER_FRAME;
                 self.vblank = (VBLANK_START_LINE..=VBLANK_END_LINE).contains(&self.vcount);
+                if self.vcount == VBLANK_START_LINE {
+                    self.frame_done = true;
+                }
             }
         }
     }

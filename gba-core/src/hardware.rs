@@ -181,6 +181,17 @@ impl Hardware {
         })
     }
 
+    /// Cycles since power-on.
+    pub fn now(&self) -> u64 {
+        self.scheduler.now
+    }
+
+    /// Whether a frame has finished (the PPU entered VBlank) since the last call. Frame
+    /// boundaries come from the PPU alone.
+    pub fn take_frame_done(&mut self) -> bool {
+        self.ppu.take_frame_done()
+    }
+
     /// The CPU's IRQ input. Not inlined to keep Hardware interface intact
     pub fn irq_line(&self) -> bool {
         self.interrupts.irq_line()

@@ -28,7 +28,15 @@ use decoder::decode_arm;
 use exception::Exception;
 use instruction::ArmInstruction;
 use psr::Psr;
-use registers::{Mode, Reg, RegisterAccess, RegisterFile};
+use registers::{Mode, RegisterAccess, RegisterFile};
+pub(crate) use registers::Reg;
+
+/// Where the BIOS jumps to start the cartridge: the start of GamePak ROM.
+const CARTRIDGE_ENTRY: u32 = 0x0800_0000;
+
+/// The stack pointers the BIOS sets up before jumping to the cartridge, all at the top of IWRAM
+/// (GBATEK "BIOS RAM Usage"). System mode's is shared with User mode.
+const BIOS_STACKS: [(Mode, u32); 3] = [(Mode::SYS, 0x0300_7F00), (Mode::IRQ, 0x0300_7FA0), (Mode::SVC, 0x0300_7FE0)];
 
 /// The ARM7TDMI core.
 ///
@@ -56,6 +64,25 @@ impl CPU {
     pub fn reset<B: Bus>(&mut self, bus: &mut B) {
         self.registers = RegisterFile::default();
         self.flush_pipeline(bus);
+    }
+
+    /// Start as if the BIOS had just run and jumped to the cartridge, for running without a BIOS
+    /// image: System mode, ARM state, IRQ and FIQ enabled; the BIOS's stack pointers
+    /// (`BIOS_STACKS`); the pipeline filled from `CARTRIDGE_ENTRY`.
+    pub fn skip_bios<B: Bus>(&mut self, bus: &mut B) {
+        self.registers = RegisterFile::default();
+        for (mode, sp) in BIOS_STACKS {
+            self.registers.write(Reg::SP, mode, sp);
+        }
+        self.registers.set_cpsr(Mode::SYS.bits()); // only the mode bits: I and F clear, ARM state
+        self.set_pc(CARTRIDGE_ENTRY);
+        self.flush_pipeline(bus);
+    }
+
+    /// A register in the current mode's bank, for tests and debuggers. PC reads as the next
+    /// fetch address.
+    pub fn register(&self, reg: Reg) -> u32 {
+        self.read_reg(reg)
     }
 
     /// Execute exactly one instruction, or take a pending interrupt instead.
