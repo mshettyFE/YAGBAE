@@ -154,6 +154,11 @@ pub fn b(offset: i32) -> u32 {
 pub fn bl(offset: i32) -> u32 {
     encode_arm(ArmInstruction::Branch { cond: Condition::Al, link: true, offset })
 }
+/// `B .`: a branch to itself, for ending test programs. Once reached, every further step
+/// stays here, so tests can run a generous number of steps.
+pub fn halt() -> u32 {
+    b(-8)
+}
 /// The `B` offset for a branch at address `from` to address `to`.
 pub fn branch_offset(from: u32, to: u32) -> i32 {
     to.wrapping_sub(from.wrapping_add(8)) as i32
@@ -197,7 +202,7 @@ mod tests {
     /// Expected opcodes are `arm-none-eabi-as -mcpu=arm7tdmi` output for the assembly shown.
     #[test]
     fn arm_helpers_match_the_assembler() {
-        let cases: [(u32, u32, &str); 21] = [
+        let cases: [(u32, u32, &str); 22] = [
             (mov(R0, imm(1)), 0xE3A0_0001, "mov r0, #1"),
             (movs(R3, lsl(R4, 2)), 0xE1B0_3104, "movs r3, r4, lsl #2"),
             (mvn(R1, imm(0)), 0xE3E0_1000, "mvn r1, #0"),
@@ -217,6 +222,7 @@ mod tests {
             (b(branch_offset(0x3C, 0)), 0xEAFF_FFEF, "b 0 (from 0x3c)"),
             (bl(branch_offset(0x40, 0)), 0xEBFF_FFEE, "bl 0 (from 0x40)"),
             (bx(LR), 0xE12F_FF1E, "bx lr"),
+            (halt(), 0xEAFF_FFFE, "b . (branch to itself)"),
             (swi(0x06_0000), 0xEF06_0000, "swi 0x060000"),
             (cond(mov(R0, imm(1)), Condition::Ne), 0x13A0_0001, "movne r0, #1"),
         ];

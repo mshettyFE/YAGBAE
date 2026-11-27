@@ -1,4 +1,5 @@
 mod alu;
+mod branch;
 mod condition;
 mod data_processing;
 mod decoder;
@@ -97,6 +98,8 @@ impl CPU {
             ArmInstruction::DataProcessing { op, set_flags, rn, rd, operand2, .. } => {
                 self.execute_data_processing(bus, op, set_flags, rn, rd, operand2)
             }
+            ArmInstruction::Branch { link, offset, .. } => self.execute_branch(bus, link, offset),
+            ArmInstruction::BranchExchange { rm, .. } => self.execute_branch_exchange(bus, rm),
             other => todo!("execute {other:?}"),
         }
     }
