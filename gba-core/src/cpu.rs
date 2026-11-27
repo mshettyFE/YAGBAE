@@ -1,3 +1,4 @@
+mod alu;
 mod condition;
 mod decoder;
 mod exception;
@@ -194,7 +195,7 @@ mod tests {
         psr.thumb = true;
         psr.irq_disabled = false;
         psr.fiq_disabled = false;
-        psr.z = true;
+        psr.flags.z = true;
         cpu.set_status_register(psr);
         let cpsr_before = cpu.registers.cpsr();
 
@@ -206,7 +207,7 @@ mod tests {
         assert!(after.irq_disabled, "IRQs masked");
         assert!(!after.fiq_disabled, "FIQ mask unchanged");
         assert!(!after.thumb, "handler runs in ARM state");
-        assert!(after.z, "flags preserved");
+        assert!(after.flags.z, "flags preserved");
 
         assert_eq!(cpu.registers.spsr(Mode::IRQ), cpsr_before, "SPSR_irq = old CPSR");
         assert_eq!(cpu.registers.read(Reg::LR, Mode::IRQ), 0x0800_0106, "LR_irq = next + 4");

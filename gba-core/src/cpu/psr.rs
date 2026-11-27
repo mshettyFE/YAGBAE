@@ -21,8 +21,9 @@ const MODE_MASK: u32 = 0b11111;
 /// Bits 8–27: no meaning on the ARM7TDMI.
 const RESERVED_MASK: u32 = !(N_BIT | Z_BIT | C_BIT | V_BIT | I_BIT | F_BIT | T_BIT | MODE_MASK);
 
+/// The condition flags, bits 31–28 of a PSR. Set by the ALU, read by condition checks.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
-pub struct Psr {
+pub struct Flags {
     /// Negative: result bit 31 was set.
     pub n: bool,
     /// Zero: result was zero.
@@ -31,6 +32,12 @@ pub struct Psr {
     pub c: bool,
     /// Overflow: signed overflow.
     pub v: bool,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+pub struct Psr {
+    /// N, Z, C, V.
+    pub flags: Flags,
     /// I: IRQs are masked.
     pub irq_disabled: bool,
     /// F: FIQs are masked.
@@ -52,10 +59,12 @@ impl Psr {
             None => unpredictable::invalid_mode_bits(bits, current_mode),
         };
         Psr {
-            n: (bits & N_BIT) != 0,
-            z: (bits & Z_BIT) != 0,
-            c: (bits & C_BIT) != 0,
-            v: (bits & V_BIT) != 0,
+            flags: Flags {
+                n: (bits & N_BIT) != 0,
+                z: (bits & Z_BIT) != 0,
+                c: (bits & C_BIT) != 0,
+                v: (bits & V_BIT) != 0,
+            },
             irq_disabled: (bits & I_BIT) != 0,
             fiq_disabled: (bits & F_BIT) != 0,
             thumb: (bits & T_BIT) != 0,
@@ -67,10 +76,10 @@ impl Psr {
     /// Encode as a raw PSR value, e.g. for `MRS`.
     pub fn to_bits(self) -> u32 {
         let flag = |set: bool, bit: u32| if set { bit } else { 0 };
-        flag(self.n, N_BIT)
-            | flag(self.z, Z_BIT)
-            | flag(self.c, C_BIT)
-            | flag(self.v, V_BIT)
+        flag(self.flags.n, N_BIT)
+            | flag(self.flags.z, Z_BIT)
+            | flag(self.flags.c, C_BIT)
+            | flag(self.flags.v, V_BIT)
             | flag(self.irq_disabled, I_BIT)
             | flag(self.fiq_disabled, F_BIT)
             | flag(self.thumb, T_BIT)

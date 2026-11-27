@@ -1,9 +1,9 @@
 //! Condition evaluation: whether an instruction's condition passes for the current flags.
 
 use super::instruction::Condition;
-use super::psr::Psr;
+use super::psr::Flags;
 
-impl Psr {
+impl Flags {
     /// Whether `cond` passes with these flags.
     ///
     pub fn satisfies(&self, cond: Condition) -> bool {
@@ -56,10 +56,8 @@ mod tests {
         for cond in conditions {
             for flags in 0..16u32 {
                 let (n, z, c, v) = (flags & 8 != 0, flags & 4 != 0, flags & 2 != 0, flags & 1 != 0);
-                let mut psr = Psr::default();
-                (psr.n, psr.z, psr.c, psr.v) = (n, z, c, v);
                 assert_eq!(
-                    psr.satisfies(cond),
+                    Flags { n, z, c, v }.satisfies(cond),
                     manual_table(cond, n, z, c, v),
                     "{cond:?} with N={n} Z={z} C={c} V={v}"
                 );
