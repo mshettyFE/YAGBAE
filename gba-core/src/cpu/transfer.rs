@@ -135,7 +135,8 @@ impl CPU {
         if rd == Reg::PC { value.wrapping_add(4) } else { value }
     }
 
-    fn finish_load<B: Bus>(&mut self, bus: &mut B, rn: Reg, writeback: Option<u32>, rd: Reg, value: u32) {
+    /// Shared by the load executors (and THUMB's PC-relative load): timing, writeback, Rd.
+    pub(super) fn finish_load<B: Bus>(&mut self, bus: &mut B, rn: Reg, writeback: Option<u32>, rd: Reg, value: u32) {
         bus.internal_cycles(1);
         self.next_fetch = Access::NonSeq;
         self.write_back(rn, writeback); // before Rd, so a loaded Rd = Rn wins

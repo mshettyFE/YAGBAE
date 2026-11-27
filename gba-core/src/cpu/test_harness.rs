@@ -45,3 +45,24 @@ pub fn bus_with_code(segments: &[(u32, &[u32])]) -> TestBus {
     }
     bus
 }
+
+/// Like `run_arm`, but for THUMB code: load `program` (THUMB opcodes) at address 0, reset,
+/// switch to THUMB state with PC = 0 (refilling the pipeline), apply `setup`, then run `steps`
+/// instructions. The transaction log starts empty at the first step.
+pub fn run_thumb(program: &[u16], steps: usize, setup: impl FnOnce(&mut CPU)) -> (CPU, TestBus) {
+    let mut bus = TestBus::new(TEST_MEMORY_SIZE);
+    bus.load_thumb(0, program);
+    let mut cpu = CPU::default();
+    cpu.reset(&mut bus);
+    let mut psr = cpu.status_register();
+    psr.thumb = true;
+    cpu.set_status_register(psr);
+    cpu.set_pc(0);
+    cpu.flush_pipeline(&mut bus);
+    setup(&mut cpu);
+    bus.transactions.clear();
+    for _ in 0..steps {
+        cpu.step(&mut bus, false);
+    }
+    (cpu, bus)
+}

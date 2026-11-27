@@ -328,19 +328,20 @@ fn run(start: &Start, thumb: bool, program: &[u32]) -> Option<Outcome> {
 
     cpu.step(&mut bus, false);
 
-    // Keep only data accesses; skip the case if one touched the code (its contents differ
-    // between the THUMB and ARM runs, so the results legitimately differ).
+    // The step's first transaction is its instruction fetch (none of the compared instructions
+    // branch, so there are no refill fetches). Everything after it is a data access or an
+    // internal cycle. Skip the case if a data access touched the code: its contents differ
+    // between the THUMB and ARM runs, so the results legitimately differ.
+    let mut transactions = bus.transactions.into_iter();
+    assert!(matches!(transactions.next(), Some(Transaction::Read { .. })), "first transaction is the fetch");
     let mut data_accesses = Vec::new();
-    for t in bus.transactions {
+    for t in transactions {
         let addr = match t {
             Transaction::Read { addr, .. } | Transaction::Write { addr, .. } => addr,
             Transaction::Internal { .. } => continue,
         };
-        let fetch = matches!(t, Transaction::Read { .. }) && CODE.contains(&(addr % MEMORY_SIZE as u32));
-        if fetch {
-            continue;
-        }
-        if CODE.contains(&(addr % MEMORY_SIZE as u32)) || CODE.contains(&((addr | 3) % MEMORY_SIZE as u32)) {
+        let touches_code = |a: u32| CODE.contains(&(a % MEMORY_SIZE as u32));
+        if touches_code(addr & !3) || touches_code(addr | 3) {
             return None;
         }
         data_accesses.push(t);
@@ -355,7 +356,6 @@ fn run(start: &Start, thumb: bool, program: &[u32]) -> Option<Outcome> {
 
 /// Every THUMB opcode with an ARM equivalent, from two random starting states each.
 #[test]
-#[ignore = "CPU::execute not implemented yet"]
 fn thumb_matches_arm_equivalent() {
     let mut rng = 0x5EED_1234;
     let mut compared = 0;

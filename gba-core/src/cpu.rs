@@ -17,6 +17,7 @@ mod test_asm;
 mod test_harness;
 #[cfg(test)]
 mod thumb_arm_equivalence;
+mod thumb;
 mod transfer;
 mod unpredictable;
 
@@ -90,7 +91,8 @@ impl CPU {
     /// Decode and execute one opcode (ARM or THUMB according to `thumb`).
     fn execute<B: Bus>(&mut self, bus: &mut B, opcode: u32, thumb: bool) {
         if thumb {
-            todo!("THUMB execution: {opcode:#06x}");
+            self.execute_thumb(bus, opcode as u16);
+            return;
         }
         let instruction = decode_arm(opcode);
         // A failing condition does nothing beyond the fetch `step` already made.

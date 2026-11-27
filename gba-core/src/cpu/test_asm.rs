@@ -342,6 +342,54 @@ pub fn t_nop() -> u16 {
     encode_thumb(ThumbInstruction::HiRegister { op: ThumbHiRegisterOp::Mov, rs: Reg::R8, rd: Reg::R8 })
 }
 
+/// The THUMB branch offset for a branch at `from` to `to` (relative to `from` + 4).
+pub fn t_branch_offset(from: u32, to: u32) -> i32 {
+    to.wrapping_sub(from.wrapping_add(4)) as i32
+}
+/// `B<cond>` with a byte offset relative to this instruction + 4.
+pub fn t_bcond(cond: Condition, offset: i32) -> u16 {
+    encode_thumb(ThumbInstruction::ConditionalBranch { cond, offset: offset as i16 })
+}
+/// `BL` as its two halves, with a byte offset relative to the first half + 4.
+pub fn t_bl(offset: i32) -> [u16; 2] {
+    [
+        encode_thumb(ThumbInstruction::LongBranchLink { second_half: false, offset: (offset >> 12) << 12 }),
+        encode_thumb(ThumbInstruction::LongBranchLink { second_half: true, offset: offset & 0xFFE }),
+    ]
+}
+/// `LDR Rd, [PC, #offset]`
+pub fn t_ldr_pc(rd: Reg, offset: u16) -> u16 {
+    encode_thumb(ThumbInstruction::PcRelativeLoad { rd, offset })
+}
+/// `ADD Rd, PC, #offset`
+pub fn t_add_pc(rd: Reg, offset: u16) -> u16 {
+    encode_thumb(ThumbInstruction::LoadAddress { from_sp: false, rd, offset })
+}
+/// `ADD Rd, SP, #offset`
+pub fn t_add_sp(rd: Reg, offset: u16) -> u16 {
+    encode_thumb(ThumbInstruction::LoadAddress { from_sp: true, rd, offset })
+}
+/// `SWI #comment`
+pub fn t_swi(comment: u8) -> u16 {
+    encode_thumb(ThumbInstruction::Swi { comment })
+}
+/// `PUSH {registers, LR?}` (`registers` from R0–R7)
+pub fn t_push(registers: &[Reg], lr: bool) -> u16 {
+    encode_thumb(ThumbInstruction::PushPop { pop: false, include_lr_pc: lr, registers: reg_list(registers) as u8 })
+}
+/// `POP {registers, PC?}` (`registers` from R0–R7)
+pub fn t_pop(registers: &[Reg], pc: bool) -> u16 {
+    encode_thumb(ThumbInstruction::PushPop { pop: true, include_lr_pc: pc, registers: reg_list(registers) as u8 })
+}
+/// `ADD Rd, Rs` with high registers (format 5).
+pub fn t_add_hi(rd: Reg, rs: Reg) -> u16 {
+    encode_thumb(ThumbInstruction::HiRegister { op: ThumbHiRegisterOp::Add, rs, rd })
+}
+/// `MOV Rd, Rs` with high registers (format 5).
+pub fn t_mov_hi(rd: Reg, rs: Reg) -> u16 {
+    encode_thumb(ThumbInstruction::HiRegister { op: ThumbHiRegisterOp::Mov, rs, rd })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -452,6 +500,30 @@ mod tests {
         ];
         for (got, expected, asm) in cases {
             assert_eq!(got, expected, "{asm}: got {got:#010x}, assembler gives {expected:#010x}");
+        }
+    }
+
+    /// More THUMB helpers, from the same assembler (`.syntax unified`).
+    #[test]
+    fn thumb_control_helpers_match_the_assembler() {
+        let bl = t_bl(t_branch_offset(0x0A, 0x21C));
+        let cases: [(u16, u16, &str); 13] = [
+            (t_ldr_pc(R0, 4), 0x4801, "ldr r0, [pc, #4]"),
+            (t_add_pc(R1, 8), 0xA102, "add r1, pc, #8"),
+            (t_add_sp(R2, 12), 0xAA03, "add r2, sp, #12"),
+            (t_bcond(Condition::Eq, t_branch_offset(0x06, 0x00)), 0xD0FB, "beq 0 (from 0x6)"),
+            (t_bcond(Condition::Ne, t_branch_offset(0x08, 0x1A)), 0xD107, "bne 0x1a (from 0x8)"),
+            (bl[0], 0xF000, "bl 0x21c (from 0xa), first half"),
+            (bl[1], 0xF907, "bl 0x21c (from 0xa), second half"),
+            (t_swi(5), 0xDF05, "swi 5"),
+            (t_push(&[R0], true), 0xB501, "push {r0, lr}"),
+            (t_pop(&[R1], true), 0xBD02, "pop {r1, pc}"),
+            (t_add_hi(PC, R0), 0x4487, "add pc, r0"),
+            (t_mov_hi(PC, LR), 0x46F7, "mov pc, lr"),
+            (t_bx(R1), 0x4708, "bx r1"),
+        ];
+        for (got, expected, asm) in cases {
+            assert_eq!(got, expected, "{asm}: got {got:#06x}, assembler gives {expected:#06x}");
         }
     }
 
