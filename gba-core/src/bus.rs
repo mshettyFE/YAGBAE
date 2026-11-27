@@ -1,5 +1,8 @@
 //! System bus: address routing
 
+#[cfg(test)]
+pub mod test_bus;
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
 pub enum Access{
     NonSeq,
