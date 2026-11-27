@@ -9,7 +9,7 @@ mod waitstates;
 use crate::bus::{Access, Bus, Size, Timed, Width};
 use memory_map::{Target, decode};
 use scheduler::Scheduler;
-use waitstates::{WaitStates, waitstates};
+use waitstates::WaitStates;
 
 const KB: u32 = 1024;
 const MB: u32 = 1024 * KB;
@@ -44,8 +44,8 @@ pub(crate) struct Hardware {
     rom: Box<[u8]>,
     /// SRAM. TODO: Flash and EEPROM saves, which are command-driven rather than memory.
     save: Box<[u8]>,
-    /// TODO: set by `WAITCNT` writes once IO dispatch exists.
-    waits: WaitStates,
+    /// `WAITCNT`. TODO: reached by `WAITCNT` writes once IO dispatch exists.
+    wait_states: WaitStates,
     scheduler: Scheduler,
 }
 
@@ -62,7 +62,7 @@ impl Default for Hardware {
             oam: zeroed(OAM_SIZE),
             rom: Box::new([]),
             save: zeroed(SAVE_SIZE),
-            waits: WaitStates::default(),
+            wait_states: WaitStates::default(),
             scheduler: Scheduler::default(),
         }
     }
@@ -101,7 +101,7 @@ impl Hardware {
             // 8-bit bus: wider reads see the addressed byte repeated across the value.
             Target::Save => T::from_u32(self.save[m.offset(addr) as usize] as u32 * 0x0101_0101),
         };
-        let cycles = waitstates(m, aligned, T::SIZE, access, &self.waits);
+        let cycles = self.wait_states.cost(m, aligned, T::SIZE, access);
         self.charge(value, cycles)
     }
 
@@ -133,7 +133,7 @@ impl Hardware {
                 self.save[m.offset(addr) as usize] = (data.to_u32() >> (8 * lane)) as u8;
             }
         }
-        let cycles = waitstates(m, aligned, T::SIZE, access, &self.waits);
+        let cycles = self.wait_states.cost(m, aligned, T::SIZE, access);
         self.charge((), cycles)
     }
 

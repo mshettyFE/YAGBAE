@@ -1,4 +1,4 @@
-//! What a bus access costs, in cycles.
+//! What a bus access costs, in cycles, and `WAITCNT`, the register that configures part of it.
 //!
 //! Each access to a device takes 1 cycle plus that device's wait states. A word access to a
 //! halfword-wide device is two accesses: the first with the access type the CPU asked for, the
@@ -8,78 +8,111 @@
 //! |------------------------------------------|---------------------------------------------|
 //! | BIOS, IWRAM, IO, palette RAM, VRAM, OAM  | 0                                           |
 //! | EWRAM                                    | 2                                           |
-//! | GamePak ROM (three windows)              | configurable, non-sequential / sequential   |
-//! | GamePak save memory                      | configurable                                |
+//! | GamePak ROM (three windows)              | `WAITCNT`, non-sequential / sequential      |
+//! | GamePak save memory                      | `WAITCNT`                                   |
 //!
 //! A sequential ROM access that starts a new 128 KB block is charged as non-sequential: the
 //! cartridge's address counter doesn't carry across that boundary.
 //!
+//! `WAITCNT` (IO offset `0x204`):
+//!
+//! | Bits  | Field                          | Values (wait states)  |
+//! |-------|--------------------------------|-----------------------|
+//! | 0–1   | save memory                    | 4, 3, 2, 8            |
+//! | 2–3   | ROM window 0, non-sequential   | 4, 3, 2, 8            |
+//! | 4     | ROM window 0, sequential       | 2, 1                  |
+//! | 5–6   | ROM window 1, non-sequential   | 4, 3, 2, 8            |
+//! | 7     | ROM window 1, sequential       | 4, 1                  |
+//! | 8–9   | ROM window 2, non-sequential   | 4, 3, 2, 8            |
+//! | 10    | ROM window 2, sequential       | 8, 1                  |
+//! | 11–12 | PHI terminal output            | (not timing)          |
+//! | 13    | unused                         |                       |
+//! | 14    | GamePak prefetch buffer enable | (not modelled yet)    |
+//! | 15    | GamePak type (read-only)       | 0 for a GBA cartridge |
+//!
 //! Not modelled yet: the GamePak prefetch buffer, and the extra cycle palette RAM/VRAM/OAM
 //! accesses cost while the PPU is using them.
 //!
-//! Values from GBATEK ("GBA Memory Map", "WAITCNT").
+//! Values from GBATEK ("GBA Memory Map", "WAITCNT"). See `design/waitcnt.md`.
 
-use super::memory_map::{Mapping, Target};
+use super::memory_map::{Mapping, RomWindow, Target};
 use crate::bus::{Access, Size};
 
-/// Wait states for the configurable regions, indexed by `RomWindow`.
-///
-/// Reset values until `WAITCNT` (`0x0400_0204`) exists; then its write handler decodes the
-/// register into this, once per write. The register's layout, for when that happens:
-///
-/// | Bits  | Field                          | Values (wait states) |
-/// |-------|--------------------------------|----------------------|
-/// | 0–1   | save memory                    | 4, 3, 2, 8           |
-/// | 2–3   | ROM window 0, non-sequential   | 4, 3, 2, 8           |
-/// | 4     | ROM window 0, sequential       | 2, 1                 |
-/// | 5–6   | ROM window 1, non-sequential   | 4, 3, 2, 8           |
-/// | 7     | ROM window 1, sequential       | 4, 1                 |
-/// | 8–9   | ROM window 2, non-sequential   | 4, 3, 2, 8           |
-/// | 10    | ROM window 2, sequential       | 8, 1                 |
-/// | 11–12 | PHI terminal output            | (not timing)         |
-/// | 14    | GamePak prefetch buffer enable | (not modelled yet)   |
-/// | 15    | GamePak type (read-only)       |                      |
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+/// IO offset of `WAITCNT`.
+pub const WAITCNT: u32 = 0x204;
+
+/// Bits a write can change: all but bit 15 (GamePak type, read-only). Bit 13 is unused and
+/// stored as written; whether hardware keeps it is unverified.
+const WRITABLE: u16 = 0x7FFF;
+
+/// Wait states for the 2-bit non-sequential fields.
+const NON_SEQUENTIAL: [u32; 4] = [4, 3, 2, 8];
+
+/// The access-cost configuration: the `WAITCNT` register as written. Kept raw (not decoded)
+/// because games read it back to modify it, so bits that don't affect timing must survive;
+/// the fields an access needs are read out of it as it's priced.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct WaitStates {
-    pub rom_non_seq: [u32; 3],
-    pub rom_seq: [u32; 3],
-    pub save: u32,
+    register: u16,
 }
 
-/// `WAITCNT` = 0.
-impl Default for WaitStates {
-    fn default() -> WaitStates {
-        WaitStates { rom_non_seq: [4, 4, 4], rom_seq: [2, 4, 8], save: 4 }
+impl WaitStates {
+    /// `WAITCNT`'s value.
+    pub fn read(&self) -> u16 {
+        self.register
     }
-}
 
-/// Cycles for an access of `size` at `addr`, which lies in `mapping`. `access` is what the CPU
-/// asked for; the second half of a split word access is always sequential.
-pub fn waitstates(mapping: &Mapping, addr: u32, size: Size, access: Access, waits: &WaitStates) -> u32 {
-    // The first access is non-sequential if the CPU said so, or if it starts a new 128 KB
-    // block of ROM.
-    let first = match (mapping.target, access) {
-        (Target::Rom { .. }, Access::Seq) if addr & 0x1_FFFF == 0 => Access::NonSeq,
-        _ => access,
-    };
-    let one = |access| 1 + wait_states(mapping.target, access, waits);
-    match mapping.accesses(size) {
-        1 => one(first),
-        2 => one(first) + one(Access::Seq),
-        n => unreachable!("{n} accesses"),
+    /// Write `WAITCNT`'s bytes selected by `mask` (`0x00FF`, `0xFF00` or `0xFFFF`).
+    pub fn write(&mut self, value: u16, mask: u16) {
+        let mask = mask & WRITABLE;
+        self.register = (self.register & !mask) | (value & mask);
     }
-}
 
-/// Wait states for one access to `target`.
-fn wait_states(target: Target, access: Access, waits: &WaitStates) -> u32 {
-    match target {
-        Target::Bios | Target::Iwram | Target::Io | Target::Palette | Target::Vram | Target::Oam => 0,
-        Target::Ewram => 2,
-        Target::Rom { window } => match access {
-            Access::NonSeq => waits.rom_non_seq[window as usize],
-            Access::Seq => waits.rom_seq[window as usize],
-        },
-        Target::Save => waits.save,
+    /// Cycles for an access of `size` at `addr`, which lies in `mapping`. `access` is what the
+    /// CPU asked for; the second half of a split word access is always sequential.
+    pub fn cost(&self, mapping: &Mapping, addr: u32, size: Size, access: Access) -> u32 {
+        // The first access is non-sequential if the CPU said so, or if it starts a new 128 KB
+        // block of ROM.
+        let first = match (mapping.target, access) {
+            (Target::Rom { .. }, Access::Seq) if addr & 0x1_FFFF == 0 => Access::NonSeq,
+            _ => access,
+        };
+        let one = |access| 1 + self.wait_states(mapping.target, access);
+        match mapping.accesses(size) {
+            1 => one(first),
+            2 => one(first) + one(Access::Seq),
+            n => unreachable!("{n} accesses"),
+        }
+    }
+
+    /// Wait states for one access to `target`.
+    fn wait_states(&self, target: Target, access: Access) -> u32 {
+        match target {
+            Target::Bios | Target::Iwram | Target::Io | Target::Palette | Target::Vram | Target::Oam => 0,
+            Target::Ewram => 2,
+            Target::Rom { window } => self.rom(window, access),
+            Target::Save => NON_SEQUENTIAL[self.field(0, 2)],
+        }
+    }
+
+    /// Wait states for a ROM access through `window`.
+    fn rom(&self, window: RomWindow, access: Access) -> u32 {
+        // (non-sequential field's low bit, sequential bit, sequential wait states if it's 0)
+        let (non_seq_lo, seq_bit, seq_slow) = match window {
+            RomWindow::Ws0 => (2, 4, 2),
+            RomWindow::Ws1 => (5, 7, 4),
+            RomWindow::Ws2 => (8, 10, 8),
+        };
+        match access {
+            Access::NonSeq => NON_SEQUENTIAL[self.field(non_seq_lo, 2)],
+            Access::Seq => {
+                if self.field(seq_bit, 1) == 0 { seq_slow } else { 1 }
+            }
+        }
+    }
+
+    fn field(&self, lo: u32, width: u32) -> usize {
+        ((self.register >> lo) & ((1 << width) - 1)) as usize
     }
 }
 
