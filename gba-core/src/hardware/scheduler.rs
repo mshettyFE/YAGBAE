@@ -1,12 +1,73 @@
-//! Scheduler for when to catch up events
-//! TODO: currently just a glorified global counter. Update this once lockstep implementation
-//! is in place. Purely software abstraction, but it ties into coordinating all of the hardware.
+//! Time, and the queue of device work waiting for it.
+//!
+//! The queue doesn't care how it gets filled: devices either predict events ahead of time
+//! (scheduling, the real mode) or push them the moment a cycle counter hits (polling, the
+//! reference). Either way, `Hardware` pops due events at
+//! the sync points and hands them to the owning device. See `design/scheduler.md`.
 
-#[derive(Default)]
-pub struct Scheduler{
-  pub now: u64 
+/// Work a device has to do at a given time.
+///
+///NOTE: If events happen at same time step, the declaration order if Event 
+///breaks the tie
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Event {
+    /// The PPU reaches dot 960 of a line.
+    HBlankStart,
+    /// The PPU reaches the end of a line (dot 1232).
+    LineEnd,
 }
 
-impl Scheduler{
-    pub fn tick(&mut self, cycles: u32) { self.now += cycles as u64;}
+#[derive(Debug, Default)]
+pub struct Scheduler {
+    /// Cycles since power-on.
+    pub now: u64,
+    /// Pending `(time, event)`, sorted earliest first, so the next one due is at the front.
+    /// Each event value appears at most once. Should stay small
+    queue: Vec<(u64, Event)>,
 }
+
+impl Scheduler {
+    pub fn tick(&mut self, cycles: u32) {
+        self.now += cycles as u64;
+    }
+
+    /// Queue `event` for time `at`, replacing any pending occurrence of the same event.
+    /// `at` may be in the past; it's then due at the next sync point.
+    pub fn schedule(&mut self, event: Event, at: u64) {
+        self.cancel(event);
+        let entry = (at, event);
+        // Insert after every entry that pops before this one.
+        let index = self.queue.partition_point(|&queued| queued < entry);
+        self.queue.insert(index, entry);
+    }
+
+    /// Remove `event` if it's pending.
+    pub fn cancel(&mut self, event: Event) {
+        self.queue.retain(|&(_, queued)| queued != event);
+    }
+
+    /// The earliest pending event if it's due (time <= `now`), removed from the queue.
+    pub fn pop_due(&mut self) -> Option<(u64, Event)> {
+        match self.queue.first() {
+            Some(&(at, _)) if at <= self.now => Some(self.queue.remove(0)),
+            _ => None,
+        }
+    }
+
+    /// Every due event, in pop order, removed from the queue. Test-only: `Hardware` must pop
+    /// one at a time and handle each before the next, because a handler can schedule an event
+    /// that's already due, which collecting up front would miss until the next sync point.
+    #[cfg(test)]
+    pub fn drain_due(&mut self) -> Vec<(u64, Event)> {
+        std::iter::from_fn(|| self.pop_due()).collect()
+    }
+
+    /// When the earliest pending event is due. For skipping idle time (halt, later).
+    pub fn next_due(&self) -> Option<u64> {
+        self.queue.first().map(|&(at, _)| at)
+    }
+}
+
+#[cfg(test)]
+mod tests;
