@@ -2,11 +2,31 @@
 //!
 //! Two events per line, scheduled at line start: `HBlankStart` at dot 960 and `LineEnd` at dot 1232.
 //!
-//! Values from GBATEK ("LCD I/O Display Status"). TODO: the registers (`DISPCNT`, `DISPSTAT`,
-//! `VCOUNT`), the interrupts they enable, and rendering.
+//! `DISPSTAT` bits: 0 VBlank flag, 1 HBlank flag, 2 VCount match flag (read-only, from the
+//! PPU's state); 3–5 interrupt enables for those three; 8–15 the line to match (LYC).
+//! `VCOUNT` (read-only) is the current line.
+//!
+//! Values from GBATEK ("LCD I/O Display Status"). TODO: `DISPCNT` (plain IO storage until
+//! rendering needs it), and rendering.
 
 use super::clocked::{Clocked, Signals};
+use super::interrupts::Irq;
+use super::io::ByteMask;
 use super::scheduler::Scheduler;
+
+/// IO offsets of the PPU's registers.
+pub const DISPSTAT: u32 = 0x004;
+pub const VCOUNT: u32 = 0x006;
+
+/// `DISPSTAT` bits.
+const VBLANK_FLAG: u16 = 1 << 0;
+const HBLANK_FLAG: u16 = 1 << 1;
+const VCOUNT_FLAG: u16 = 1 << 2;
+const VBLANK_IRQ: u16 = 1 << 3;
+const HBLANK_IRQ: u16 = 1 << 4;
+const VCOUNT_IRQ: u16 = 1 << 5;
+/// The bits software can write: the interrupt enables (3–5) and LYC (8–15).
+const DISPSTAT_WRITABLE: u16 = 0xFF38;
 
 pub const DOTS_PER_LINE: u32 = 1232;
 pub const HBLANK_START_DOT: u32 = 960;
@@ -30,6 +50,9 @@ pub struct Ppu {
     vcount: u16,
     hblank: bool,
     vblank: bool,
+    /// `DISPSTAT`'s writable bits: the interrupt enables and LYC. The flags come from the state
+    /// above.
+    dispstat_control: u16,
     /// Set on entering VBlank; taken by the frame loop.
     frame_done: bool,
     /// Polling mode only: the dot within the line, counted cycle by cycle.
@@ -49,6 +72,42 @@ impl Ppu {
         self.vblank
     }
 
+    /// Whether the current line is the one `DISPSTAT` asks to match.
+    pub fn vcount_matches(&self) -> bool {
+        self.vcount == self.dispstat_control >> 8
+    }
+
+    /// Read the register at IO `offset` (`DISPSTAT` or `VCOUNT`).
+    pub fn read(&self, offset: u32) -> u16 {
+        match offset {
+            DISPSTAT => {
+                let flag = |set: bool, bit: u16| if set { bit } else { 0 };
+                self.dispstat_control
+                    | flag(self.vblank, VBLANK_FLAG)
+                    | flag(self.hblank, HBLANK_FLAG)
+                    | flag(self.vcount_matches(), VCOUNT_FLAG)
+            }
+            VCOUNT => self.vcount,
+            _ => unreachable!("no PPU register at IO offset {offset:#x}"),
+        }
+    }
+
+    /// Write the register at IO `offset`. The flags and `VCOUNT` are read-only.
+    pub fn write(&mut self, offset: u32, value: u16, mask: ByteMask) {
+        match offset {
+            DISPSTAT => {
+                let mask = mask.bits() & DISPSTAT_WRITABLE;
+                self.dispstat_control = (self.dispstat_control & !mask) | (value & mask);
+            }
+            VCOUNT => {}
+            _ => unreachable!("no PPU register at IO offset {offset:#x}"),
+        }
+    }
+
+    fn irq_enabled(&self, bit: u16) -> bool {
+        self.dispstat_control & bit != 0
+    }
+
     /// Whether a frame has finished (VBlank started) since the last call.
     pub fn take_frame_done(&mut self) -> bool {
         std::mem::take(&mut self.frame_done)
@@ -63,15 +122,27 @@ impl Clocked for Ppu {
         schedule_line(scheduler.now, scheduler);
     }
 
-    fn on_event(&mut self, event: PpuEvent, _signals: &mut Signals) {
+    fn on_event(&mut self, event: PpuEvent, signals: &mut Signals) {
         match event {
-            PpuEvent::HBlankStart => self.hblank = true,
+            PpuEvent::HBlankStart => {
+                self.hblank = true;
+                // Every line, VBlank included.
+                if self.irq_enabled(HBLANK_IRQ) {
+                    signals.interrupts.request(Irq::HBlank);
+                }
+            }
             PpuEvent::LineEnd => {
                 self.hblank = false;
                 self.vcount = (self.vcount + 1) % LINES_PER_FRAME;
                 self.vblank = (VBLANK_START_LINE..=VBLANK_END_LINE).contains(&self.vcount);
                 if self.vcount == VBLANK_START_LINE {
                     self.frame_done = true;
+                    if self.irq_enabled(VBLANK_IRQ) {
+                        signals.interrupts.request(Irq::VBlank);
+                    }
+                }
+                if self.vcount_matches() && self.irq_enabled(VCOUNT_IRQ) {
+                    signals.interrupts.request(Irq::VCount);
                 }
             }
         }

@@ -7,6 +7,7 @@
 //! Offsets no device owns yet go to `io_fallback`as plain storage. See `design/io_dispatch.md`.
 
 use super::interrupts::{IE, IF, IME};
+use super::ppu::{DISPSTAT, VCOUNT};
 use super::waitstates::WAITCNT;
 use super::{Hardware, Size, Width};
 
@@ -60,6 +61,7 @@ impl Hardware {
 
     fn io_read16(&mut self, offset: u32) -> u16 {
         match offset {
+            DISPSTAT | VCOUNT => self.ppu.read(offset),
             IE | IF | IME => self.interrupts.read(offset),
             WAITCNT => self.wait_states.read(),
             _ => {
@@ -71,6 +73,7 @@ impl Hardware {
 
     fn io_write16(&mut self, offset: u32, value: u16, mask: ByteMask) {
         match offset {
+            DISPSTAT | VCOUNT => self.ppu.write(offset, value, mask),
             IE | IF | IME => self.interrupts.write(offset, value, mask),
             WAITCNT => self.wait_states.write(value, mask),
             _ => {

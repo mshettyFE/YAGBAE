@@ -1,11 +1,13 @@
 //! PPU timing through `Hardware`, in both timing modes: events from power-on, the blanking
-//! periods and the line counter across a frame, a closed-form check over long gaps, and the
-//! two modes handling identical event streams.
+//! periods and the line counter across a frame, a closed-form check over long gaps, the two
+//! modes handling identical event streams, and `DISPSTAT` / `VCOUNT` with the interrupts they
+//! enable.
 
 use super::*;
 use crate::bus::Bus;
 use crate::hardware::Hardware;
 use crate::hardware::clocked::Timing;
+use crate::hardware::interrupts::IF;
 use crate::test_rng::{seeded, RngExt};
 
 const LINE: u64 = DOTS_PER_LINE as u64;
@@ -97,4 +99,57 @@ fn both_modes_handle_the_same_events() {
     assert_eq!(first_difference, None, "first differing event");
     assert_eq!(scheduling.event_log.len(), polling.event_log.len());
     assert!(scheduling.event_log.len() > 2 * 228 * 9, "covers whole frames");
+}
+
+/// `IF`, as a game reads it.
+fn requested(hw: &mut Hardware) -> u16 {
+    hw.io_read::<u16>(IF)
+}
+
+/// `DISPSTAT`'s flags follow the PPU's state, and `VCOUNT` is the line. LYC is 0 at power-on,
+/// so line 0 matches.
+#[test]
+fn dispstat_flags_and_vcount() {
+    for timing in MODES {
+        let mut hw = Hardware::new(timing);
+        state_at(&mut hw, 960);
+        assert_eq!(hw.io_read::<u16>(DISPSTAT), HBLANK_FLAG | VCOUNT_FLAG, "{timing:?}: line 0, HBlank");
+        state_at(&mut hw, 160 * LINE + 5);
+        assert_eq!(hw.io_read::<u16>(DISPSTAT), VBLANK_FLAG, "{timing:?}: line 160, start of VBlank");
+        assert_eq!(hw.io_read::<u16>(VCOUNT), 160, "{timing:?}");
+    }
+}
+
+/// Flags and `VCOUNT` are read-only; the enables and LYC are stored, including by byte.
+#[test]
+fn register_writes() {
+    let mut hw = Hardware::default();
+    hw.io_write::<u16>(DISPSTAT, 0xFFFF);
+    assert_eq!(hw.io_read::<u16>(DISPSTAT), 0xFF38, "flags unchanged (none set; LYC 0xFF doesn't match line 0)");
+    hw.io_write::<u8>(DISPSTAT + 1, 0x00); // LYC = 0, enables untouched
+    assert_eq!(hw.io_read::<u16>(DISPSTAT), 0x0038 | VCOUNT_FLAG, "a new LYC is compared straight away");
+    hw.io_write::<u16>(VCOUNT, 0x1234);
+    assert_eq!(hw.io_read::<u16>(VCOUNT), 0);
+}
+
+#[test]
+fn interrupts_are_requested_only_when_enabled() {
+    for timing in MODES {
+        let mut hw = Hardware::new(timing);
+        // Nothing enabled: a whole frame passes without requests.
+        state_at(&mut hw, FRAME);
+        assert_eq!(requested(&mut hw), 0, "{timing:?}");
+
+        hw.io_write::<u16>(DISPSTAT, HBLANK_IRQ | VBLANK_IRQ | VCOUNT_IRQ | (5 << 8));
+        state_at(&mut hw, FRAME + 960);
+        assert_eq!(requested(&mut hw), Irq::HBlank.bit(), "{timing:?}: HBlank on line 0");
+        state_at(&mut hw, FRAME + 5 * LINE);
+        assert_eq!(requested(&mut hw), Irq::HBlank.bit() | Irq::VCount.bit(), "{timing:?}: line 5 = LYC");
+        hw.io_write::<u16>(IF, 0xFFFF); // acknowledge
+        state_at(&mut hw, FRAME + 160 * LINE);
+        assert_eq!(requested(&mut hw), Irq::HBlank.bit() | Irq::VBlank.bit(), "{timing:?}: entering VBlank");
+        hw.io_write::<u16>(IF, 0xFFFF);
+        state_at(&mut hw, FRAME + 200 * LINE + 960);
+        assert_eq!(requested(&mut hw), Irq::HBlank.bit(), "{timing:?}: HBlank fires during VBlank too");
+    }
 }
