@@ -1,0 +1,101 @@
+# Debugging
+
+What a debugger needs to see and control, and what that implies for `Gba`'s interface. A
+debugger is a more demanding user of the core than the frontend, so designing for it early
+keeps internals from leaking out piecemeal.
+
+## Status
+
+| # | Design consequence | State |
+|---|---|---|
+| 1 | `run` returns why it stopped (`Stop`) | `FrameDone`, `Breakpoint(addr)`, `StepLimit` |
+| 2 | Side-effect-free inspection (`peek` / `poke`, pure IO reads) | after 1 |
+| 3 | Snapshots instead of leaked internals (`CpuState`, per-device views) | after 2 |
+| 4 | Hot-path hooks that cost nothing when unused (watchpoints) | after 2 |
+| 5 | Tracing as a runtime feature (instruction ring buffer, event timeline) | any time |
+| 6 | All state `Clone`, later serializable (save states, rewind) | mostly true already |
+| 7 | Disassembler (`Display` for instructions, checked against `objdump`) | any time |
+
+## What to see
+
+**CPU**
+- All registers, every bank; CPSR and SPSRs decoded (mode, flags, I/F/T).
+- Pipeline contents and the next fetch's access type.
+- Disassembly around PC, ARM or THUMB (the decoder exists; needs a formatter).
+- **Instruction trace**: a ring buffer of the last N `(PC, opcode, state)`.
+- Call stack (track `BL` / returns).
+- Exception log: IRQ / SWI / undefined entries and where from.
+
+**Memory**
+- Hex view of any region, read **without side effects**: no cycles charged, no events run, no
+  register reactions (a debugger looking at `IF` must not acknowledge anything).
+- Pokes, to patch values while testing a theory.
+- The region map with names (`GBA_MEMORY_MAP` has them).
+
+**Devices**
+- IO registers by name with decoded bitfields
+- Per-device state: PPU (line, flags), interrupts (`IE` / `IF` / `IME`), `WAITCNT` decoded;
+  later DMA channels (with their latched internal copies) and timers.
+- Scheduler: `now`, the pending queue, and a timeline of handled events (today's
+  `cfg(test)` `event_log`).
+
+**Graphics (later)**: tile, palette, background map and sprite viewers; layer toggles.
+
+## What to control
+
+- Step one instruction; step over a call; run to an address; run a frame.
+- Breakpoints on PC.
+- **Watchpoints** on memory reads / writes, including IO ("stop when something writes
+  `DISPSTAT`").
+- Stop on IRQ entry, or on an unpredictable case (a runtime version of the `strict` feature).
+
+## Comparison and replay
+
+- Save states and "rewind a few frames" (needs all state `Clone` / serializable).
+- Deterministic replay from an input log (maybe).
+- **Trace diffing** against a reference emulator (maybe)
+
+## Design consequences
+
+1. **Run control says why it stopped.** `run(max_steps) -> Stop` replaces "run a frame" as
+   the primitive; `run_frame` is "run until `FrameDone`".
+2. **Inspection is separate from the `Bus`.** `Hardware` gets side-effect-free `peek` /
+   `poke`, and every device a way to be read without reacting: the IO dispatch needs a pure
+   read path next to the real one. Decide before DMA and timers add more side-effecting
+   registers.
+3. **Snapshots, not internals.** A designed view (`gba.cpu_state() -> CpuState { registers,
+   cpsr, spsrs, mode, pipeline }`, and one per device) instead of exposing `Reg`,
+   `RegisterFile` and friends. Replaces the `pub(crate) Gba::register` stopgap.
+4. **Hooks cost nothing when unused.** Breakpoints are one check per step. Watchpoints sit
+   in every memory access, so they need one "any watchpoints?" check, or a compile-time
+   `debugger` feature; that decides how the access path is written.
+5. **Tracing is runtime-toggleable**, not only `cfg(test)`.
+6. **All state is `Clone`**, and later serializable: save states, rewind, "fork the machine
+   to try something". Mostly true already (plain data and boxed slices).
+7. **A disassembler**: `Display` for `ArmInstruction` / `ThumbInstruction`, validated against
+   `objdump` the way the decoder was.
+
+## 1. Run control 
+
+```rust
+pub enum Stop { FrameDone, Breakpoint(u32), StepLimit }
+
+impl Gba {
+    pub fn run(&mut self, max_steps: u64) -> Stop;
+    pub fn run_frame(&mut self);                    // until FrameDone, through breakpoints
+    pub fn add_breakpoint(&mut self, addr: u32);
+    pub fn remove_breakpoint(&mut self, addr: u32);
+}
+```
+
+- **Stop reasons in priority order per step**: a breakpoint is checked *before* a step (the
+  instruction hasn't run), the frame end *after* it, the step limit when the steps run out.
+- **Breakpoints stop before their instruction**, at `CPU::next_instruction_address()` (the
+  address of `pipeline[0]`). A breakpoint on the instruction `run` *starts* at doesn't stop
+  it, so calling `run` again after `Stop::Breakpoint` executes that instruction and continues;
+  in a loop it stops again next time round.
+- **`run_frame` runs through breakpoints**: it's for frontends, which want whole frames.
+  A debugger calls `run` and handles each `Stop`.
+- `step` is private: one step is `run(1)`.
+- Not yet: a breakpoint on an instruction that an IRQ pre-empts stops there anyway (the IRQ
+  is taken when resuming); breakpoints on IRQ entry itself; watchpoints (consequence 4).
