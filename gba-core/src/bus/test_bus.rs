@@ -1,14 +1,14 @@
-//! A `Bus` for CPU tests: one flat chunk of memory mirrored across the whole address space,
-//! with every access recorded.
+//! Buses for tests:
 //!
-//! - Memory size is a power of two; address `a` maps to byte `a & (size - 1)`.
-//! - Little-endian, like the GBA.
-//! - Misaligned halfword/word accesses are forced down to alignment (`addr & !1` /
-//!   `addr & !3`), as the GBA's bus does. Rotating misaligned load results is the CPU's job.
-//! - Every access costs a fixed `cycles_per_access`, and is appended to `transactions`, so a
-//!   test can check exactly which accesses an instruction made, in order.
+//! - `FlatMemory`: one flat chunk of memory mirrored across the whole address space, with no
+//!   memory map. CPU tests run on it so they test only the CPU, and random addresses (fuzzing)
+//!   always hit real memory.
+//! - `Recording<B>`: wraps any bus, passes every access through, and records it.
 //!
-//! `load`/`peek*`/`poke*` set up and inspect memory without being recorded.
+//! `TestBus` = `Recording<FlatMemory>`, the usual combination. It derefs to the memory, so
+//! `bus.load_arm(...)`, `bus.peek32(...)` and friends work on it directly.
+
+use std::ops::{Deref, DerefMut};
 
 use super::{Access, Bus, Timed};
 
@@ -29,25 +29,32 @@ pub enum Transaction {
     Internal { cycles: u32 },
 }
 
-pub struct TestBus {
+// ---------------------------------------------------------------------------------------------
+// FlatMemory
+// ---------------------------------------------------------------------------------------------
+
+/// Flat memory with no memory map.
+///
+/// - Size is a power of two; address `a` maps to byte `a & (size - 1)`.
+/// - Little-endian, like the GBA.
+/// - Misaligned halfword/word accesses are forced down to alignment (`addr & !1` / `addr & !3`),
+///   as the GBA's bus does. Rotating misaligned load results is the CPU's job.
+/// - Every access costs a fixed `cycles_per_access`.
+///
+/// `load`/`peek*`/`poke*` set up and inspect memory without going through `Bus`.
+pub struct FlatMemory {
     memory: Vec<u8>,
     mask: u32,
     pub cycles_per_access: u32,
-    pub transactions: Vec<Transaction>,
 }
 
-impl TestBus {
+impl FlatMemory {
     /// `size` bytes of zeroed memory, mirrored across the address space. Panics unless `size`
     /// is a power of two between 4 bytes and 4 GiB.
-    pub fn new(size: usize) -> TestBus {
+    pub fn new(size: usize) -> FlatMemory {
         assert!(size.is_power_of_two() && size >= 4, "size must be a power of two >= 4");
         assert!(size as u64 <= 1 << 32, "size must fit the 32-bit address space");
-        TestBus {
-            memory: vec![0; size],
-            mask: (size as u64 - 1) as u32,
-            cycles_per_access: 1,
-            transactions: Vec::new(),
-        }
+        FlatMemory { memory: vec![0; size], mask: (size as u64 - 1) as u32, cycles_per_access: 1 }
     }
 
     fn index(&self, addr: u32) -> usize {
@@ -103,61 +110,139 @@ impl TestBus {
         self.load(addr & !3, &value.to_le_bytes());
     }
 
-    /// Total cycles of all recorded transactions.
-    pub fn total_cycles(&self) -> u64 {
-        self.transactions
-            .iter()
-            .map(|t| match *t {
-                Transaction::Internal { cycles } => cycles as u64,
-                _ => self.cycles_per_access as u64,
-            })
-            .sum()
-    }
-
     fn timed<T>(&self, value: T) -> Timed<T> {
         Timed { value, cycles: self.cycles_per_access }
     }
 }
 
-impl Bus for TestBus {
+impl Bus for FlatMemory {
+    fn read8(&mut self, addr: u32, _access: Access) -> Timed<u8> {
+        self.timed(self.peek8(addr))
+    }
+
+    fn read16(&mut self, addr: u32, _access: Access) -> Timed<u16> {
+        self.timed(self.peek16(addr))
+    }
+
+    fn read32(&mut self, addr: u32, _access: Access) -> Timed<u32> {
+        self.timed(self.peek32(addr))
+    }
+
+    fn write8(&mut self, addr: u32, data: u8, _access: Access) -> Timed<()> {
+        self.poke8(addr, data);
+        self.timed(())
+    }
+
+    fn write16(&mut self, addr: u32, data: u16, _access: Access) -> Timed<()> {
+        self.poke16(addr, data);
+        self.timed(())
+    }
+
+    fn write32(&mut self, addr: u32, data: u32, _access: Access) -> Timed<()> {
+        self.poke32(addr, data);
+        self.timed(())
+    }
+
+    fn internal_cycles(&mut self, _cycles: u32) {}
+}
+
+// ---------------------------------------------------------------------------------------------
+// Recording
+// ---------------------------------------------------------------------------------------------
+
+/// Wraps any bus: every access is passed through to `inner` and appended to `transactions`,
+/// so a test can check exactly which accesses happened, in order, and what they cost.
+pub struct Recording<B: Bus> {
+    pub inner: B,
+    pub transactions: Vec<Transaction>,
+    cycles: u64,
+}
+
+impl<B: Bus> Recording<B> {
+    /// Record every access to `inner`.
+    pub fn wrap(inner: B) -> Recording<B> {
+        Recording { inner, transactions: Vec::new(), cycles: 0 }
+    }
+
+    /// Total cycles of everything recorded, as reported by the inner bus.
+    pub fn total_cycles(&self) -> u64 {
+        self.cycles
+    }
+
+    fn record<T>(&mut self, transaction: Transaction, timed: Timed<T>) -> Timed<T> {
+        self.transactions.push(transaction);
+        self.cycles += timed.cycles as u64;
+        timed
+    }
+}
+
+impl<B: Bus> Bus for Recording<B> {
     fn read8(&mut self, addr: u32, access: Access) -> Timed<u8> {
-        let value = self.peek8(addr);
-        self.transactions.push(Transaction::Read { addr, width: Width::Byte, access, value: value as u32 });
-        self.timed(value)
+        let t = self.inner.read8(addr, access);
+        let value = t.value as u32;
+        self.record(Transaction::Read { addr, width: Width::Byte, access, value }, t)
     }
 
     fn read16(&mut self, addr: u32, access: Access) -> Timed<u16> {
-        let value = self.peek16(addr);
-        self.transactions.push(Transaction::Read { addr, width: Width::Half, access, value: value as u32 });
-        self.timed(value)
+        let t = self.inner.read16(addr, access);
+        let value = t.value as u32;
+        self.record(Transaction::Read { addr, width: Width::Half, access, value }, t)
     }
 
     fn read32(&mut self, addr: u32, access: Access) -> Timed<u32> {
-        let value = self.peek32(addr);
-        self.transactions.push(Transaction::Read { addr, width: Width::Word, access, value });
-        self.timed(value)
+        let t = self.inner.read32(addr, access);
+        let value = t.value;
+        self.record(Transaction::Read { addr, width: Width::Word, access, value }, t)
     }
 
     fn write8(&mut self, addr: u32, data: u8, access: Access) -> Timed<()> {
-        self.poke8(addr, data);
-        self.transactions.push(Transaction::Write { addr, width: Width::Byte, access, value: data as u32 });
-        self.timed(())
+        let t = self.inner.write8(addr, data, access);
+        self.record(Transaction::Write { addr, width: Width::Byte, access, value: data as u32 }, t)
     }
 
     fn write16(&mut self, addr: u32, data: u16, access: Access) -> Timed<()> {
-        self.poke16(addr, data);
-        self.transactions.push(Transaction::Write { addr, width: Width::Half, access, value: data as u32 });
-        self.timed(())
+        let t = self.inner.write16(addr, data, access);
+        self.record(Transaction::Write { addr, width: Width::Half, access, value: data as u32 }, t)
     }
 
     fn write32(&mut self, addr: u32, data: u32, access: Access) -> Timed<()> {
-        self.poke32(addr, data);
-        self.transactions.push(Transaction::Write { addr, width: Width::Word, access, value: data });
-        self.timed(())
+        let t = self.inner.write32(addr, data, access);
+        self.record(Transaction::Write { addr, width: Width::Word, access, value: data }, t)
     }
 
     fn internal_cycles(&mut self, cycles: u32) {
+        self.inner.internal_cycles(cycles);
         self.transactions.push(Transaction::Internal { cycles });
+        self.cycles += cycles as u64;
+    }
+}
+
+/// Lets a recording bus be used as its inner bus for setup and inspection
+/// (`bus.load_arm(...)`, `bus.peek32(...)`).
+impl<B: Bus> Deref for Recording<B> {
+    type Target = B;
+    fn deref(&self) -> &B {
+        &self.inner
+    }
+}
+
+impl<B: Bus> DerefMut for Recording<B> {
+    fn deref_mut(&mut self) -> &mut B {
+        &mut self.inner
+    }
+}
+
+// ---------------------------------------------------------------------------------------------
+// TestBus
+// ---------------------------------------------------------------------------------------------
+
+/// Recorded flat memory: what CPU tests run on.
+pub type TestBus = Recording<FlatMemory>;
+
+impl TestBus {
+    /// Recorded flat memory of `size` bytes (see `FlatMemory::new`).
+    pub fn new(size: usize) -> TestBus {
+        Recording::wrap(FlatMemory::new(size))
     }
 }
 
@@ -208,5 +293,24 @@ mod tests {
             ]
         );
         assert_eq!(bus.total_cycles(), 3 + 3 + 2);
+    }
+
+    /// FlatMemory on its own records nothing; recording is entirely the wrapper's job.
+    #[test]
+    fn flat_memory_alone_is_just_memory() {
+        let mut memory = FlatMemory::new(0x100);
+        memory.write32(0x10, 0xCAFE_F00D, Access::NonSeq);
+        assert_eq!(memory.read32(0x10, Access::Seq).value, 0xCAFE_F00D);
+        assert_eq!(memory.peek32(0x10), 0xCAFE_F00D);
+    }
+
+    /// The wrapper works over any bus, including another recording one: both layers see the
+    /// same accesses.
+    #[test]
+    fn recording_wraps_any_bus() {
+        let mut outer = Recording::wrap(TestBus::new(0x100));
+        outer.read8(0x05, Access::NonSeq);
+        assert_eq!(outer.transactions, outer.inner.transactions);
+        assert_eq!(outer.transactions.len(), 1);
     }
 }
