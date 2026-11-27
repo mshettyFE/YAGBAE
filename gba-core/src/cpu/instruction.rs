@@ -248,6 +248,28 @@ pub enum ArmInstruction {
     Undefined { cond: Condition, opcode: u32 },
 }
 
+impl ArmInstruction {
+    /// The condition field. Every ARM instruction has one (bits 31–28).
+    pub const fn cond(self) -> Condition {
+        use ArmInstruction::*;
+        match self {
+            DataProcessing { cond, .. }
+            | Mrs { cond, .. }
+            | Msr { cond, .. }
+            | Multiply { cond, .. }
+            | MultiplyLong { cond, .. }
+            | Swap { cond, .. }
+            | BranchExchange { cond, .. }
+            | HalfwordTransfer { cond, .. }
+            | SingleTransfer { cond, .. }
+            | BlockTransfer { cond, .. }
+            | Branch { cond, .. }
+            | Swi { cond, .. }
+            | Undefined { cond, .. } => cond,
+        }
+    }
+}
+
 /// Source operand of MSR.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum MsrOperand {
