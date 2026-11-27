@@ -5,7 +5,7 @@ How the execute stage is structured, and how it gets validated.
 ## Status
 
 Complete for both instruction sets: every ARM class and all 19 THUMB formats execute.
-Validated by layers 1–5 below; not yet against real hardware (layer 6, test ROMs).
+Validated by layers 1–6 below. jsmolka's `arm.gba` and `thumb.gba` both pass.
 
 Where things live (`gba-core/src/cpu/`):
 
@@ -70,7 +70,7 @@ each picks a deterministic behavior and panics under the `strict` feature.
 | halfword "store" with a signed kind (L = 0, SH = 10/11) | does nothing |
 | load/store writeback with Rn = PC (single and block) | writeback skipped |
 | MSR changing the T bit | T kept |
-| compare (TST/TEQ/CMP/CMN) with S and Rd = PC | Rd ignored, flags set normally (older ARMs' TEQP copied SPSR -> CPSR) |
+| compare (TST/TEQ/CMP/CMN) with S and Rd = PC | CPSR = SPSR (mode, flags, T), no pipeline refill. A T change leaves execution incoherent, as on hardware; the burn-in ends a run there |
 | multiply, SWP or MRS with PC as a destination | value written to PC, treated as a branch |
 
 Not routed through `unpredictable.rs` but also unverified: BX to an ARM address with bit 1
@@ -81,8 +81,8 @@ ARM7TDMI behavior taken from GBATEK / hardware tests rather than ARM's documenta
 first things to confirm with test ROMs:
 
 - misaligned LDRH rotates by 8; misaligned LDRSH behaves like LDRSB
-- empty LDM/STM list transfers R15 and moves Rn by 0x40; STM with Rn in the list stores the
-  old base only if Rn is the lowest register
+- empty LDM/STM list transfers R15 and moves Rn by 0x40 ; STM with
+  Rn in the list stores the old base only if Rn is the lowest register
 - MUL's C flag: architecturally meaningless, left unchanged here (the ARM7TDMI does set it
   to something)
 - cycle counts: fetch/access-type/internal-cycle sequences follow the ARM manual's tables
@@ -126,17 +126,21 @@ No external CPU implementation. Layers, cheapest and broadest first:
    Findings so far, all invariant 2 (PC changed without a pipeline refill), all fixed: base
    writeback to PC in LDM/STM; compare with S + Rd = PC copying SPSR -> CPSR; multiply, SWP and
    MRS with PC as a destination. After the fixes: 50 million runs (1 billion steps), 0 failures.
+   The compare case was later reverted to copying SPSR -> CPSR without a refill, because the
+   test ROMs showed that's what hardware does. A step that switches ARM/THUMB state without a
+   refill (only that case can) now ends the run as `Step::Incoherent` instead of failing.
 4. **Spec unit tests** per instruction class, for clearly specified edge cases. Programs built
    with `test_asm`, run on `TestBus`, results checked via registers and `bus.transactions`.
 5. **THUMB/ARM equivalence** (`cpu/thumb_arm_equivalence.rs`): every THUMB opcode with an
    exact ARM equivalent (45,705 of 65,536), from two random states each, must match its ARM
    equivalent. Catches THUMB-specific bugs; cannot catch bugs shared with the ARM path (that's
    layer 2). Its THUMB -> ARM table is itself checked against assembler output.
-6. **Test ROMs** (next): jsmolka's gba-tests (arm.gba, thumb.gba) report the failing test
-   number in a register, so they run before there is a PPU. The first check against real
-   hardware rather than the manual, so the "unverified" list above is what to watch.
-   Needs ROM at `0x0800_0000`, a skip-BIOS start state (System mode, the BIOS's stack
-   pointers, PC = `0x0800_0000`), and end-of-test detection (its branch-to-self loop).
+6. **Test ROMs** (`gba/rom_tests.rs`, ROMs in `gba-core/tests/roms/`): jsmolka's gba-tests
+   (arm.gba, thumb.gba), run through `Gba::new` and whole frames. Each leaves the failing
+   test's number (or 0) in a register; the harness reports it with its group, and on a pass
+   requires the final branch-to-self. Both pass. Note: on failure the ROM prints via a BIOS call (`swi`), which
+   never returns without a BIOS; the result register survives, which the harness relies on.
+   `arm.gba` is skipped under `strict` (it tests an unpredictable case on purpose).
    armwrestler later (needs a display).
 
 Decoder validation (separate from execution): exhaustive THUMB round trips, ARM round trips

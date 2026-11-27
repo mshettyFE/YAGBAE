@@ -147,8 +147,20 @@ macro_rules! ensure {
     };
 }
 
+/// How a step that broke no invariant left the CPU.
+#[derive(Debug, PartialEq, Eq)]
+enum Step {
+    /// Coherent: the run can continue.
+    Ok,
+    /// Switched ARM/THUMB state without a pipeline refill. Only a compare with Rd = PC does that
+    /// (`unpredictable::compare_with_pc_destination`, verified on hardware): execution goes on
+    /// in the new state from a PC computed in the old one, so nothing after it is defined, and
+    /// the run ends here rather than reporting the incoherence as a violation.
+    Incoherent,
+}
+
 /// Run one step and check every invariant.
-fn step_and_check(cpu: &mut CPU, bus: &mut TestBus) -> Result<(), Violation> {
+fn step_and_check(cpu: &mut CPU, bus: &mut TestBus) -> Result<Step, Violation> {
     let before = cpu.status_register();
     let pc_before = cpu.pc();
     let opcode = cpu.pipeline[0];
@@ -175,6 +187,10 @@ fn step_and_check(cpu: &mut CPU, bus: &mut TestBus) -> Result<(), Violation> {
     let fetch_ok = matches!(first, Some(Transaction::Read { addr, size, .. }) if addr == pc_before && size == fetch_size(before.thumb));
     ensure!(fetch_ok, Invariant::FetchFirst, ctx, "first transaction should be the fetch at {pc_before:#x}: {first:?}; {states}");
 
+    if !cpu.pipeline_flushed && after.thumb != before.thumb {
+        return Ok(Step::Incoherent);
+    }
+
     // 2. PC advanced by one instruction, or the step ends with the refill of the new target.
     if cpu.pipeline_flushed {
         let size = instruction_size(after.thumb);
@@ -185,7 +201,6 @@ fn step_and_check(cpu: &mut CPU, bus: &mut TestBus) -> Result<(), Violation> {
     } else {
         let expected = pc_before.wrapping_add(instruction_size(before.thumb));
         ensure!(pc_after == expected, Invariant::PcAdvanceOrRefill, ctx, "PC {pc_after:#x} after the step, expected {expected:#x} (no flush); {states}");
-        ensure!(after.thumb == before.thumb, Invariant::PcAdvanceOrRefill, ctx, "ARM/THUMB state changed without a flush; {states}");
     }
 
     // 3. PC aligned.
@@ -201,7 +216,7 @@ fn step_and_check(cpu: &mut CPU, bus: &mut TestBus) -> Result<(), Violation> {
         let state_after = banked_state(cpu, mode);
         ensure!(involved || state_after == state_before, Invariant::OtherBanksUntouched, ctx, "{mode:?} bank changed: {state_before:x?} -> {state_after:x?}; {states}");
     }
-    Ok(())
+    Ok(Step::Ok)
 }
 
 /// Run `run` from `seed`: the random start, then `STEPS_PER_RUN` checked steps. Returns the
@@ -213,7 +228,8 @@ fn check_run(seed: u64, run: u64) -> Option<(usize, Violation)> {
         let thumb = cpu.status_register().thumb;
         let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| step_and_check(&mut cpu, &mut bus)));
         let violation = match result {
-            Ok(Ok(())) => continue,
+            Ok(Ok(Step::Ok)) => continue,
+            Ok(Ok(Step::Incoherent)) => return None,
             Ok(Err(violation)) => violation,
             Err(panic) => {
                 let message = panic.downcast_ref::<String>().cloned()

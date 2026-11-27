@@ -81,6 +81,10 @@ fn run(rom: &TestRom) {
     assert_eq!(gba.register(Reg::PC), pc, "{}: not in its final idle loop after {FRAMES} frames (PC {pc:#010x})", rom.name);
 }
 
+/// Not under `strict`: tests 234 and 235 deliberately run a compare with Rd = PC, which is
+/// unpredictable by the ARM manual (`unpredictable::compare_with_pc_destination`) though the
+/// ARM7TDMI's behavior is known, and `strict` panics on every unpredictable case.
+#[cfg(not(feature = "strict"))]
 #[test]
 fn arm_rom_passes() {
     run(&ARM);

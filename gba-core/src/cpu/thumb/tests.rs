@@ -148,3 +148,14 @@ fn push_lr_and_pop_pc() {
     assert_eq!(cpu.pc(), 0x80 + 4, "popped 0x81, bit 0 ignored");
     assert_eq!(cpu.read_reg(SP), 0x900);
 }
+
+
+/// THUMB's empty-list STMIA stores PC as this instruction + 6 (one instruction past what PC
+/// reads), and moves the base by 0x40 as in ARM. Checked by gba-tests THUMB 229.
+#[test]
+fn empty_list_stmia_stores_this_instruction_plus_6() {
+    const STMIA_R0_EMPTY: u16 = 0xC000; // stmia r0!, {}
+    let (cpu, bus) = run_thumb(&[STMIA_R0_EMPTY], 1, |cpu| cpu.write_reg(R0, 0x800));
+    assert_eq!(bus.peek32(0x800), 0 + 6, "stored PC");
+    assert_eq!(cpu.read_reg(R0), 0x840, "base moved as if 16 registers");
+}

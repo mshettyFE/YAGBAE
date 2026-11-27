@@ -37,16 +37,18 @@ impl CPU {
         let (result, flags) = alu(op, a, operand.value, operand.carry, psr.flags);
 
         if set_flags {
-            if rd == Reg::PC && op.writes_result() {
-                // Exception return: restore the CPSR from the current mode's SPSR. (The PC
-                // write and pipeline refill below then happen in the restored state.)
+            if rd == Reg::PC {
+                // CPSR = the current mode's SPSR, flags included. For an operation that writes
+                // Rd this is the exception return, and the PC write and pipeline refill below
+                // then happen in the restored state. A compare writes nothing, so there is no
+                // refill: the old TEQP behavior, which the ARM7TDMI keeps (gba-tests ARM 234,
+                // 235).
+                if !op.writes_result() {
+                    unpredictable::compare_with_pc_destination();
+                }
                 let spsr = self.registers.spsr(psr.mode);
                 self.set_status_register(Psr::from_bits(spsr, psr.mode));
             } else {
-                if rd == Reg::PC {
-                    // A compare with Rd = PC: Rd should be zero for compares, so ignore it.
-                    unpredictable::compare_with_pc_destination();
-                }
                 let mut new = psr;
                 new.flags = flags;
                 self.set_status_register(new);

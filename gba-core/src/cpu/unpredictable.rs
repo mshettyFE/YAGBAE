@@ -60,9 +60,10 @@ pub(super) fn msr_changes_thumb_bit() {
     strict_violation!("MSR changing the CPSR T bit (unpredictable on hardware)");
 }
 
-/// A compare (TST/TEQ/CMP/CMN) with S and Rd = PC. On older ARMs this copied SPSR into CPSR
-/// (TEQP and friends); on ARMv4 Rd is a should-be-zero field for compares. Rd is ignored and
-/// the flags are set normally. 
+/// A compare (TST/TEQ/CMP/CMN) with S and Rd = PC. Rd should be zero for compares on ARMv4,
+/// but the ARM7TDMI still does what older ARMs' TEQP did: CPSR = SPSR (mode, flags, and T),
+/// with no pipeline refill (verified by gba-tests ARM 234 and 235). If T changes, execution
+/// continues in the new state from a PC computed in the old one: incoherent, as on hardware.
 pub(super) fn compare_with_pc_destination() {
     strict_violation!("compare with Rd = PC (unpredictable on ARMv4)");
 }

@@ -89,6 +89,39 @@ fn s_with_pc_destination_restores_cpsr_from_spsr() {
     assert_eq!(cpu.pc(), 0x204);
 }
 
+/// A compare with Rd = PC copies the SPSR into the CPSR (mode and flags; the old TEQP) and does
+/// not refill the pipeline, so the next instruction still runs. Hardware behavior, checked by
+/// gba-tests ARM 234 and 235.
+#[cfg(not(feature = "strict"))]
+#[test]
+fn compare_with_pc_destination_copies_spsr_without_refill() {
+    const CMP_PC_PC_R0: u32 = 0xE15F_F000; // cmp pc, pc, r0 (Rd field = PC); what the ROM uses
+    let (cpu, bus) = run_arm(&[CMP_PC_PC_R0, mov(R1, imm(1))], 2, |cpu| {
+        let mut psr = cpu.status_register();
+        psr.mode = Mode::FIQ;
+        cpu.set_status_register(psr);
+        cpu.registers.set_spsr(Mode::FIQ, Mode::SYS.bits()); // flags all clear
+    });
+    let psr = cpu.status_register();
+    assert_eq!(psr.mode, Mode::SYS, "mode from the SPSR");
+    assert!(!psr.flags.z, "flags from the SPSR, not from comparing PC with itself");
+    assert_eq!(cpu.read_reg(R1), 1, "the next instruction ran: no refill");
+    let refills = bus.transactions.iter().filter(|t| matches!(t, Transaction::Read { access: Access::NonSeq, .. })).count();
+    assert_eq!(refills, 0, "only sequential fetches: {:?}", bus.transactions);
+}
+
+/// The T bit is copied too: the CPU switches state with no refill. Incoherent (as on hardware),
+/// but it's what the copy does.
+#[cfg(not(feature = "strict"))]
+#[test]
+fn compare_with_pc_destination_copies_the_t_bit() {
+    const CMP_PC_PC_R0: u32 = 0xE15F_F000;
+    let (cpu, _) = run_arm(&[CMP_PC_PC_R0], 1, |cpu| {
+        cpu.registers.set_spsr(Mode::SVC, Mode::SVC.bits() | 1 << 5); // SVC, THUMB
+    });
+    assert!(cpu.status_register().thumb);
+}
+
 /// The executor passes the ALU the right inputs: Rn first (RSB would show a swap), the
 /// shifter operand second, and the *shifter's* carry for logical ops rather than the old C.
 /// The arithmetic itself is covered by the ALU tests.

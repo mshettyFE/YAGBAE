@@ -16,7 +16,7 @@
 //!   writeback, later ones after it. So Rn stores its old value only if it's the lowest
 //!   register in the list.
 //! - LDM with Rn in the list and writeback: the loaded value wins.
-//! - STM of PC stores this instruction + 12. LDM into PC branches (no THUMB switch on ARMv4).
+//! - STM of PC stores this instruction + 12 (ARM) / + 6 (THUMB). LDM into PC branches (no THUMB switch on ARMv4).
 //! - `^` (S bit) with PC in an LDM: CPSR = SPSR, before the refill. Otherwise `^` transfers the
 //!   User-mode registers instead of the current mode's.
 //!
@@ -75,7 +75,9 @@ impl CPU {
             for (i, reg) in in_list.enumerate() {
                 let mut value = self.registers.read(reg, bank);
                 if reg == Reg::PC {
-                    value = value.wrapping_add(4); // stores this instruction + 12
+                    // One instruction further than PC reads: this instruction + 12 in ARM, + 6
+                    // in THUMB.
+                    value = value.wrapping_add(self.instruction_size());
                 }
                 bus.write32(addr, value, access);
                 // Writeback happens after the first store, so later registers (including a
