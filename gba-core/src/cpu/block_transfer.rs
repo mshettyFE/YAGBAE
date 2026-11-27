@@ -23,24 +23,15 @@
 //! Timing: the first access is non-sequential, the rest sequential; LDM adds an internal
 //! cycle. The next fetch is non-sequential.
 
+use super::instruction::BlockTransfer;
 use super::psr::Psr;
 use super::registers::{Mode, Reg, RegisterAccess};
 use super::CPU;
 use crate::bus::{Access, Bus};
 
 impl CPU {
-    #[allow(clippy::too_many_arguments)]
-    pub(super) fn execute_block_transfer<B: Bus>(
-        &mut self,
-        bus: &mut B,
-        load: bool,
-        pre_index: bool,
-        up: bool,
-        psr_or_user: bool,
-        writeback: bool,
-        rn: Reg,
-        registers: u16,
-    ) {
+    pub(super) fn execute_block_transfer<B: Bus>(&mut self, bus: &mut B, instruction: BlockTransfer) {
+        let BlockTransfer { load, pre_index, up, psr_or_user, writeback, rn, registers } = instruction;
         // Empty list: R15 only, but addressed as if 16 registers.
         let (list, count) = if registers == 0 { (1 << 15, 16) } else { (registers, registers.count_ones()) };
         let base = self.read_reg(rn);

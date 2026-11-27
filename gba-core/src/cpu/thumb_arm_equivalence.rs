@@ -23,7 +23,7 @@ fn arm_equivalent(thumb: ThumbInstruction) -> Option<(u32, bool)> {
     use ThumbInstruction as T;
     const AL: Condition = Condition::Al;
     let dp = |op, set_flags, rd, rn, operand2| {
-        encode_arm(ArmInstruction::DataProcessing { cond: AL, op, set_flags, rn, rd, operand2 })
+        encode_arm(ArmInstruction::DataProcessing(AL, DataProcessing { op, set_flags, rn, rd, operand2 }))
     };
     let pre = Indexing { pre_index: true, up: true, writeback: false };
     let uses_pc = |regs: &[Reg]| regs.contains(&Reg::PC);
@@ -75,15 +75,14 @@ fn arm_equivalent(thumb: ThumbInstruction) -> Option<(u32, bool)> {
                     if rd == rs {
                         return None;
                     }
-                    let mul = ArmInstruction::Multiply {
-                        cond: AL,
+                    let mul = ArmInstruction::Multiply(AL, Multiply {
                         accumulate: false,
                         set_flags: true,
                         rd,
                         rn: Reg::R0,
                         rs: rd,
                         rm: rs,
-                    };
+                    });
                     return Some((encode_arm(mul), true));
                 }
                 Bic => dp(AluOp::Bic, true, rd, rd, reg(rs)),
@@ -103,15 +102,14 @@ fn arm_equivalent(thumb: ThumbInstruction) -> Option<(u32, bool)> {
             }
         }
         // Format 7: LDR/STR/LDRB/STRB Rd, [Rb, Ro]
-        T::LoadStoreRegister { load, byte, ro, rb, rd } => encode_arm(ArmInstruction::SingleTransfer {
-            cond: AL,
+        T::LoadStoreRegister { load, byte, ro, rb, rd } => encode_arm(ArmInstruction::SingleTransfer(AL, SingleTransfer {
             load,
             byte,
             indexing: pre,
             rn: rb,
             rd,
             offset: TransferOffset::Register { rm: ro, shift: ShiftType::Lsl, amount: 0 },
-        }),
+        })),
         // Format 8: STRH/LDSB/LDRH/LDSH Rd, [Rb, Ro]
         T::LoadStoreSigned { op, ro, rb, rd } => {
             let (load, kind) = match op {
@@ -120,46 +118,42 @@ fn arm_equivalent(thumb: ThumbInstruction) -> Option<(u32, bool)> {
                 ThumbSignedOp::LoadHalfword => (true, HalfwordKind::UnsignedHalfword),
                 ThumbSignedOp::LoadSignedHalfword => (true, HalfwordKind::SignedHalfword),
             };
-            encode_arm(ArmInstruction::HalfwordTransfer {
-                cond: AL,
+            encode_arm(ArmInstruction::HalfwordTransfer(AL, HalfwordTransfer {
                 load,
                 kind,
                 indexing: pre,
                 rn: rb,
                 rd,
                 offset: HalfwordOffset::Register(ro),
-            })
+            }))
         }
         // Format 9: LDR/STR/LDRB/STRB Rd, [Rb, #offset]
-        T::LoadStoreImmediate { load, byte, offset, rb, rd } => encode_arm(ArmInstruction::SingleTransfer {
-            cond: AL,
+        T::LoadStoreImmediate { load, byte, offset, rb, rd } => encode_arm(ArmInstruction::SingleTransfer(AL, SingleTransfer {
             load,
             byte,
             indexing: pre,
             rn: rb,
             rd,
             offset: TransferOffset::Immediate(offset as u16),
-        }),
+        })),
         // Format 10: LDRH/STRH Rd, [Rb, #offset]
-        T::LoadStoreHalfword { load, offset, rb, rd } => encode_arm(ArmInstruction::HalfwordTransfer {
-            cond: AL,
+        T::LoadStoreHalfword { load, offset, rb, rd } => encode_arm(ArmInstruction::HalfwordTransfer(AL, HalfwordTransfer {
             load,
             kind: HalfwordKind::UnsignedHalfword,
             indexing: pre,
             rn: rb,
             rd,
             offset: HalfwordOffset::Immediate(offset),
-        }),
+        })),
         // Format 11: LDR/STR Rd, [SP, #offset]
-        T::SpRelative { load, rd, offset } => encode_arm(ArmInstruction::SingleTransfer {
-            cond: AL,
+        T::SpRelative { load, rd, offset } => encode_arm(ArmInstruction::SingleTransfer(AL, SingleTransfer {
             load,
             byte: false,
             indexing: pre,
             rn: Reg::SP,
             rd,
             offset: TransferOffset::Immediate(offset),
-        }),
+        })),
         // Format 12: ADD Rd, SP, #offset (the PC form reads PC differently)
         T::LoadAddress { from_sp, rd, offset } => {
             if !from_sp {
@@ -178,8 +172,7 @@ fn arm_equivalent(thumb: ThumbInstruction) -> Option<(u32, bool)> {
                 return None;
             }
             let lr = if include_lr_pc { 1 << Reg::LR as u16 } else { 0 };
-            encode_arm(ArmInstruction::BlockTransfer {
-                cond: AL,
+            encode_arm(ArmInstruction::BlockTransfer(AL, BlockTransfer {
                 load: pop,
                 pre_index: !pop,
                 up: pop,
@@ -187,15 +180,14 @@ fn arm_equivalent(thumb: ThumbInstruction) -> Option<(u32, bool)> {
                 writeback: true,
                 rn: Reg::SP,
                 registers: registers as u16 | lr,
-            })
+            }))
         }
         // Format 15: LDMIA/STMIA Rb!, {Rlist}
         T::MultipleTransfer { load, rb, registers } => {
             if registers == 0 {
                 return None;
             }
-            encode_arm(ArmInstruction::BlockTransfer {
-                cond: AL,
+            encode_arm(ArmInstruction::BlockTransfer(AL, BlockTransfer {
                 load,
                 pre_index: false,
                 up: true,
@@ -203,7 +195,7 @@ fn arm_equivalent(thumb: ThumbInstruction) -> Option<(u32, bool)> {
                 writeback: true,
                 rn: rb,
                 registers: registers as u16,
-            })
+            }))
         }
         // PC-relative load, branches, SWI, undefined: no exact equivalent.
         T::PcRelativeLoad { .. }

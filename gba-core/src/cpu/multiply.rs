@@ -9,7 +9,7 @@
 //! Timing: the multiplier stops early depending on Rs (`multiplier_cycles`); MUL takes m
 //! internal cycles, MLA and MULL m + 1, MLAL m + 2. The next fetch stays sequential.
 
-use super::registers::Reg;
+use super::instruction::{Multiply, MultiplyLong};
 use super::CPU;
 use crate::bus::Bus;
 
@@ -28,17 +28,8 @@ pub fn multiplier_cycles(rs: u32, signed: bool) -> u32 {
 }
 
 impl CPU {
-    #[allow(clippy::too_many_arguments)]
-    pub(super) fn execute_multiply<B: Bus>(
-        &mut self,
-        bus: &mut B,
-        accumulate: bool,
-        set_flags: bool,
-        rd: Reg,
-        rn: Reg,
-        rs: Reg,
-        rm: Reg,
-    ) {
+    pub(super) fn execute_multiply<B: Bus>(&mut self, bus: &mut B, instruction: Multiply) {
+        let Multiply { accumulate, set_flags, rd, rn, rs, rm } = instruction;
         let multiplier = self.read_reg(rs);
         let mut result = self.read_reg(rm).wrapping_mul(multiplier);
         if accumulate {
@@ -55,18 +46,8 @@ impl CPU {
         }
     }
 
-    #[allow(clippy::too_many_arguments)]
-    pub(super) fn execute_multiply_long<B: Bus>(
-        &mut self,
-        bus: &mut B,
-        signed: bool,
-        accumulate: bool,
-        set_flags: bool,
-        rd_hi: Reg,
-        rd_lo: Reg,
-        rs: Reg,
-        rm: Reg,
-    ) {
+    pub(super) fn execute_multiply_long<B: Bus>(&mut self, bus: &mut B, instruction: MultiplyLong) {
+        let MultiplyLong { signed, accumulate, set_flags, rd_hi, rd_lo, rs, rm } = instruction;
         let (a, b) = (self.read_reg(rm), self.read_reg(rs));
         // Widen to 64 bits first (sign-extending for signed); the product then always fits.
         let product = if signed {

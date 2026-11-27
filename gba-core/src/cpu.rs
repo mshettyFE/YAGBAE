@@ -99,39 +99,29 @@ impl CPU {
         if !self.status_register().flags.satisfies(instruction.cond()) {
             return;
         }
+        use ArmInstruction as A;
         match instruction {
-            ArmInstruction::DataProcessing { op, set_flags, rn, rd, operand2, .. } => {
-                self.execute_data_processing(bus, op, set_flags, rn, rd, operand2)
-            }
-            ArmInstruction::Branch { link, offset, .. } => self.execute_branch(bus, link, offset),
-            ArmInstruction::BranchExchange { rm, .. } => self.execute_branch_exchange(bus, rm),
-            ArmInstruction::SingleTransfer { load, byte, indexing, rn, rd, offset, .. } => {
-                self.execute_single_transfer(bus, load, byte, indexing, rn, rd, offset)
-            }
-            ArmInstruction::HalfwordTransfer { load, kind, indexing, rn, rd, offset, .. } => {
-                self.execute_halfword_transfer(bus, load, kind, indexing, rn, rd, offset)
-            }
-            ArmInstruction::Swap { byte, rn, rd, rm, .. } => self.execute_swap(bus, byte, rn, rd, rm),
-            ArmInstruction::Multiply { accumulate, set_flags, rd, rn, rs, rm, .. } => {
-                self.execute_multiply(bus, accumulate, set_flags, rd, rn, rs, rm)
-            }
-            ArmInstruction::MultiplyLong { signed, accumulate, set_flags, rd_hi, rd_lo, rs, rm, .. } => {
-                self.execute_multiply_long(bus, signed, accumulate, set_flags, rd_hi, rd_lo, rs, rm)
-            }
-            ArmInstruction::Mrs { psr, rd, .. } => self.execute_mrs(psr, rd),
-            ArmInstruction::Msr { psr, field_mask, operand, .. } => self.execute_msr(psr, field_mask, operand),
-            ArmInstruction::Swi { .. } => {
+            A::DataProcessing(_, i) => self.execute_data_processing(bus, i),
+            A::Mrs(_, i) => self.execute_mrs(i),
+            A::Msr(_, i) => self.execute_msr(i),
+            A::Multiply(_, i) => self.execute_multiply(bus, i),
+            A::MultiplyLong(_, i) => self.execute_multiply_long(bus, i),
+            A::Swap(_, i) => self.execute_swap(bus, i),
+            A::BranchExchange(_, i) => self.execute_branch_exchange(bus, i),
+            A::HalfwordTransfer(_, i) => self.execute_halfword_transfer(bus, i),
+            A::SingleTransfer(_, i) => self.execute_single_transfer(bus, i),
+            A::BlockTransfer(_, i) => self.execute_block_transfer(bus, i),
+            A::Branch(_, i) => self.execute_branch(bus, i),
+            A::Swi(..) => {
                 let this_instruction = self.pc().wrapping_sub(8);
                 self.take_exception(bus, Exception::Swi, this_instruction);
             }
-            ArmInstruction::Undefined { .. } => {
+            A::Undefined(..) => {
                 let this_instruction = self.pc().wrapping_sub(8);
                 self.take_exception(bus, Exception::Undefined, this_instruction);
             }
-            ArmInstruction::BlockTransfer { load, pre_index, up, psr_or_user, writeback, rn, registers, .. } => {
-                self.execute_block_transfer(bus, load, pre_index, up, psr_or_user, writeback, rn, registers)
-            }
         }
+
     }
 
     /// A general-purpose register in the current mode's bank. PC reads as the next fetch

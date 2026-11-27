@@ -10,9 +10,9 @@
 //!
 //! Neither instruction touches memory; both take just the fetch (1S).
 
-use super::instruction::{MsrOperand, PsrKind};
+use super::instruction::{Mrs, Msr, MsrOperand, PsrKind};
 use super::psr::Psr;
-use super::registers::{Mode, Reg, RegisterAccess};
+use super::registers::{Mode, RegisterAccess};
 use super::shifter::rotated_immediate;
 use super::unpredictable;
 use super::CPU;
@@ -21,7 +21,8 @@ use super::CPU;
 const T_BIT: u32 = 1 << 5;
 
 impl CPU {
-    pub(super) fn execute_mrs(&mut self, psr: PsrKind, rd: Reg) {
+    pub(super) fn execute_mrs(&mut self, instruction: Mrs) {
+        let Mrs { psr, rd } = instruction;
         let value = match psr {
             PsrKind::Cpsr => self.registers.cpsr(),
             PsrKind::Spsr => self.registers.spsr(self.mode()),
@@ -29,7 +30,8 @@ impl CPU {
         self.write_reg(rd, value);
     }
 
-    pub(super) fn execute_msr(&mut self, psr: PsrKind, field_mask: u8, operand: MsrOperand) {
+    pub(super) fn execute_msr(&mut self, instruction: Msr) {
+        let Msr { psr, field_mask, operand } = instruction;
         let value = match operand {
             MsrOperand::Register(rm) => self.read_reg(rm),
             // The carry-out of the rotation is unused: MSR doesn't take flags from the shifter.

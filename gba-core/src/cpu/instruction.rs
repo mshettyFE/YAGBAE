@@ -164,105 +164,23 @@ pub enum HalfwordOffset {
     Register(Reg),
 }
 
+/// A decoded ARM instruction: its condition, and the operation for its class. Each class's
+/// operands are their own struct.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ArmInstruction {
-    /// AND, EOR, SUB, ..., MOV, BIC, MVN.
-    DataProcessing {
-        cond: Condition,
-        op: AluOp,
-        /// S bit. With Rd = PC this instead means "copy SPSR into CPSR" (exception return).
-        set_flags: bool,
-        rn: Reg,
-        rd: Reg,
-        operand2: ShifterOperand,
-    },
-    /// MRS: copy a status register into a general register.
-    Mrs { cond: Condition, psr: PsrKind, rd: Reg },
-    /// MSR: write selected fields of a status register.
-    Msr {
-        cond: Condition,
-        psr: PsrKind,
-        /// Bits 19–16: which bytes to write, as f (flags, bits 31–24), s, x, c (control,
-        /// bits 7–0) from high to low.
-        field_mask: u8,
-        operand: MsrOperand,
-    },
-    /// MUL, MLA.
-    Multiply {
-        cond: Condition,
-        accumulate: bool,
-        set_flags: bool,
-        rd: Reg,
-        /// Accumulate register (MLA only).
-        rn: Reg,
-        rs: Reg,
-        rm: Reg,
-    },
-    /// UMULL, UMLAL, SMULL, SMLAL.
-    MultiplyLong {
-        cond: Condition,
-        signed: bool,
-        accumulate: bool,
-        set_flags: bool,
-        rd_hi: Reg,
-        rd_lo: Reg,
-        rs: Reg,
-        rm: Reg,
-    },
-    /// SWP, SWPB.
-    Swap { cond: Condition, byte: bool, rn: Reg, rd: Reg, rm: Reg },
-    /// BX: branch, switching to THUMB if bit 0 of Rm is set.
-    BranchExchange { cond: Condition, rm: Reg },
-    /// LDRH, STRH, LDRSB, LDRSH.
-    HalfwordTransfer {
-        cond: Condition,
-        load: bool,
-        kind: HalfwordKind,
-        indexing: Indexing,
-        rn: Reg,
-        rd: Reg,
-        offset: HalfwordOffset,
-    },
-    /// LDR, STR, LDRB, STRB.
-    SingleTransfer {
-        cond: Condition,
-        load: bool,
-        byte: bool,
-        indexing: Indexing,
-        rn: Reg,
-        rd: Reg,
-        offset: TransferOffset,
-    },
-    /// LDM, STM.
-    BlockTransfer {
-        cond: Condition,
-        load: bool,
-        /// P bit: increment/decrement before (true) or after (false) each transfer.
-        pre_index: bool,
-        /// U bit: addresses ascend (true) or descend (false).
-        up: bool,
-        /// S bit (the `^` suffix): with PC in a load, copy SPSR into CPSR; otherwise
-        /// transfer the User-mode registers.
-        psr_or_user: bool,
-        writeback: bool,
-        rn: Reg,
-        /// Bit n set = Rn is in the list.
-        registers: u16,
-    },
-    /// B, BL.
-    Branch {
-        cond: Condition,
-        link: bool,
-        /// Sign-extended byte offset (the encoded 24-bit word offset * 4), relative to the
-        /// pipelined PC (this instruction + 8).
-        offset: i32,
-    },
-    /// SWI. The 24-bit comment field is ignored by the CPU; the GBA BIOS reads the
-    /// function number from it (bits 23–16).
-    Swi { cond: Condition, comment: u32 },
-    /// Undefined encodings, including all coprocessor instructions (no coprocessor on the
-    /// GBA). Executing one takes the undefined-instruction exception.
-    Undefined { cond: Condition, opcode: u32 },
+    DataProcessing(Condition, DataProcessing),
+    Mrs(Condition, Mrs),
+    Msr(Condition, Msr),
+    Multiply(Condition, Multiply),
+    MultiplyLong(Condition, MultiplyLong),
+    Swap(Condition, Swap),
+    BranchExchange(Condition, BranchExchange),
+    HalfwordTransfer(Condition, HalfwordTransfer),
+    SingleTransfer(Condition, SingleTransfer),
+    BlockTransfer(Condition, BlockTransfer),
+    Branch(Condition, Branch),
+    Swi(Condition, Swi),
+    Undefined(Condition, Undefined),
 }
 
 impl ArmInstruction {
@@ -270,21 +188,151 @@ impl ArmInstruction {
     pub const fn cond(self) -> Condition {
         use ArmInstruction::*;
         match self {
-            DataProcessing { cond, .. }
-            | Mrs { cond, .. }
-            | Msr { cond, .. }
-            | Multiply { cond, .. }
-            | MultiplyLong { cond, .. }
-            | Swap { cond, .. }
-            | BranchExchange { cond, .. }
-            | HalfwordTransfer { cond, .. }
-            | SingleTransfer { cond, .. }
-            | BlockTransfer { cond, .. }
-            | Branch { cond, .. }
-            | Swi { cond, .. }
-            | Undefined { cond, .. } => cond,
+            DataProcessing(cond, _)
+            | Mrs(cond, _)
+            | Msr(cond, _)
+            | Multiply(cond, _)
+            | MultiplyLong(cond, _)
+            | Swap(cond, _)
+            | BranchExchange(cond, _)
+            | HalfwordTransfer(cond, _)
+            | SingleTransfer(cond, _)
+            | BlockTransfer(cond, _)
+            | Branch(cond, _)
+            | Swi(cond, _)
+            | Undefined(cond, _) => cond,
         }
     }
+}
+
+/// AND, EOR, SUB, ..., MOV, BIC, MVN.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct DataProcessing {
+    pub op: AluOp,
+    /// S bit. With Rd = PC this instead means "copy SPSR into CPSR" (exception return).
+    pub set_flags: bool,
+    pub rn: Reg,
+    pub rd: Reg,
+    pub operand2: ShifterOperand,
+}
+
+/// MRS: copy a status register into a general register.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Mrs {
+    pub psr: PsrKind,
+    pub rd: Reg,
+}
+
+/// MSR: write selected fields of a status register.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Msr {
+    pub psr: PsrKind,
+    /// Bits 19–16: which bytes to write, as f (flags, bits 31–24), s, x, c (control,
+    /// bits 7–0) from high to low.
+    pub field_mask: u8,
+    pub operand: MsrOperand,
+}
+
+/// MUL, MLA.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Multiply {
+    pub accumulate: bool,
+    pub set_flags: bool,
+    pub rd: Reg,
+    /// Accumulate register (MLA only).
+    pub rn: Reg,
+    pub rs: Reg,
+    pub rm: Reg,
+}
+
+/// UMULL, UMLAL, SMULL, SMLAL.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct MultiplyLong {
+    pub signed: bool,
+    pub accumulate: bool,
+    pub set_flags: bool,
+    pub rd_hi: Reg,
+    pub rd_lo: Reg,
+    pub rs: Reg,
+    pub rm: Reg,
+}
+
+/// SWP, SWPB.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Swap {
+    pub byte: bool,
+    pub rn: Reg,
+    pub rd: Reg,
+    pub rm: Reg,
+}
+
+/// BX: branch, switching to THUMB if bit 0 of Rm is set.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct BranchExchange {
+    pub rm: Reg,
+}
+
+/// LDRH, STRH, LDRSB, LDRSH.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct HalfwordTransfer {
+    pub load: bool,
+    pub kind: HalfwordKind,
+    pub indexing: Indexing,
+    pub rn: Reg,
+    pub rd: Reg,
+    pub offset: HalfwordOffset,
+}
+
+/// LDR, STR, LDRB, STRB.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct SingleTransfer {
+    pub load: bool,
+    pub byte: bool,
+    pub indexing: Indexing,
+    pub rn: Reg,
+    pub rd: Reg,
+    pub offset: TransferOffset,
+}
+
+/// LDM, STM.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct BlockTransfer {
+    pub load: bool,
+    /// P bit: increment/decrement before (true) or after (false) each transfer.
+    pub pre_index: bool,
+    /// U bit: addresses ascend (true) or descend (false).
+    pub up: bool,
+    /// S bit (the `^` suffix): with PC in a load, copy SPSR into CPSR; otherwise
+    /// transfer the User-mode registers.
+    pub psr_or_user: bool,
+    pub writeback: bool,
+    pub rn: Reg,
+    /// Bit n set = Rn is in the list.
+    pub registers: u16,
+}
+
+/// B, BL.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Branch {
+    pub link: bool,
+    /// Sign-extended byte offset (the encoded 24-bit word offset * 4), relative to the
+    /// pipelined PC (this instruction + 8).
+    pub offset: i32,
+}
+
+/// SWI. The 24-bit comment field is ignored by the CPU; the GBA BIOS reads the function
+/// number from it (bits 23–16).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Swi {
+    pub comment: u32,
+}
+
+/// Undefined encodings, including all coprocessor instructions (no coprocessor on the GBA).
+/// Executing one takes the undefined-instruction exception.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Undefined {
+    /// The whole opcode, condition included, so it re-encodes exactly.
+    pub opcode: u32,
 }
 
 /// Source operand of MSR.

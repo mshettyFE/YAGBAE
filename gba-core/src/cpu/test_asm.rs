@@ -80,7 +80,7 @@ pub fn cond(opcode: u32, condition: Condition) -> u32 {
 
 /// Any data-processing instruction, condition AL.
 pub fn data_processing(op: AluOp, set_flags: bool, rd: Reg, rn: Reg, operand2: ShifterOperand) -> u32 {
-    encode_arm(ArmInstruction::DataProcessing { cond: Condition::Al, op, set_flags, rn, rd, operand2 })
+    encode_arm(ArmInstruction::DataProcessing(Condition::Al, DataProcessing { op, set_flags, rn, rd, operand2 }))
 }
 
 pub fn mov(rd: Reg, operand2: ShifterOperand) -> u32 {
@@ -128,7 +128,7 @@ pub fn nop() -> u32 {
 
 /// Any LDR/STR/LDRB/STRB, e.g. `single_transfer(true, false, R0, R1, offset, Indexing::post_indexed(true))`.
 pub fn single_transfer(load: bool, byte: bool, rd: Reg, rn: Reg, offset: TransferOffset, indexing: Indexing) -> u32 {
-    encode_arm(ArmInstruction::SingleTransfer { cond: Condition::Al, load, byte, indexing, rn, rd, offset })
+    encode_arm(ArmInstruction::SingleTransfer(Condition::Al, SingleTransfer { load, byte, indexing, rn, rd, offset }))
 }
 
 /// A register offset `Rm, <shift> #amount` for LDR/STR.
@@ -157,7 +157,7 @@ pub fn strb(rd: Reg, rn: Reg, offset: i32) -> u32 {
 
 /// Any LDRH/STRH/LDRSB/LDRSH.
 pub fn halfword_transfer(load: bool, kind: HalfwordKind, rd: Reg, rn: Reg, offset: HalfwordOffset, indexing: Indexing) -> u32 {
-    encode_arm(ArmInstruction::HalfwordTransfer { cond: Condition::Al, load, kind, indexing, rn, rd, offset })
+    encode_arm(ArmInstruction::HalfwordTransfer(Condition::Al, HalfwordTransfer { load, kind, indexing, rn, rd, offset }))
 }
 
 /// `[rn, #offset]` with a signed byte offset (8 bits).
@@ -187,8 +187,7 @@ pub fn reg_list(registers: &[Reg]) -> u16 {
 /// Any LDM/STM. `pre_index`/`up` are the P/U bits (see `ldmia` etc. for the named forms),
 /// `psr_or_user` is the `^` suffix.
 pub fn block_transfer(load: bool, pre_index: bool, up: bool, psr_or_user: bool, writeback: bool, rn: Reg, registers: &[Reg]) -> u32 {
-    encode_arm(ArmInstruction::BlockTransfer {
-        cond: Condition::Al,
+    encode_arm(ArmInstruction::BlockTransfer(Condition::Al, BlockTransfer {
         load,
         pre_index,
         up,
@@ -196,7 +195,7 @@ pub fn block_transfer(load: bool, pre_index: bool, up: bool, psr_or_user: bool, 
         writeback,
         rn,
         registers: reg_list(registers),
-    })
+    }))
 }
 pub fn ldmia(rn: Reg, writeback: bool, registers: &[Reg]) -> u32 {
     block_transfer(true, false, true, false, writeback, rn, registers)
@@ -239,14 +238,14 @@ pub fn with_s(opcode: u32) -> u32 {
 
 /// `MUL Rd, Rm, Rs`
 pub fn mul(rd: Reg, rm: Reg, rs: Reg) -> u32 {
-    encode_arm(ArmInstruction::Multiply { cond: Condition::Al, accumulate: false, set_flags: false, rd, rn: Reg::R0, rs, rm })
+    encode_arm(ArmInstruction::Multiply(Condition::Al, Multiply { accumulate: false, set_flags: false, rd, rn: Reg::R0, rs, rm }))
 }
 /// `MLA Rd, Rm, Rs, Rn`
 pub fn mla(rd: Reg, rm: Reg, rs: Reg, rn: Reg) -> u32 {
-    encode_arm(ArmInstruction::Multiply { cond: Condition::Al, accumulate: true, set_flags: false, rd, rn, rs, rm })
+    encode_arm(ArmInstruction::Multiply(Condition::Al, Multiply { accumulate: true, set_flags: false, rd, rn, rs, rm }))
 }
 fn multiply_long(signed: bool, accumulate: bool, rd_lo: Reg, rd_hi: Reg, rm: Reg, rs: Reg) -> u32 {
-    encode_arm(ArmInstruction::MultiplyLong { cond: Condition::Al, signed, accumulate, set_flags: false, rd_hi, rd_lo, rs, rm })
+    encode_arm(ArmInstruction::MultiplyLong(Condition::Al, MultiplyLong { signed, accumulate, set_flags: false, rd_hi, rd_lo, rs, rm }))
 }
 /// `UMULL RdLo, RdHi, Rm, Rs`
 pub fn umull(rd_lo: Reg, rd_hi: Reg, rm: Reg, rs: Reg) -> u32 {
@@ -273,34 +272,34 @@ pub const FIELD_C: u8 = 0b0001;
 
 /// `MRS Rd, CPSR/SPSR`
 pub fn mrs(rd: Reg, psr: PsrKind) -> u32 {
-    encode_arm(ArmInstruction::Mrs { cond: Condition::Al, psr, rd })
+    encode_arm(ArmInstruction::Mrs(Condition::Al, Mrs { psr, rd }))
 }
 /// `MSR CPSR/SPSR_<fields>, Rm`, e.g. `msr(PsrKind::Cpsr, FIELD_F | FIELD_C, R2)`.
 pub fn msr(psr: PsrKind, field_mask: u8, rm: Reg) -> u32 {
-    encode_arm(ArmInstruction::Msr { cond: Condition::Al, psr, field_mask, operand: MsrOperand::Register(rm) })
+    encode_arm(ArmInstruction::Msr(Condition::Al, Msr { psr, field_mask, operand: MsrOperand::Register(rm) }))
 }
 /// `MSR CPSR/SPSR_<fields>, #value`. Panics if `value` isn't an encodable immediate.
 pub fn msr_imm(psr: PsrKind, field_mask: u8, value: u32) -> u32 {
     let ShifterOperand::Immediate(imm) = imm(value) else { unreachable!() };
-    encode_arm(ArmInstruction::Msr { cond: Condition::Al, psr, field_mask, operand: MsrOperand::Immediate(imm) })
+    encode_arm(ArmInstruction::Msr(Condition::Al, Msr { psr, field_mask, operand: MsrOperand::Immediate(imm) }))
 }
 
 /// `SWP Rd, Rm, [Rn]`
 pub fn swp(rd: Reg, rm: Reg, rn: Reg) -> u32 {
-    encode_arm(ArmInstruction::Swap { cond: Condition::Al, byte: false, rn, rd, rm })
+    encode_arm(ArmInstruction::Swap(Condition::Al, Swap { byte: false, rn, rd, rm }))
 }
 /// `SWPB Rd, Rm, [Rn]`
 pub fn swpb(rd: Reg, rm: Reg, rn: Reg) -> u32 {
-    encode_arm(ArmInstruction::Swap { cond: Condition::Al, byte: true, rn, rd, rm })
+    encode_arm(ArmInstruction::Swap(Condition::Al, Swap { byte: true, rn, rd, rm }))
 }
 
 /// `B` with a byte offset relative to the pipelined PC (this instruction + 8).
 pub fn b(offset: i32) -> u32 {
-    encode_arm(ArmInstruction::Branch { cond: Condition::Al, link: false, offset })
+    encode_arm(ArmInstruction::Branch(Condition::Al, Branch { link: false, offset }))
 }
 /// `BL` with a byte offset relative to the pipelined PC (this instruction + 8).
 pub fn bl(offset: i32) -> u32 {
-    encode_arm(ArmInstruction::Branch { cond: Condition::Al, link: true, offset })
+    encode_arm(ArmInstruction::Branch(Condition::Al, Branch { link: true, offset }))
 }
 /// `B .`: a branch to itself, for ending test programs. Once reached, every further step
 /// stays here, so tests can run a generous number of steps.
@@ -312,10 +311,10 @@ pub fn branch_offset(from: u32, to: u32) -> i32 {
     to.wrapping_sub(from.wrapping_add(8)) as i32
 }
 pub fn bx(rm: Reg) -> u32 {
-    encode_arm(ArmInstruction::BranchExchange { cond: Condition::Al, rm })
+    encode_arm(ArmInstruction::BranchExchange(Condition::Al, BranchExchange { rm }))
 }
 pub fn swi(comment: u32) -> u32 {
-    encode_arm(ArmInstruction::Swi { cond: Condition::Al, comment })
+    encode_arm(ArmInstruction::Swi(Condition::Al, Swi { comment }))
 }
 
 // ---------------------------------------------------------------------------------------------

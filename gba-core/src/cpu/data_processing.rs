@@ -1,7 +1,7 @@
 //! Executing ARM data-processing instructions (AND ... MVN).
 
 use super::alu::alu;
-use super::instruction::{AluOp, ShiftAmount, ShifterOperand};
+use super::instruction::{DataProcessing, ShiftAmount, ShifterOperand};
 use super::psr::Psr;
 use super::registers::{Reg, RegisterAccess};
 use super::shifter::{rotated_immediate, shift_by_immediate, shift_by_register};
@@ -9,15 +9,8 @@ use super::CPU;
 use crate::bus::Bus;
 
 impl CPU {
-    pub(super) fn execute_data_processing<B: Bus>(
-        &mut self,
-        bus: &mut B,
-        op: AluOp,
-        set_flags: bool,
-        rn: Reg,
-        rd: Reg,
-        operand2: ShifterOperand,
-    ) {
+    pub(super) fn execute_data_processing<B: Bus>(&mut self, bus: &mut B, instruction: DataProcessing) {
+        let DataProcessing { op, set_flags, rn, rd, operand2 } = instruction;
         let psr = self.status_register();
         let shift_by_reg = matches!(operand2, ShifterOperand::Register { amount: ShiftAmount::Register(_), .. });
         if shift_by_reg {

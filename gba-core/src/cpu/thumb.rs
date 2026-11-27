@@ -12,7 +12,8 @@
 use super::decoder::decode_thumb;
 use super::exception::Exception;
 use super::instruction::{
-    AluOp, HalfwordKind, HalfwordOffset, Indexing, RotatedImmediate, ShiftAmount, ShiftType, ShifterOperand,
+    AluOp, BlockTransfer, BranchExchange, DataProcessing, HalfwordKind, HalfwordOffset, HalfwordTransfer,
+    Indexing, Multiply, RotatedImmediate, ShiftAmount, ShiftType, ShifterOperand, SingleTransfer,
     ThumbAddSubOperand, ThumbAluOp, ThumbHiRegisterOp, ThumbImmediateOp, ThumbInstruction, ThumbSignedOp,
     TransferOffset,
 };
@@ -43,16 +44,16 @@ impl CPU {
 
         match decode_thumb(opcode) {
             T::MoveShifted { op, amount, rs, rd } => {
-                let operand = ShifterOperand::Register { rm: rs, shift: op, amount: ShiftAmount::Immediate(amount) };
-                self.execute_data_processing(bus, AluOp::Mov, true, Reg::R0, rd, operand);
+                let operand2 = ShifterOperand::Register { rm: rs, shift: op, amount: ShiftAmount::Immediate(amount) };
+                self.execute_data_processing(bus, DataProcessing { op: AluOp::Mov, set_flags: true, rn: Reg::R0, rd, operand2 });
             }
             T::AddSubtract { subtract, operand, rs, rd } => {
-                let operand = match operand {
+                let operand2 = match operand {
                     ThumbAddSubOperand::Register(rn) => reg(rn),
                     ThumbAddSubOperand::Immediate(n) => imm(n),
                 };
                 let op = if subtract { AluOp::Sub } else { AluOp::Add };
-                self.execute_data_processing(bus, op, true, rs, rd, operand);
+                self.execute_data_processing(bus, DataProcessing { op, set_flags: true, rn: rs, rd, operand2 });
             }
             T::Immediate { op, rd, imm: n } => {
                 let (op, rn, rd) = match op {
@@ -61,16 +62,19 @@ impl CPU {
                     ThumbImmediateOp::Add => (AluOp::Add, rd, rd),
                     ThumbImmediateOp::Sub => (AluOp::Sub, rd, rd),
                 };
-                self.execute_data_processing(bus, op, true, rn, rd, imm(n));
+                self.execute_data_processing(bus, DataProcessing { op, set_flags: true, rn, rd, operand2: imm(n) });
             }
             T::Alu { op, rs, rd } => self.execute_thumb_alu(bus, op, rs, rd),
-            T::HiRegister { op, rs, rd } => match op {
+            T::HiRegister { op, rs, rd } => {
                 // ADD and MOV leave the flags alone; CMP sets them.
-                ThumbHiRegisterOp::Add => self.execute_data_processing(bus, AluOp::Add, false, rd, rd, reg(rs)),
-                ThumbHiRegisterOp::Cmp => self.execute_data_processing(bus, AluOp::Cmp, true, rd, Reg::R0, reg(rs)),
-                ThumbHiRegisterOp::Mov => self.execute_data_processing(bus, AluOp::Mov, false, Reg::R0, rd, reg(rs)),
-                ThumbHiRegisterOp::Bx => self.execute_branch_exchange(bus, rs),
-            },
+                let instruction = match op {
+                    ThumbHiRegisterOp::Add => DataProcessing { op: AluOp::Add, set_flags: false, rn: rd, rd, operand2: reg(rs) },
+                    ThumbHiRegisterOp::Cmp => DataProcessing { op: AluOp::Cmp, set_flags: true, rn: rd, rd: Reg::R0, operand2: reg(rs) },
+                    ThumbHiRegisterOp::Mov => DataProcessing { op: AluOp::Mov, set_flags: false, rn: Reg::R0, rd, operand2: reg(rs) },
+                    ThumbHiRegisterOp::Bx => return self.execute_branch_exchange(bus, BranchExchange { rm: rs }),
+                };
+                self.execute_data_processing(bus, instruction);
+            }
             T::PcRelativeLoad { rd, offset } => {
                 let addr = (self.pc() & !2).wrapping_add(offset as u32);
                 let value = bus.read32(addr, Access::NonSeq).value;
@@ -78,7 +82,8 @@ impl CPU {
             }
             T::LoadStoreRegister { load, byte, ro, rb, rd } => {
                 let offset = TransferOffset::Register { rm: ro, shift: ShiftType::Lsl, amount: 0 };
-                self.execute_single_transfer(bus, load, byte, Indexing::offset(true), rb, rd, offset);
+                let indexing = Indexing::offset(true);
+                self.execute_single_transfer(bus, SingleTransfer { load, byte, indexing, rn: rb, rd, offset });
             }
             T::LoadStoreSigned { op, ro, rb, rd } => {
                 let (load, kind) = match op {
@@ -87,21 +92,21 @@ impl CPU {
                     ThumbSignedOp::LoadHalfword => (true, HalfwordKind::UnsignedHalfword),
                     ThumbSignedOp::LoadSignedHalfword => (true, HalfwordKind::SignedHalfword),
                 };
-                let offset = HalfwordOffset::Register(ro);
-                self.execute_halfword_transfer(bus, load, kind, Indexing::offset(true), rb, rd, offset);
+                let (indexing, offset) = (Indexing::offset(true), HalfwordOffset::Register(ro));
+                self.execute_halfword_transfer(bus, HalfwordTransfer { load, kind, indexing, rn: rb, rd, offset });
             }
             T::LoadStoreImmediate { load, byte, offset, rb, rd } => {
-                let offset = TransferOffset::Immediate(offset as u16);
-                self.execute_single_transfer(bus, load, byte, Indexing::offset(true), rb, rd, offset);
+                let (indexing, offset) = (Indexing::offset(true), TransferOffset::Immediate(offset as u16));
+                self.execute_single_transfer(bus, SingleTransfer { load, byte, indexing, rn: rb, rd, offset });
             }
             T::LoadStoreHalfword { load, offset, rb, rd } => {
                 let kind = HalfwordKind::UnsignedHalfword;
-                let offset = HalfwordOffset::Immediate(offset);
-                self.execute_halfword_transfer(bus, load, kind, Indexing::offset(true), rb, rd, offset);
+                let (indexing, offset) = (Indexing::offset(true), HalfwordOffset::Immediate(offset));
+                self.execute_halfword_transfer(bus, HalfwordTransfer { load, kind, indexing, rn: rb, rd, offset });
             }
             T::SpRelative { load, rd, offset } => {
-                let offset = TransferOffset::Immediate(offset);
-                self.execute_single_transfer(bus, load, false, Indexing::offset(true), Reg::SP, rd, offset);
+                let (indexing, offset) = (Indexing::offset(true), TransferOffset::Immediate(offset));
+                self.execute_single_transfer(bus, SingleTransfer { load, byte: false, indexing, rn: Reg::SP, rd, offset });
             }
             T::LoadAddress { from_sp, rd, offset } => {
                 let base = if from_sp { self.read_reg(Reg::SP) } else { self.pc() & !2 };
@@ -112,17 +117,22 @@ impl CPU {
                 self.write_reg(Reg::SP, sp.wrapping_add_signed(offset as i32));
             }
             T::PushPop { pop, include_lr_pc, registers } => {
-                if pop {
-                    let list = reg_list(registers, include_lr_pc.then_some(Reg::PC));
-                    self.execute_block_transfer(bus, true, false, true, false, true, Reg::SP, list);
+                let instruction = if pop {
+                    // POP = LDMIA SP!, {Rlist, PC?}
+                    let registers = reg_list(registers, include_lr_pc.then_some(Reg::PC));
+                    BlockTransfer { load: true, pre_index: false, up: true, psr_or_user: false, writeback: true, rn: Reg::SP, registers }
                 } else {
-                    let list = reg_list(registers, include_lr_pc.then_some(Reg::LR));
-                    self.execute_block_transfer(bus, false, true, false, false, true, Reg::SP, list);
-                }
+                    // PUSH = STMDB SP!, {Rlist, LR?}
+                    let registers = reg_list(registers, include_lr_pc.then_some(Reg::LR));
+                    BlockTransfer { load: false, pre_index: true, up: false, psr_or_user: false, writeback: true, rn: Reg::SP, registers }
+                };
+                self.execute_block_transfer(bus, instruction);
             }
             T::MultipleTransfer { load, rb, registers } => {
-                let list = reg_list(registers, None);
-                self.execute_block_transfer(bus, load, false, true, false, true, rb, list);
+                let registers = reg_list(registers, None);
+                // LDMIA/STMIA Rb!, {Rlist}
+                let instruction = BlockTransfer { load, pre_index: false, up: true, psr_or_user: false, writeback: true, rn: rb, registers };
+                self.execute_block_transfer(bus, instruction);
             }
             T::ConditionalBranch { cond, offset } => {
                 if self.status_register().flags.satisfies(cond) {
@@ -150,7 +160,7 @@ impl CPU {
     fn execute_thumb_alu<B: Bus>(&mut self, bus: &mut B, op: ThumbAluOp, rs: Reg, rd: Reg) {
         use ThumbAluOp::*;
         let shift = |shift| ShifterOperand::Register { rm: rd, shift, amount: ShiftAmount::Register(rs) };
-        let (op, rn, rd, operand) = match op {
+        let (op, rn, rd, operand2) = match op {
             And => (AluOp::And, rd, rd, reg(rs)),
             Eor => (AluOp::Eor, rd, rd, reg(rs)),
             Lsl => (AluOp::Mov, Reg::R0, rd, shift(ShiftType::Lsl)),
@@ -166,13 +176,13 @@ impl CPU {
             Orr => (AluOp::Orr, rd, rd, reg(rs)),
             Mul => {
                 // MUL Rd, Rs: Rd := Rs * Rd, i.e. ARM MULS Rd, Rs, Rd (Rm = Rs, Rs = Rd).
-                self.execute_multiply(bus, false, true, rd, Reg::R0, rd, rs);
-                return;
+                let instruction = Multiply { accumulate: false, set_flags: true, rd, rn: Reg::R0, rs: rd, rm: rs };
+                return self.execute_multiply(bus, instruction);
             }
             Bic => (AluOp::Bic, rd, rd, reg(rs)),
             Mvn => (AluOp::Mvn, Reg::R0, rd, reg(rs)),
         };
-        self.execute_data_processing(bus, op, true, rn, rd, operand);
+        self.execute_data_processing(bus, DataProcessing { op, set_flags: true, rn, rd, operand2 });
     }
 
     /// B / B<cond>: PC = PC + offset, where PC reads as this instruction + 4.

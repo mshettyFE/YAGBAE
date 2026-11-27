@@ -7,12 +7,14 @@
 //!
 //! All three flush the pipeline: with `step`'s own fetch that is 2S + 1N.
 
+use super::instruction::{Branch, BranchExchange};
 use super::registers::Reg;
 use super::CPU;
 use crate::bus::Bus;
 
 impl CPU {
-    pub(super) fn execute_branch<B: Bus>(&mut self, bus: &mut B, link: bool, offset: i32) {
+    pub(super) fn execute_branch<B: Bus>(&mut self, bus: &mut B, instruction: Branch) {
+        let Branch { link, offset } = instruction;
         let pc = self.read_reg(Reg::PC);
         if link {
             self.write_reg(Reg::LR, pc.wrapping_sub(4));
@@ -21,7 +23,8 @@ impl CPU {
         self.flush_pipeline(bus);
     }
 
-    pub(super) fn execute_branch_exchange<B: Bus>(&mut self, bus: &mut B, rm: Reg) {
+    pub(super) fn execute_branch_exchange<B: Bus>(&mut self, bus: &mut B, instruction: BranchExchange) {
+        let BranchExchange { rm } = instruction;
         let target = self.read_reg(rm);
         let mut psr = self.status_register();
         psr.thumb = target & 1 != 0;

@@ -95,7 +95,7 @@ fn arm_data_processing_roundtrip() {
             }
             let instr = decode_arm(op);
             assert!(
-                matches!(instr, ArmInstruction::DataProcessing { .. }),
+                matches!(instr, ArmInstruction::DataProcessing(..)),
                 "{op:#010x} should be data processing, decoded as {instr:?}"
             );
             assert_eq!(decode_arm(encode_arm(instr)), instr, "{op:#010x} decoded as {instr:?}");

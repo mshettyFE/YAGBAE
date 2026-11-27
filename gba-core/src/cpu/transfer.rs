@@ -15,7 +15,7 @@
 //! write, SWP a read, a write and an internal cycle. All of them make the next fetch
 //! non-sequential.
 
-use super::instruction::{HalfwordKind, HalfwordOffset, Indexing, TransferOffset};
+use super::instruction::{HalfwordKind, HalfwordOffset, HalfwordTransfer, Indexing, SingleTransfer, Swap, TransferOffset};
 use super::registers::Reg;
 use super::shifter::shift_by_immediate;
 use super::unpredictable;
@@ -23,16 +23,8 @@ use super::CPU;
 use crate::bus::{Access, Bus};
 
 impl CPU {
-    pub(super) fn execute_single_transfer<B: Bus>(
-        &mut self,
-        bus: &mut B,
-        load: bool,
-        byte: bool,
-        indexing: Indexing,
-        rn: Reg,
-        rd: Reg,
-        offset: TransferOffset,
-    ) {
+    pub(super) fn execute_single_transfer<B: Bus>(&mut self, bus: &mut B, instruction: SingleTransfer) {
+        let SingleTransfer { load, byte, indexing, rn, rd, offset } = instruction;
         let offset = match offset {
             TransferOffset::Immediate(n) => n as u32,
             TransferOffset::Register { rm, shift, amount } => {
@@ -61,16 +53,8 @@ impl CPU {
         }
     }
 
-    pub(super) fn execute_halfword_transfer<B: Bus>(
-        &mut self,
-        bus: &mut B,
-        load: bool,
-        kind: HalfwordKind,
-        indexing: Indexing,
-        rn: Reg,
-        rd: Reg,
-        offset: HalfwordOffset,
-    ) {
+    pub(super) fn execute_halfword_transfer<B: Bus>(&mut self, bus: &mut B, instruction: HalfwordTransfer) {
+        let HalfwordTransfer { load, kind, indexing, rn, rd, offset } = instruction;
         let offset = match offset {
             HalfwordOffset::Immediate(n) => n as u32,
             HalfwordOffset::Register(rm) => self.read_reg(rm),
@@ -101,7 +85,8 @@ impl CPU {
         }
     }
 
-    pub(super) fn execute_swap<B: Bus>(&mut self, bus: &mut B, byte: bool, rn: Reg, rd: Reg, rm: Reg) {
+    pub(super) fn execute_swap<B: Bus>(&mut self, bus: &mut B, instruction: Swap) {
+        let Swap { byte, rn, rd, rm } = instruction;
         let addr = self.read_reg(rn);
         let source = self.read_reg(rm); // read before the write, so Rd = Rm works
         let old = if byte {
