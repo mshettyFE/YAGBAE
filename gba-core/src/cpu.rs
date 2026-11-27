@@ -4,6 +4,7 @@ mod exception;
 mod instruction;
 mod psr;
 mod registers;
+mod shifter;
 #[cfg(test)]
 mod test_asm;
 #[cfg(test)]
