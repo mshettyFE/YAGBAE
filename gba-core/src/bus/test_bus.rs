@@ -26,7 +26,7 @@ pub enum Transaction {
     /// `addr` is the address as requested, before alignment.
     Read { addr: u32, width: Width, access: Access, value: u32 },
     Write { addr: u32, width: Width, access: Access, value: u32 },
-    Internal { cycles: u64 },
+    Internal { cycles: u32 },
 }
 
 pub struct TestBus {
@@ -108,7 +108,7 @@ impl TestBus {
         self.transactions
             .iter()
             .map(|t| match *t {
-                Transaction::Internal { cycles } => cycles,
+                Transaction::Internal { cycles } => cycles as u64,
                 _ => self.cycles_per_access as u64,
             })
             .sum()
@@ -156,7 +156,7 @@ impl Bus for TestBus {
         self.timed(())
     }
 
-    fn internal_cycles(&mut self, cycles: u64) {
+    fn internal_cycles(&mut self, cycles: u32) {
         self.transactions.push(Transaction::Internal { cycles });
     }
 }

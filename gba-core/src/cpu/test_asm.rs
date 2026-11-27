@@ -231,6 +231,40 @@ pub fn pop(registers: &[Reg]) -> u32 {
     ldmia(Reg::SP, true, registers)
 }
 
+/// Set the S bit (bit 20) of an encoded data-processing or multiply instruction:
+/// `with_s(mul(R0, R1, R2))` is `MULS R0, R1, R2`.
+pub fn with_s(opcode: u32) -> u32 {
+    opcode | (1 << 20)
+}
+
+/// `MUL Rd, Rm, Rs`
+pub fn mul(rd: Reg, rm: Reg, rs: Reg) -> u32 {
+    encode_arm(ArmInstruction::Multiply { cond: Condition::Al, accumulate: false, set_flags: false, rd, rn: Reg::R0, rs, rm })
+}
+/// `MLA Rd, Rm, Rs, Rn`
+pub fn mla(rd: Reg, rm: Reg, rs: Reg, rn: Reg) -> u32 {
+    encode_arm(ArmInstruction::Multiply { cond: Condition::Al, accumulate: true, set_flags: false, rd, rn, rs, rm })
+}
+fn multiply_long(signed: bool, accumulate: bool, rd_lo: Reg, rd_hi: Reg, rm: Reg, rs: Reg) -> u32 {
+    encode_arm(ArmInstruction::MultiplyLong { cond: Condition::Al, signed, accumulate, set_flags: false, rd_hi, rd_lo, rs, rm })
+}
+/// `UMULL RdLo, RdHi, Rm, Rs`
+pub fn umull(rd_lo: Reg, rd_hi: Reg, rm: Reg, rs: Reg) -> u32 {
+    multiply_long(false, false, rd_lo, rd_hi, rm, rs)
+}
+/// `SMULL RdLo, RdHi, Rm, Rs`
+pub fn smull(rd_lo: Reg, rd_hi: Reg, rm: Reg, rs: Reg) -> u32 {
+    multiply_long(true, false, rd_lo, rd_hi, rm, rs)
+}
+/// `UMLAL RdLo, RdHi, Rm, Rs`
+pub fn umlal(rd_lo: Reg, rd_hi: Reg, rm: Reg, rs: Reg) -> u32 {
+    multiply_long(false, true, rd_lo, rd_hi, rm, rs)
+}
+/// `SMLAL RdLo, RdHi, Rm, Rs`
+pub fn smlal(rd_lo: Reg, rd_hi: Reg, rm: Reg, rs: Reg) -> u32 {
+    multiply_long(true, true, rd_lo, rd_hi, rm, rs)
+}
+
 /// `SWP Rd, Rm, [Rn]`
 pub fn swp(rd: Reg, rm: Reg, rn: Reg) -> u32 {
     encode_arm(ArmInstruction::Swap { cond: Condition::Al, byte: false, rn, rd, rm })
@@ -292,6 +326,23 @@ pub fn t_nop() -> u16 {
 mod tests {
     use super::*;
     use Reg::*;
+
+    /// Multiply helpers. Expected opcodes from `arm-none-eabi-as -mcpu=arm7tdmi`.
+    #[test]
+    fn multiply_helpers_match_the_assembler() {
+        let cases: [(u32, u32, &str); 7] = [
+            (mul(R0, R1, R2), 0xE000_0291, "mul r0, r1, r2"),
+            (mla(R3, R4, R5, R6), 0xE023_6594, "mla r3, r4, r5, r6"),
+            (with_s(mul(R0, R1, R2)), 0xE010_0291, "muls r0, r1, r2"),
+            (umull(R0, R1, R2, R3), 0xE081_0392, "umull r0, r1, r2, r3"),
+            (smull(R4, R5, R6, R7), 0xE0C5_4796, "smull r4, r5, r6, r7"),
+            (umlal(R0, R1, R2, R3), 0xE0A1_0392, "umlal r0, r1, r2, r3"),
+            (with_s(smlal(R4, R5, R6, R7)), 0xE0F5_4796, "smlals r4, r5, r6, r7"),
+        ];
+        for (got, expected, asm) in cases {
+            assert_eq!(got, expected, "{asm}: got {got:#010x}, assembler gives {expected:#010x}");
+        }
+    }
 
     /// Block transfer helpers. Expected opcodes from `arm-none-eabi-as -mcpu=arm7tdmi`.
     #[test]

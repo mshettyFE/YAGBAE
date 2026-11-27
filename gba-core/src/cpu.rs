@@ -6,6 +6,7 @@ mod data_processing;
 mod decoder;
 mod exception;
 mod instruction;
+mod multiply;
 mod psr;
 mod registers;
 mod shifter;
@@ -109,6 +110,12 @@ impl CPU {
                 self.execute_halfword_transfer(bus, load, kind, indexing, rn, rd, offset)
             }
             ArmInstruction::Swap { byte, rn, rd, rm, .. } => self.execute_swap(bus, byte, rn, rd, rm),
+            ArmInstruction::Multiply { accumulate, set_flags, rd, rn, rs, rm, .. } => {
+                self.execute_multiply(bus, accumulate, set_flags, rd, rn, rs, rm)
+            }
+            ArmInstruction::MultiplyLong { signed, accumulate, set_flags, rd_hi, rd_lo, rs, rm, .. } => {
+                self.execute_multiply_long(bus, signed, accumulate, set_flags, rd_hi, rd_lo, rs, rm)
+            }
             ArmInstruction::BlockTransfer { load, pre_index, up, psr_or_user, writeback, rn, registers, .. } => {
                 self.execute_block_transfer(bus, load, pre_index, up, psr_or_user, writeback, rn, registers)
             }

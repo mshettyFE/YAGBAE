@@ -22,5 +22,5 @@ pub trait Bus{
     fn write8(&mut self, addr: u32, data: u8, access: Access) -> Timed<()>;
     fn write16(&mut self, addr: u32, data: u16, access: Access) -> Timed<()>;
     fn write32(&mut self, addr: u32, data: u32, access: Access) -> Timed<()>;
-    fn internal_cycles(&mut self, cycles: u64 ); 
+    fn internal_cycles(&mut self, cycles: u32);
 }

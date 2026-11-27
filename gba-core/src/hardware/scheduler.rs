@@ -8,5 +8,5 @@ pub struct Scheduler{
 }
 
 impl Scheduler{
-    pub fn tick(&mut self, cycles: u64) { self.now += cycles;}
+    pub fn tick(&mut self, cycles: u32) { self.now += cycles as u64;}
 }
