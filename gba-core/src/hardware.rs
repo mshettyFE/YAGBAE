@@ -12,7 +12,7 @@ mod waitstates;
 use crate::bus::{Access, Bus, Size, Timed, Width};
 use clocked::{Clocked, Signals, Timing, dispatch};
 use interrupts::Interrupts;
-use memory_map::{Target, decode};
+use memory_map::{Mapping, Target, decode};
 use ppu::Ppu;
 use scheduler::{Event, Scheduler};
 use waitstates::WaitStates;
@@ -112,15 +112,48 @@ impl Hardware {
         self.rom = image.into_boxed_slice();
     }
 
-    /// The access path for every read. Halfword and word accesses are forced down to alignment;
-    /// rotating misaligned loads is the CPU's job.
+    /// The access path for every read: the value (`load`), plus the side effects of a real
+    /// access. Before an IO access, due events run (a sync point), so the registers are up to
+    /// date; then the access's cost is charged.
     fn read<T: Width>(&mut self, addr: u32, access: Access) -> Timed<T> {
         let Some(m) = decode(addr) else {
             return self.charge(T::from_u32(OPEN_BUS), 1);
         };
-        let aligned = align::<T>(addr);
-        let offset = m.offset(aligned);
-        let value = match m.target {
+        if m.target == Target::Io {
+            self.run_due_events();
+        }
+        let value = self.load(m, addr);
+        let cycles = self.wait_states.cost(m, align::<T>(addr), T::SIZE, access);
+        self.charge(value, cycles)
+    }
+
+    /// What's at `addr`, read without side effects: no cycles charged, no events run, no
+    /// register reacts. For debuggers. Unmapped addresses read as open bus.
+    pub fn peek<T: Width>(&self, addr: u32) -> T {
+        match decode(addr) {
+            Some(m) => self.load(m, addr),
+            None => T::from_u32(OPEN_BUS),
+        }
+    }
+
+    /// Write `data` at `addr` without the side effects of a bus access: no cycles charged, no
+    /// events run. Unlike the bus, BIOS and ROM can be written (patched). IO registers still
+    /// react as to any write (e.g. `IF` acknowledges): poking a register means writing it.
+    pub fn poke<T: Width>(&mut self, addr: u32, data: T) {
+        let Some(m) = decode(addr) else { return };
+        let offset = m.offset(align::<T>(addr));
+        match m.target {
+            Target::Bios => store(&mut self.bios, offset, data),
+            Target::Rom { .. } if ((offset + T::SIZE.bytes()) as usize) <= self.rom.len() => store(&mut self.rom, offset, data),
+            _ => self.store_at(m, addr, data),
+        }
+    }
+
+    /// The value at `addr` in `m`: halfword and word accesses are forced down to alignment
+    /// (rotating misaligned loads is the CPU's job). No side effects.
+    fn load<T: Width>(&self, m: &Mapping, addr: u32) -> T {
+        let offset = m.offset(align::<T>(addr));
+        match m.target {
             Target::Bios => load(&self.bios, offset),
             Target::Ewram => load(&self.ewram, offset),
             Target::Iwram => load(&self.iwram, offset),
@@ -131,18 +164,27 @@ impl Hardware {
             Target::Rom { .. } => self.load_rom_value(offset),
             // 8-bit bus: wider reads see the addressed byte repeated across the value.
             Target::Save => T::from_u32(self.save[m.offset(addr) as usize] as u32 * 0x0101_0101),
-        };
-        let cycles = self.wait_states.cost(m, aligned, T::SIZE, access);
-        self.charge(value, cycles)
+        }
     }
 
-    /// The access path for every write. Forced down to alignment like reads.
+    /// The access path for every write: the store (`store_at`), plus a real access's side
+    /// effects, as for `read`.
     fn write<T: Width>(&mut self, addr: u32, data: T, access: Access) -> Timed<()> {
         let Some(m) = decode(addr) else {
             return self.charge((), 1);
         };
-        let aligned = align::<T>(addr);
-        let offset = m.offset(aligned);
+        if m.target == Target::Io {
+            self.run_due_events();
+        }
+        self.store_at(m, addr, data);
+        let cycles = self.wait_states.cost(m, align::<T>(addr), T::SIZE, access);
+        self.charge((), cycles)
+    }
+
+    /// Store `data` at `addr` in `m` as the bus would (read-only regions ignore it, byte-write
+    /// quirks apply). Forced down to alignment like reads.
+    fn store_at<T: Width>(&mut self, m: &Mapping, addr: u32, data: T) {
+        let offset = m.offset(align::<T>(addr));
         match m.target {
             Target::Bios | Target::Rom { .. } => {} // read-only
             Target::Ewram => store(&mut self.ewram, offset, data),
@@ -164,8 +206,6 @@ impl Hardware {
                 self.save[m.offset(addr) as usize] = (data.to_u32() >> (8 * lane)) as u8;
             }
         }
-        let cycles = self.wait_states.cost(m, aligned, T::SIZE, access);
-        self.charge((), cycles)
     }
 
     /// ROM, or past the end of a smaller ROM, the value the cartridge bus floats to: each
@@ -289,5 +329,7 @@ fn store_video<T: Width>(memory: &mut [u8], offset: u32, data: T) {
     }
 }
 
+#[cfg(test)]
+mod inspection_tests;
 #[cfg(test)]
 mod tests;

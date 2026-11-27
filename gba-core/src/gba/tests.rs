@@ -86,3 +86,22 @@ fn run_frame_runs_through_breakpoints() {
     gba.run_frame();
     assert!((160 * LINE..160 * LINE + 20).contains(&gba.cycles()));
 }
+
+/// Inspection through the console: a peek sees what the program stored and costs no time; a
+/// poke changes what the program loads.
+#[test]
+fn peek_and_poke_through_the_console() {
+    const MOV_R1_IWRAM: u32 = 0xE3A0_1403; // mov r1, #0x03000000
+    const MOV_R0_0X42: u32 = 0xE3A0_0042; // mov r0, #0x42
+    const STR_R0_R1: u32 = 0xE581_0000; // str r0, [r1]
+    const LDR_R2_R1: u32 = 0xE591_2000; // ldr r2, [r1]
+    let mut gba = Gba::new(rom(&[MOV_R1_IWRAM, MOV_R0_0X42, STR_R0_R1, LDR_R2_R1, B_SELF]));
+    gba.run(3);
+    let cycles = gba.cycles();
+    assert_eq!(gba.peek32(0x0300_0000), 0x42, "the stored value");
+    assert_eq!((gba.peek16(0x0300_0000), gba.peek8(0x0300_0001)), (0x42, 0));
+    assert_eq!(gba.cycles(), cycles, "peeks cost no time");
+    gba.poke32(0x0300_0000, 0x1234_5678);
+    gba.run(1);
+    assert_eq!(gba.register(Reg::R2), 0x1234_5678, "the load sees the poked value");
+}

@@ -9,7 +9,7 @@ keeps internals from leaking out piecemeal.
 | # | Design consequence | State |
 |---|---|---|
 | 1 | `run` returns why it stopped (`Stop`) | `FrameDone`, `Breakpoint(addr)`, `StepLimit` |
-| 2 | Side-effect-free inspection (`peek` / `poke`, pure IO reads) | after 1 |
+| 2 | Side-effect-free inspection (`peek` / `poke`, pure IO reads) | **done** |
 | 3 | Snapshots instead of leaked internals (`CpuState`, per-device views) | after 2 |
 | 4 | Hot-path hooks that cost nothing when unused (watchpoints) | after 2 |
 | 5 | Tracing as a runtime feature (instruction ring buffer, event timeline) | any time |
@@ -99,3 +99,30 @@ impl Gba {
 - `step` is private: one step is `run(1)`.
 - Not yet: a breakpoint on an instruction that an IRQ pre-empts stops there anyway (the IRQ
   is taken when resuming); breakpoints on IRQ entry itself; watchpoints (consequence 4).
+
+## 2. Inspection (implemented)
+
+```rust
+impl Gba {
+    pub fn peek8(&self, addr: u32) -> u8;   // and peek16, peek32
+    pub fn poke8(&mut self, addr: u32, data: u8);   // and poke16, poke32
+}
+```
+
+- **Each access is split into "what's there" and "what accessing it does".** `Hardware::load`
+  (`&self`) is the value; `Hardware::read` adds the side effects of a real access: running due
+  events before IO (the sync point) and charging the cycles. `store_at` / `write` likewise.
+  `peek` is `load` alone, so it can't drift from what the bus reads.
+- **The IO dispatch's read side is pure** (`io_read` takes `&self`): every device's `read`
+  already was, so only the dispatch changed, and running due events moved out of it into the
+  bus path, which is where the sync point belongs.
+- **`peek` shows the state as of the last sync point.** Between `run` calls that's current
+  (events run after every step); mid-access a due event may not have run yet, by design.
+- **`poke` writes without time or events, and can patch BIOS and ROM** (within the loaded
+  ROM), unlike the bus. **Poking an IO register is writing it**: it reacts as to any write
+  (poking `IF` acknowledges). A raw "set the register's stored value" would need a second,
+  reaction-free setter per device; not worth it until a debugger wants it.
+- One method per size on `Gba`, like the bus: the generic `peek::<T>` needs the crate-internal
+  `Width` trait.
+- Not yet: devices with read side effects (none so far; later e.g. the sound FIFOs or serial
+  data registers) will need `read` split the same way, a pure peek next to the reacting read.

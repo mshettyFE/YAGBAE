@@ -5,6 +5,10 @@
 //! rather than a read-modify-write, because some registers react to the write itself (`IF`
 //! acknowledges the bits written as 1), so writing back the untouched byte would be wrong.
 //! Offsets no device owns yet go to `io_fallback`as plain storage. See `design/io_dispatch.md`.
+//!
+//! Reading is pure (`&self`): every device's `read` is, so the same path serves the bus and a
+//! debugger's `peek`. Running due events first (the IO sync point) is the bus path's job, in
+//! `Hardware::read` / `write`.
 
 use super::interrupts::{IE, IF, IME};
 use super::ppu::{DISPSTAT, VCOUNT};
@@ -31,9 +35,8 @@ impl ByteMask {
 }
 
 impl Hardware {
-    /// Read the IO block at `offset`, which is aligned to `T`'s size.
-    pub(super) fn io_read<T: Width>(&mut self, offset: u32) -> T {
-        self.run_due_events();
+    /// Read the IO block at `offset`, which is aligned to `T`'s size. No side effects.
+    pub(super) fn io_read<T: Width>(&self, offset: u32) -> T {
         T::from_u32(match T::SIZE {
             Size::Byte => (self.io_read16(offset & !1) >> (8 * (offset & 1))) as u32,
             Size::Half => self.io_read16(offset) as u32,
@@ -43,7 +46,6 @@ impl Hardware {
 
     /// Write the IO block at `offset`, which is aligned to `T`'s size.
     pub(super) fn io_write<T: Width>(&mut self, offset: u32, data: T) {
-        self.run_due_events();
         let data = data.to_u32();
         match T::SIZE {
             Size::Byte => {
@@ -59,7 +61,7 @@ impl Hardware {
         }
     }
 
-    fn io_read16(&mut self, offset: u32) -> u16 {
+    fn io_read16(&self, offset: u32) -> u16 {
         match offset {
             DISPSTAT | VCOUNT => self.ppu.read(offset),
             IE | IF | IME => self.interrupts.read(offset),

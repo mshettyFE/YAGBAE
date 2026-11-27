@@ -74,6 +74,34 @@ impl Gba {
         self.breakpoints.remove(&addr);
     }
 
+    /// Memory at `addr`, read without side effects (no time passes, no register reacts): for
+    /// debuggers. One method per size, like the bus.
+    pub fn peek8(&self, addr: u32) -> u8 {
+        self.hardware.peek(addr)
+    }
+
+    pub fn peek16(&self, addr: u32) -> u16 {
+        self.hardware.peek(addr)
+    }
+
+    pub fn peek32(&self, addr: u32) -> u32 {
+        self.hardware.peek(addr)
+    }
+
+    /// Write memory at `addr` without a bus access's side effects (no time passes). BIOS and ROM
+    /// can be patched; IO registers react as to any write.
+    pub fn poke8(&mut self, addr: u32, data: u8) {
+        self.hardware.poke(addr, data);
+    }
+
+    pub fn poke16(&mut self, addr: u32, data: u16) {
+        self.hardware.poke(addr, data);
+    }
+
+    pub fn poke32(&mut self, addr: u32, data: u32) {
+        self.hardware.poke(addr, data);
+    }
+
     /// One unit of work for whichever bus master runs next, then the events that came due.
     fn step(&mut self) {
         // TODO with DMA: if a channel is active, `self.hardware.dma_step()` instead.
