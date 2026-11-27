@@ -3,13 +3,32 @@
 //! Each iteration picks which bus master runs next, lets it do one unit of work, then runs due
 //! events (a sync point). DMA would take priority over the CPU, which is stopped while a
 //! transfer runs; until DMA exists, the CPU always runs.
+//!
+//! Running is `run`, which says why it stopped (`Stop`): the end of a frame, a breakpoint, or
+//! the step limit it was given.
+
+use std::collections::BTreeSet;
 
 use crate::cpu::{CPU, Reg};
 use crate::hardware::Hardware;
 
+/// Why `run` returned.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Stop {
+    /// The PPU finished a frame (entered VBlank).
+    FrameDone,
+    /// The next instruction to execute is at a breakpoint. It hasn't run yet; running again
+    /// executes it (a breakpoint doesn't stop the `run` that starts on it).
+    Breakpoint(u32),
+    /// `run` took the number of steps it was allowed.
+    StepLimit,
+}
+
 pub struct Gba {
     cpu: CPU,
     hardware: Hardware,
+    /// Instruction addresses to stop before.
+    breakpoints: BTreeSet<u32>,
 }
 
 impl Gba {
@@ -20,25 +39,47 @@ impl Gba {
         hardware.load_rom(rom);
         let mut cpu = CPU::default();
         cpu.skip_bios(&mut hardware);
-        Gba { cpu, hardware }
+        Gba { cpu, hardware, breakpoints: BTreeSet::new() }
+    }
+
+    /// Run until something stops it: the end of a frame, a breakpoint, or `max_steps` steps.
+    pub fn run(&mut self, max_steps: u64) -> Stop {
+        for steps in 0..max_steps {
+            let next = self.cpu.next_instruction_address();
+            // A breakpoint on the instruction `run` starts at doesn't stop it, so running again after
+            // a `Stop::Breakpoint` continues past it (step > 0 logic).
+            if steps > 0 && self.breakpoints.contains(&next) {
+                return Stop::Breakpoint(next);
+            }
+            self.step();
+            if self.hardware.take_frame_done() {
+                return Stop::FrameDone;
+            }
+        }
+        Stop::StepLimit
+    }
+
+    /// Run to the end of the current frame, ignoring breakpoints' stops along the way. What a
+    /// frontend calls once per displayed frame.
+    pub fn run_frame(&mut self) {
+        while self.run(u64::MAX) != Stop::FrameDone {}
+    }
+
+    /// Stop before executing the instruction at `addr`.
+    pub fn add_breakpoint(&mut self, addr: u32) {
+        self.breakpoints.insert(addr);
+    }
+
+    pub fn remove_breakpoint(&mut self, addr: u32) {
+        self.breakpoints.remove(&addr);
     }
 
     /// One unit of work for whichever bus master runs next, then the events that came due.
-    pub fn step(&mut self) {
+    fn step(&mut self) {
         // TODO with DMA: if a channel is active, `self.hardware.dma_step()` instead.
         let irq = self.hardware.irq_line();
         self.cpu.step(&mut self.hardware, irq);
         self.hardware.run_due_events();
-    }
-
-    /// Run until the PPU finishes a frame (enters VBlank).
-    pub fn run_frame(&mut self) {
-        loop {
-            self.step();
-            if self.hardware.take_frame_done() {
-                return;
-            }
-        }
     }
 
     /// A register in the CPU's current mode, for tests. TODO: a debugger gets a designed

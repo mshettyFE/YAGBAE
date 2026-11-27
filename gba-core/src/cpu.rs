@@ -32,7 +32,7 @@ use registers::{Mode, RegisterAccess, RegisterFile};
 pub(crate) use registers::Reg;
 
 /// Where the BIOS jumps to start the cartridge: the start of GamePak ROM.
-const CARTRIDGE_ENTRY: u32 = 0x0800_0000;
+pub(crate) const CARTRIDGE_ENTRY: u32 = 0x0800_0000;
 
 /// The stack pointers the BIOS sets up before jumping to the cartridge, all at the top of IWRAM
 /// (GBATEK "BIOS RAM Usage"). System mode's is shared with User mode.
@@ -83,6 +83,12 @@ impl CPU {
     /// fetch address.
     pub fn register(&self, reg: Reg) -> u32 {
         self.read_reg(reg)
+    }
+
+    /// The address of the instruction the next `step` executes (`pipeline[0]`): PC minus the
+    /// two instructions it runs ahead.
+    pub fn next_instruction_address(&self) -> u32 {
+        self.pc().wrapping_sub(2 * self.instruction_size())
     }
 
     /// Execute exactly one instruction, or take a pending interrupt instead.

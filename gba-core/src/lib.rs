@@ -8,6 +8,6 @@ mod cpu;
 mod gba;
 mod hardware;
 
-pub use gba::Gba;
+pub use gba::{Gba, Stop};
 #[cfg(test)]
 mod test_rng;

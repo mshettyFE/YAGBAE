@@ -1,10 +1,12 @@
-//! The console: skip-BIOS start, running a ROM program, and frame boundaries.
+//! The console: skip-BIOS start, running a ROM program, frame boundaries, and `run`'s stop
+//! reasons (step limit, frame done, breakpoints).
 
 use super::*;
-use crate::cpu::Reg;
+use crate::cpu::{CARTRIDGE_ENTRY, Reg};
 
 const LINE: u64 = 1232;
 const FRAME: u64 = LINE * 228;
+const WIGGLE_ROOM:u64 = 20;
 
 /// ARM opcodes, little-endian, as a ROM image.
 fn rom(opcodes: &[u32]) -> Vec<u8> {
@@ -19,21 +21,17 @@ const B_SELF: u32 = 0xEAFF_FFFE; // b .
 fn starts_at_the_cartridge_in_system_mode() {
     let gba = Gba::new(rom(&[B_SELF]));
     assert_eq!(gba.register(Reg::SP), 0x0300_7F00, "System mode's stack pointer");
-    assert_eq!(gba.register(Reg::PC), 0x0800_0008, "pipeline filled from 0x0800_0000");
+    assert_eq!(gba.register(Reg::PC), CARTRIDGE_ENTRY + 8, "pipeline filled from the entry point");
 }
 
 #[test]
 fn runs_a_rom_program() {
     let mut gba = Gba::new(rom(&[MOV_R0_1, ADD_R0_R0_1, ADD_R0_R0_1, B_SELF]));
-    for _ in 0..3 {
-        gba.step();
-    }
+    assert_eq!(gba.run(3), Stop::StepLimit, "exactly the steps asked for");
     assert_eq!(gba.register(Reg::R0), 3);
     // Then it spins on the branch-to-self.
-    for _ in 0..10 {
-        gba.step();
-    }
-    assert_eq!((gba.register(Reg::R0), gba.register(Reg::PC)), (3, 0x0800_000C + 8));
+    gba.run(10);
+    assert_eq!((gba.register(Reg::R0), gba.register(Reg::PC)), (3, CARTRIDGE_ENTRY + 0xC + 8));
 }
 
 /// The first frame ends when VBlank starts (line 160); after that, every frame is a whole
@@ -43,11 +41,48 @@ fn run_frame_stops_at_each_vblank() {
     let mut gba = Gba::new(rom(&[B_SELF]));
     gba.run_frame();
     let first = gba.cycles();
-    const WIGGLE_ROOM:u64 = 20;
     assert!((160 * LINE..160 * LINE + WIGGLE_ROOM).contains(&first), "first frame ended at {first}");
     for frame in 1..=3 {
         gba.run_frame();
         let at = gba.cycles();
         assert!((160 * LINE + frame * FRAME..160 * LINE + frame * FRAME + WIGGLE_ROOM).contains(&at), "frame {frame} ended at {at}");
     }
+}
+
+#[test]
+fn run_stops_at_the_end_of_a_frame() {
+    let mut gba = Gba::new(rom(&[B_SELF]));
+    assert_eq!(gba.run(u64::MAX), Stop::FrameDone);
+    assert!((160 * LINE..160 * LINE + WIGGLE_ROOM).contains(&gba.cycles()));
+}
+
+/// A breakpoint stops before its instruction runs; running again executes it and carries on.
+#[test]
+fn breakpoint_stops_before_its_instruction() {
+    let mut gba = Gba::new(rom(&[MOV_R0_1, ADD_R0_R0_1, ADD_R0_R0_1, B_SELF]));
+    gba.add_breakpoint(CARTRIDGE_ENTRY + 8); // the second add
+    assert_eq!(gba.run(100), Stop::Breakpoint(CARTRIDGE_ENTRY + 8));
+    assert_eq!(gba.register(Reg::R0), 2, "the mov and the first add ran, not the second add");
+    assert_eq!(gba.run(1), Stop::StepLimit, "resuming runs the instruction it stopped at");
+    assert_eq!(gba.register(Reg::R0), 3);
+}
+
+/// In a loop, the breakpoint is hit again every time round; removing it lets the loop run.
+#[test]
+fn breakpoint_in_a_loop_hits_every_iteration() {
+    let mut gba = Gba::new(rom(&[MOV_R0_1, B_SELF]));
+    gba.add_breakpoint(CARTRIDGE_ENTRY + 4);
+    assert_eq!(gba.run(100), Stop::Breakpoint(CARTRIDGE_ENTRY + 4));
+    assert_eq!(gba.run(100), Stop::Breakpoint(CARTRIDGE_ENTRY + 4), "one step round the loop, then stops again");
+    gba.remove_breakpoint(CARTRIDGE_ENTRY + 4);
+    assert_eq!(gba.run(100), Stop::StepLimit);
+}
+
+/// `run_frame` is for frontends: it runs through breakpoints to the frame's end.
+#[test]
+fn run_frame_runs_through_breakpoints() {
+    let mut gba = Gba::new(rom(&[B_SELF]));
+    gba.add_breakpoint(CARTRIDGE_ENTRY);
+    gba.run_frame();
+    assert!((160 * LINE..160 * LINE + 20).contains(&gba.cycles()));
 }
