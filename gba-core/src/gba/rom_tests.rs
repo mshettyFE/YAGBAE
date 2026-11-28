@@ -4,11 +4,24 @@
 //!
 //! The first check of the CPU against real hardware rather than the ARM manual. The
 //! "unverified" list in `design/cpu_execute.md` is what to suspect first when one fails.
+//!
+//! On failure the message carries the timeline's last entries (CPU steps, IO accesses, events),
+//! so the path to the failure is in the test output.
 
 use super::*;
+use crate::trace::TimelineCapacity;
 
 /// Long enough for every test, the VBlank wait and the printing, with plenty to spare.
 const FRAMES: u32 = 10;
+
+/// What a failure dump shows: the last stretch of code, and the device activity around it.
+const DUMP: TimelineCapacity = TimelineCapacity { events: 16, io: 32, steps: 48 };
+
+/// Where an SWI and an IRQ jump: into the BIOS, which isn't there. A failing ROM prints its
+/// result through a BIOS call, so the harness stops at these, before running into empty memory,
+/// and the dump ends with the call.
+const SWI_VECTOR: u32 = 0x08;
+const IRQ_VECTOR: u32 = 0x18;
 
 struct TestRom {
     name: &'static str,
@@ -59,25 +72,56 @@ const THUMB: TestRom = TestRom {
     groups: &[(1, "logical"), (50, "shifts"), (100, "arithmetic"), (150, "branches"), (200, "memory")],
 };
 
-/// Run `rom` and panic with the failing test (number and group) unless it passes.
+/// Run `rom` and panic with the failure, and the trace leading to it, unless it passes.
 fn run(rom: &TestRom) {
-    let mut gba = Gba::new(rom.image.to_vec());
-    for _ in 0..FRAMES {
-        gba.run_frame();
+    if let Err(failure) = check(rom) {
+        panic!("{failure}");
     }
+}
 
-    // A failure is reported first: printing the number calls a BIOS routine (`swi`), which
-    // without a BIOS never returns, but the result register keeps the number.
+/// Run `rom`: `Ok` if it passed; otherwise what failed, followed by a dump of the timeline.
+fn check(rom: &TestRom) -> Result<(), String> {
+    let mut gba = Gba::new(rom.image.to_vec());
+    gba.enable_timeline(DUMP);
+    gba.add_breakpoint(SWI_VECTOR);
+    gba.add_breakpoint(IRQ_VECTOR);
+    let mut bios_call = None;
+    let mut frames = 0;
+    while frames < FRAMES && bios_call.is_none() {
+        match gba.run(u64::MAX) {
+            Stop::FrameDone => frames += 1,
+            Stop::Breakpoint(vector) => bios_call = Some(vector),
+            Stop::StepLimit => unreachable!("no step limit given"),
+        }
+    }
+    // The result register holds the failing test's number (it's set before the ROM calls the
+    // BIOS to print it), or 0.
     let result = gba.cpu_state().registers[rom.result];
     if result != 0 {
-        panic!("{}: failed test {result} ({})", rom.name, rom.group_of(result));
+        return fail(rom, &gba, format!("failed test {result} ({})", rom.group_of(result)));
     }
-
+    if let Some(vector) = bios_call {
+        return fail(rom, &gba, format!("result 0, but jumped to BIOS vector {vector:#04x} (no BIOS loaded)"));
+    }
     // A pass must have finished: spinning in the final branch-to-self, so PC no longer moves.
     // Otherwise the 0 just means it never got as far as a failing test.
     let pc = gba.cpu_state().registers[15];
-    gba.step();
-    assert_eq!(gba.cpu_state().registers[15], pc, "{}: not in its final idle loop after {FRAMES} frames (PC {pc:#010x})", rom.name);
+    gba.run(1);
+    if gba.cpu_state().registers[15] != pc {
+        return fail(rom, &gba, format!("not in its final idle loop after {FRAMES} frames (PC {pc:#010x})"));
+    }
+    Ok(())
+}
+
+/// A failure: the ROM, what went wrong, then the timeline.
+fn fail(rom: &TestRom, gba: &Gba, what: String) -> Result<(), String> {
+    Err(format!("{}: {what}\n{}", rom.name, dump(gba)))
+}
+
+/// The timeline, one entry per line, oldest first.
+fn dump(gba: &Gba) -> String {
+    let lines: Vec<String> = gba.timeline().iter().map(|entry| entry.to_string()).collect();
+    format!("timeline, oldest first ({} entries):\n{}", lines.len(), lines.join("\n"))
 }
 
 /// Not under `strict`: tests 234 and 235 deliberately run a compare with Rd = PC, which is
@@ -94,3 +138,17 @@ fn thumb_rom_passes() {
     run(&THUMB);
 }
 
+/// A failure's message carries the trace up to the BIOS call: checked with a tiny ROM that
+/// "fails" test 5 the way the real ones do (result register set, then an SWI).
+#[test]
+fn a_failure_dumps_the_path_to_it() {
+    const MOV_R12_5: u32 = 0xE3A0_C005; // mov r12, #5
+    const SWI_0: u32 = 0xEF00_0000; // swi #0
+    let image: Vec<u8> = [MOV_R12_5, SWI_0].iter().flat_map(|op| op.to_le_bytes()).collect();
+    let rom = TestRom { name: "tiny", image: image.leak(), result: 12, groups: &[(1, "tiny tests")] };
+    let failure = check(&rom).expect_err("result register is 5");
+    assert!(failure.starts_with("tiny: failed test 5 (tiny tests)\n"), "{failure}");
+    let last_lines: Vec<&str> = failure.lines().rev().take(2).collect();
+    assert!(last_lines[1].contains("cpu arm   0x08000000  e3a0c005"), "{failure}");
+    assert!(last_lines[0].contains("cpu arm   0x08000004  ef000000"), "the SWI, last: {failure}");
+}
