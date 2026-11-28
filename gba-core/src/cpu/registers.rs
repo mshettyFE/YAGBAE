@@ -49,6 +49,19 @@ impl Mode {
         }
     }
 
+    /// The usual three-letter name: `usr`, `fiq`, `irq`, `svc`, `abt`, `und`, `sys`.
+    pub const fn abbreviation(self) -> &'static str {
+        match self {
+            Mode::User => "usr",
+            Mode::Fiq => "fiq",
+            Mode::Irq => "irq",
+            Mode::Supervisor => "svc",
+            Mode::Abort => "abt",
+            Mode::Undefined => "und",
+            Mode::System => "sys",
+        }
+    }
+
     /// The M[4:0] encoding of this mode, for writing into the CPSR/SPSR.
     pub const fn bits(self) -> u32 {
         match self {
