@@ -14,6 +14,7 @@ use super::interrupts::{IE, IF, IME};
 use super::ppu::{DISPSTAT, VCOUNT};
 use super::waitstates::WAITCNT;
 use super::{Hardware, Size, Width};
+use crate::bits::merge_bits;
 
 /// Which bytes of a 16-bit register a write touches. Every register's `write` takes one.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -35,15 +36,14 @@ impl ByteMask {
 
     /// A register's new value after this write: `value` over `old` in the bytes the mask
     /// selects, `old` in the rest.
-    pub(crate) const fn merge(self, old: u16, value: u16) -> u16 {
+    pub(crate) fn merge(self, old: u16, value: u16) -> u16 {
         self.merge_writable(old, value, 0xFFFF)
     }
 
     /// As `merge`, for a register where only the `writable` bits can change: the rest keep
     /// `old`, whatever the mask.
-    pub(crate) const fn merge_writable(self, old: u16, value: u16, writable: u16) -> u16 {
-        let bits = self.bits() & writable;
-        (old & !bits) | (value & bits)
+    pub(crate) fn merge_writable(self, old: u16, value: u16, writable: u16) -> u16 {
+        merge_bits(old, value, self.bits() & writable)
     }
 }
 

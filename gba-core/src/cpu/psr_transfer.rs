@@ -11,6 +11,7 @@
 //! Neither instruction touches memory; both take just the fetch (1S).
 
 use super::instruction::{Mrs, Msr, MsrOperand, PsrKind};
+use crate::bits::merge_bits;
 use super::psr::Psr;
 use super::registers::{Mode, RegisterAccess};
 use super::shifter::rotated_immediate;
@@ -47,7 +48,7 @@ impl CPU {
                     mask &= 0xFF00_0000; // User mode can only write the flags
                 }
                 let old = self.registers.cpsr();
-                let mut new = merge(old, value, mask);
+                let mut new = merge_bits(old, value, mask);
                 if (new ^ old) & T_BIT != 0 {
                     unpredictable::msr_changes_thumb_bit();
                     new = (new & !T_BIT) | (old & T_BIT);
@@ -56,7 +57,7 @@ impl CPU {
             }
             PsrKind::Spsr => {
                 let old = self.registers.spsr(mode);
-                self.registers.set_spsr(mode, merge(old, value, mask));
+                self.registers.set_spsr(mode, merge_bits(old, value, mask));
             }
         }
     }
@@ -65,11 +66,6 @@ impl CPU {
 /// The 4-bit field mask (f, s, x, c from high to low) as a mask over the PSR's bytes.
 fn byte_mask(field_mask: u8) -> u32 {
     (0..4).filter(|&byte| field_mask & (1 << byte) != 0).map(|byte| 0xFF << (8 * byte)).fold(0, |a, b| a | b)
-}
-
-/// `old` with the bits selected by `mask` replaced from `value`.
-fn merge(old: u32, value: u32, mask: u32) -> u32 {
-    (old & !mask) | (value & mask)
 }
 
 #[cfg(test)]
