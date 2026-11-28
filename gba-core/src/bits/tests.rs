@@ -46,3 +46,30 @@ fn repeats_narrow_values() {
     assert_eq!(repeat_byte(0xAB) as u16, 0xABAB, "truncated: a halfword's worth");
     assert_eq!(repeat_half(0x1234), 0x1234_1234);
 }
+
+/// Each width takes the lane its address selects; narrower reads ignore the bits below their
+/// alignment.
+#[test]
+fn lanes_by_address_and_width() {
+    let value: u32 = 0x1234_5678;
+    assert_eq!([0, 1, 2, 3].map(|a| lane::<u8, _>(value, a)), [0x78, 0x56, 0x34, 0x12]);
+    assert_eq!([0, 1, 2, 3].map(|a| lane::<u16, _>(value, a)), [0x5678, 0x5678, 0x1234, 0x1234]);
+    assert_eq!(lane::<u32, _>(value, 3), value);
+}
+
+/// A narrower value masks the address itself: the full address is passed, and only the bits
+/// inside the value count.
+#[test]
+fn lanes_of_narrower_values() {
+    let half: u16 = 0xABCD;
+    assert_eq!([0, 1, 2, 3].map(|a| lane::<u8, _>(half, a)), [0xCD, 0xAB, 0xCD, 0xAB]);
+    assert_eq!(lane::<u16, _>(half, 3), half);
+    assert_eq!(lane::<u8, _>(0x42u8, 3), 0x42);
+}
+
+#[test]
+#[should_panic(expected = "a Half lane of a Byte")]
+#[cfg(debug_assertions)]
+fn a_lane_wider_than_its_value_is_a_bug() {
+    let _: u16 = lane(0x42u8, 0);
+}

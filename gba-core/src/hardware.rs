@@ -22,7 +22,7 @@ use ppu::Ppu;
 use bus_latch::BusLatches;
 use scheduler::{Event, Scheduler};
 use waitstates::WaitStates;
-use crate::bits::{bits, repeat_byte};
+use crate::bits::{bits, lane, repeat_byte};
 
 const KB: u32 = 1024;
 const MB: u32 = 1024 * KB;
@@ -248,10 +248,7 @@ impl Hardware {
             Target::Oam if T::SIZE == Size::Byte => {}
             Target::Oam => store(&mut self.oam, offset, data),
             // 8-bit bus: wider writes store the byte lane the address selects. Unverified.
-            Target::Save => {
-                let lane = addr & (T::SIZE.bytes() - 1);
-                self.save[m.offset(addr) as usize] = (data.to_u32() >> (8 * lane)) as u8;
-            }
+            Target::Save => self.save[m.offset(addr) as usize] = lane(data, addr),
         }
     }
 
@@ -262,10 +259,10 @@ impl Hardware {
             return load(&self.rom, offset);
         }
         let half = |offset: u32| bits(offset, 16, 1);
-        T::from_u32(match T::SIZE {
-            Size::Word => half(offset) | half(offset + 2) << 16,
-            Size::Half | Size::Byte => half(offset) >> (8 * (offset & 1)),
-        })
+        match T::SIZE {
+            Size::Word => T::from_u32(half(offset) | half(offset + 2) << 16),
+            Size::Half | Size::Byte => lane(half(offset) as u16, offset),
+        }
     }
 
     /// Device snapshots (see `state`).
@@ -481,7 +478,7 @@ fn load<T: Width>(memory: &[u8], offset: u32) -> T {
 fn store<T: Width>(memory: &mut [u8], offset: u32, data: T) {
     let bytes = &mut memory[offset as usize..][..T::SIZE.bytes() as usize];
     for (i, b) in bytes.iter_mut().enumerate() {
-        *b = (data.to_u32() >> (8 * i)) as u8;
+        *b = lane(data, i as u32);
     }
 }
 

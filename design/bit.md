@@ -43,15 +43,17 @@ A byte or halfword copied into every lane; was a magic multiplier at each site.
 - `hardware.rs`: `repeat_byte(..)`, the save memory's 8-bit bus (the byte in every lane).
 - `hardware.rs`: `repeat_byte(..) as u16`, a byte write to palette / VRAM (both bytes).
 
-## Byte lanes
+## Byte lanes (done: `bits::lane`)
 
-The part of a wider value an address selects: shift right by `8 * (addr & (size - 1))`.
+The part of a value an address selects, little-endian: `lane::<N, C>(value, addr)` takes the
+`N`-sized lane of a `C`-sized `value` at `addr`, forced down to `N`'s alignment. `C` is the
+value's own type, so `lane` masks the address to the bits inside it; callers pass the full
+address.
 
-- `bus_latch.rs:78`: `lanes`, generic over the read width (open bus, BIOS latch).
-- `io.rs:81`: a byte read out of a halfword register.
-- `hardware.rs:257`: the byte lane a wide write to save memory stores.
-- `hardware.rs:271`: a byte of the ROM's out-of-bounds halfword.
-- `hardware.rs:488`: the little-endian store loop, byte `i` of the value.
+- `bus_latch.rs`: open bus and the BIOS latch (was its private `lanes`).
+- `io.rs`: a byte read of a halfword register, `lane::<u8, _>(half, offset)`.
+- `hardware.rs`: the byte a wide write to save memory stores; the byte of the ROM's
+  out-of-bounds halfword; byte `i` in the little-endian store loop.
 
 ## Alignment
 

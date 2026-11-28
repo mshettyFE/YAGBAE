@@ -10,7 +10,7 @@
 //! access is a fetch or a protected read; the rules for what's latched are here.
 
 use super::memory_map::{Mapping, Target};
-use crate::bits::repeat_half;
+use crate::bits::{lane, repeat_half};
 use crate::bus::{Size, Width};
 
 /// The BIOS latch as the real BIOS leaves it when it jumps to the cartridge: the opcode at
@@ -68,19 +68,12 @@ impl BusLatches {
 
     /// What a read of unmapped memory at `addr` returns.
     pub fn open_bus<T: Width>(&self, addr: u32) -> T {
-        lanes(self.open_bus, addr)
+        lane(self.open_bus, addr)
     }
 
     /// What a data read of the BIOS at `addr` returns, given the `value` stored there: the
     /// value while the CPU runs the BIOS, the BIOS latch otherwise.
     pub fn bios_read<T: Width>(&self, addr: u32, value: T) -> T {
-        if self.in_bios { value } else { lanes(self.bios, addr) }
+        if self.in_bios { value } else { lane(self.bios, addr) }
     }
-}
-
-/// The byte lanes of a 32-bit `latch` that a read of `T` at `addr` selects: a byte at
-/// `addr & 3`, a halfword at `addr & 2`, the word.
-fn lanes<T: Width>(latch: u32, addr: u32) -> T {
-    let lane = addr & 3 & !(T::SIZE.bytes() - 1);
-    T::from_u32(latch >> (8 * lane))
 }

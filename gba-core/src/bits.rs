@@ -5,6 +5,8 @@
 
 use std::ops::{BitAnd, BitOr, Not};
 
+use crate::bus::Width;
+
 /// `value` written over `old` in the 1 bits of `bits`, `old` kept in the rest: read, mask,
 /// modify, write back. What every partial register write comes down to: byte writes to IO
 /// registers (`ByteMask`), halves of the DMA address registers, `msr`'s PSR fields.
@@ -101,6 +103,41 @@ pub(crate) const fn repeat_byte(byte: u8) -> u32 {
 /// both halves.
 pub(crate) const fn repeat_half(half: u16) -> u32 {
     half as u32 * 0x0001_0001
+}
+
+// overly verbose comment b/c *lane* terminology is kind of uncommon and confusing.
+/// The byte, halfword or word that a read of width `N` at `addr` gets out
+/// of `value` of width `C`.
+///
+/// A 32-bit value is four bytes, stored little-endian: byte 0 is bits 0–7, byte 1 is bits
+/// 8–15, and so on. The common terminology for this address offset is a *lane*.
+///
+/// addr & 3 gives the lane number for a byte, addr &2 for a halfword, and just addr for a word.
+///
+/// To read lane `n`, shift the value right by `8 * n` bits, then keeps as many bytes as `N` has:
+///
+/// ```text
+///   let value: u32 = 0x1234_5678;
+///
+///   lane::<u8, _>(value, 1)    >> 8   = 0x0012_3456   keep 1 byte    0x56
+///   lane::<u16, _>(value, 2)   >> 16  = 0x0000_1234   keep 2 bytes   0x1234
+///   lane::<u16, _>(value, 3)   aligned down to 2, as above           0x1234
+///   lane::<u32, _>(value, 1)   aligned down to 0: the whole word     0x1234_5678
+///
+///   let half: u16 = 0xABCD;
+///
+///   lane::<u8, _>(half, 3)     3 & 1 = 1 inside a halfword: >> 8     0xAB
+/// ```
+///
+/// The `_` is `value`'s own type (`C`), which Rust infers from the argument.
+///
+/// `value` is a `C`, so it can be narrower than a word (a halfword register, say). Only the
+/// address bits inside it count: for a halfword, `addr & 1` picks the byte. Pass the full
+/// address; `lane` does the masking.
+pub(crate) fn lane<N: Width, C: Width>(value: C, addr: u32) -> N {
+    debug_assert!(N::SIZE <= C::SIZE, "a {:?} lane of a {:?}", N::SIZE, C::SIZE);
+    let lane = addr & (C::SIZE.bytes() - 1) & !(N::SIZE.bytes() - 1);
+    N::from_u32(value.to_u32() >> (8 * lane))
 }
 
 #[cfg(test)]

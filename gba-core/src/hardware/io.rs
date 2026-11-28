@@ -14,7 +14,7 @@ use super::interrupts::{IE, IF, IME};
 use super::ppu::{DISPSTAT, VCOUNT};
 use super::waitstates::WAITCNT;
 use super::{Hardware, Size, Width};
-use crate::bits::merge_bits;
+use crate::bits::{lane, merge_bits};
 
 /// Which bytes of a 16-bit register a write touches. Every register's `write` takes one.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -75,7 +75,7 @@ impl Hardware {
     /// Read the IO block at `offset`, which is aligned to `T`'s size. No side effects.
     pub(super) fn io_read<T: Width>(&self, offset: u32) -> T {
         T::from_u32(match T::SIZE {
-            Size::Byte => (self.io_read16(offset & !1) >> (8 * (offset & 1))) as u32,
+            Size::Byte => lane::<u8, _>(self.io_read16(offset & !1), offset) as u32,
             Size::Half => self.io_read16(offset) as u32,
             Size::Word => self.io_read16(offset) as u32 | (self.io_read16(offset + 2) as u32) << 16,
         })
