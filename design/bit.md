@@ -88,13 +88,18 @@ The positions of a mask's set bits, lowest first; visits only the set bits
 - `psr.rs:91`: packing the CPSR's flags.
 - `ppu.rs:100`: packing `DISPSTAT`'s flags.
 
-## Rotation
+## Rotation (done: `RotatedImmediate::rotated`, `transfer::rotate_misaligned`)
 
-- `shifter.rs:44` and `disassembler.rs:217`: the rotated immediate,
-  `value.rotate_right(2 * rotate)`, computed twice (a `RotatedImmediate::value()` would do).
-- `transfer.rs:42`, `:67`, `:97`: a misaligned load's value, `rotate_right(8 * (addr & 3))`
-  (or `& 1` for halfwords).
-- `shifter.rs:77`: `ROR` by register.
+`rotate_right` is std; what was duplicated is what the rotation means. Both are CPU behaviour,
+so they live with the CPU, not in `bits.rs`.
+
+- `instruction.rs`: `RotatedImmediate::rotated()`, `value` rotated right by `2 * rotate`.
+  Used by the shifter (`shifter.rs`, with its carry-out), the disassembler and its round-trip
+  tests. The disassembler's own copy (`rotated`) is gone.
+- `transfer.rs`: `rotate_misaligned(value, addr)`, a misaligned load's result: the aligned
+  word (or halfword) rotated right by 8 per byte of misalignment. Generic over the loaded
+  width, so `LDR`, `LDRH` and `SWP` share it.
+- Left as is: `shifter.rs`'s `ROR` (a shift type, not a duplicate).
 
 ## The sign bit
 

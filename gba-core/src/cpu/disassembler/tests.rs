@@ -374,7 +374,7 @@ fn normalized_thumb(opcode: u16) -> ThumbInstruction {
 /// should-be-zero fields given only as comments (compares' Rd, MOV/MVN's and MUL's Rn), and the
 /// W bit of post-indexed halfword transfers (also only a comment).
 fn normalized(opcode: u32) -> ArmInstruction {
-    let canonical = |imm: RotatedImmediate| encodable(rotated(imm)).expect("came from a rotated immediate");
+    let canonical = |imm: RotatedImmediate| encodable(imm.rotated()).expect("came from a rotated immediate");
     let mut instruction = decode_arm(opcode);
     match &mut instruction {
         ArmInstruction::DataProcessing(_, i) => {
@@ -384,7 +384,7 @@ fn normalized(opcode: u32) -> ArmInstruction {
                 // `sub rd, pc, #-x` instead: the same value modulo 2^32, and without S no flags
                 // to tell them apart. So such an ADD compares as that SUB.
                 if i.op == AluOp::Add && i.rn == Reg::PC && !i.set_flags {
-                    if let Some(negated) = encodable(rotated(*imm).wrapping_neg()) {
+                    if let Some(negated) = encodable(imm.rotated().wrapping_neg()) {
                         i.op = AluOp::Sub;
                         *imm = negated;
                     }

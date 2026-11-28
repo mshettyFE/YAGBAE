@@ -31,7 +31,7 @@ fn arm_text(address: u32, opcode: u32) -> String {
         A::Mrs(_, i) => format!("mrs{c} {}, {}", i.rd.name(), i.psr.name()),
         A::Msr(_, i) => {
             let operand = match i.operand {
-                MsrOperand::Immediate(imm) => immediate(rotated(imm)),
+                MsrOperand::Immediate(imm) => immediate(imm.rotated()),
                 MsrOperand::Register(rm) => rm.name().to_string(),
             };
             format!("msr{c} {}_{}, {operand}", i.psr.name(), msr_fields(i.field_mask))
@@ -112,7 +112,7 @@ fn data_processing(i: DataProcessing, c: &str) -> String {
     use AluOp::*;
     let name = i.op.name();
     let operand2 = match i.operand2 {
-        ShifterOperand::Immediate(imm) => immediate(rotated(imm)),
+        ShifterOperand::Immediate(imm) => immediate(imm.rotated()),
         ShifterOperand::Register { rm, shift, amount: ShiftAmount::Immediate(n) } => shifted_by_immediate(rm, shift, n),
         ShifterOperand::Register { rm, shift, amount: ShiftAmount::Register(rs) } => format!("{}, {} {}", rm.name(), shift.name(), rs.name()),
     };
@@ -212,10 +212,6 @@ fn pc_relative(address: u32, rn: Reg, indexing: Indexing, offset: &Offset) -> St
 /// MSR's field mask (f, s, x, c from bit 3 down) as the suffix after `cpsr_` / `spsr_`.
 fn msr_fields(mask: u8) -> String {
     [(8, 'f'), (4, 's'), (2, 'x'), (1, 'c')].into_iter().filter(|&(bit, _)| mask & bit != 0).map(|(_, name)| name).collect()
-}
-
-fn rotated(imm: RotatedImmediate) -> u32 {
-    (imm.value as u32).rotate_right(2 * imm.rotate as u32)
 }
 
 // ---------------------------------------------------------------------------------------------

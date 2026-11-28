@@ -99,6 +99,16 @@ pub struct RotatedImmediate {
     pub rotate: u8,
 }
 
+impl RotatedImmediate {
+    /// `value` rotated right by `2 * rotate`.
+    pub const fn rotated(self) -> u32 {
+        // `rotate_right` reduces modulo 32, so an out-of-range field would rotate wrongly
+        // instead of failing.
+        debug_assert!(self.rotate < 16, "rotate is a 4-bit field");
+        (self.value as u32).rotate_right(2 * self.rotate as u32)
+    }
+}
+
 /// Second operand of a data-processing instruction (or of MSR).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ShifterOperand {

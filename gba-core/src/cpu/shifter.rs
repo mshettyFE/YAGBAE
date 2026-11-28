@@ -41,7 +41,7 @@ pub fn shift_by_register(shift: ShiftType, value: u32, amount: u8, carry_in: boo
 /// `#imm`: the 8-bit value rotated right by `2 * rotate`. Rotation 0 leaves the carry alone;
 /// otherwise the carry-out is bit 31 of the result.
 pub fn rotated_immediate(imm: RotatedImmediate, carry_in: bool) -> Shifted {
-    let value = (imm.value as u32).rotate_right(2 * imm.rotate as u32);
+    let value = imm.rotated();
     let carry = if imm.rotate == 0 { carry_in } else { value >> 31 != 0 };
     Shifted { value, carry }
 }

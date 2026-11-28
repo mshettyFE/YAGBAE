@@ -20,7 +20,7 @@ use super::registers::Reg;
 use super::shifter::shift_by_immediate;
 use super::unpredictable;
 use super::CPU;
-use crate::bus::{Access, Bus};
+use crate::bus::{Access, Bus, Size, Width};
 
 impl CPU {
     pub(super) fn execute_single_transfer<B: Bus>(&mut self, bus: &mut B, instruction: SingleTransfer) {
@@ -39,7 +39,7 @@ impl CPU {
             let value = if byte {
                 bus.read8(addr, Access::NonSeq).value as u32
             } else {
-                bus.read32(addr, Access::NonSeq).value.rotate_right(8 * (addr & 3))
+                rotate_misaligned(bus.read32(addr, Access::NonSeq).value, addr)
             };
             self.finish_load(bus, rn, writeback, rd, value);
         } else {
@@ -64,7 +64,7 @@ impl CPU {
         if load {
             let value = match kind {
                 HalfwordKind::UnsignedHalfword => {
-                    (bus.read16(addr, Access::NonSeq).value as u32).rotate_right(8 * (addr & 1))
+                    rotate_misaligned(bus.read16(addr, Access::NonSeq).value, addr)
                 }
                 HalfwordKind::SignedByte => bus.read8(addr, Access::NonSeq).value as i8 as i32 as u32,
                 HalfwordKind::SignedHalfword if addr & 1 != 0 => {
@@ -94,7 +94,7 @@ impl CPU {
             bus.write8(addr, source as u8, Access::NonSeq);
             old
         } else {
-            let old = bus.read32(addr, Access::NonSeq).value.rotate_right(8 * (addr & 3));
+            let old = rotate_misaligned(bus.read32(addr, Access::NonSeq).value, addr);
             bus.write32(addr, source, Access::NonSeq);
             old
         };
@@ -140,6 +140,17 @@ impl CPU {
         }
     }
 
+}
+
+/// A misaligned load's result, as the ARM7TDMI gives it: the bus returns the aligned `value`
+/// (a word, or a halfword widened to 32 bits), and the CPU rotates it right by 8 bits for each
+/// byte `addr` is past alignment, so the addressed byte ends up in bits 0–7. A word at `+ 3`
+/// rotates by 24; a halfword at `+ 1` by 8 (the other byte lands in bits 24–31).
+fn rotate_misaligned<T: Width>(value: T, addr: u32) -> u32 {
+    // Only halfword and word loads rotate: a byte can't be misaligned.
+    debug_assert!(T::SIZE != Size::Byte, "byte loads never rotate");
+    let misalignment = addr & (T::SIZE.bytes() - 1);
+    value.to_u32().rotate_right(8 * misalignment)
 }
 
 #[cfg(test)]
