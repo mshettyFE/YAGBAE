@@ -85,7 +85,8 @@ well inside `psr.rs`; exported ones would be clearer as `THUMB` or `T_BIT: Field
 
 `IE` / `IF` bits come from the `Interrupt` enum (`irq.bit()`): the position belongs to an enum
 variant, not a named constant. `IME` is bit 0, checked against the byte mask. `Field` adds
-nothing; left as they are.
+nothing. They're sets rather than layouts, so they got a set type instead: `InterruptSet`
+(`interrupts.rs`, see `interrupts.md`).
 
 ### 5. Test-only copies can't share private fields
 

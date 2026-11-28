@@ -122,3 +122,27 @@ fn state_snapshot() {
     assert_eq!((s.enable, s.requested, s.master_enable), (0x1101, 0x1003, true));
     assert_eq!(s.pending, [Interrupt::VBlank, Interrupt::Keypad], "in bit order");
 }
+
+/// A set lists its sources in bit order, skipping the bits no source has (14–15), and keeps
+/// those bits through `bits` all the same.
+#[test]
+fn a_set_iterates_its_sources_and_keeps_raw_bits() {
+    let set = InterruptSet::from_bits(Interrupt::Dma0.bit() | Interrupt::VBlank.bit() | 0xC000);
+    assert_eq!(set.iter().collect::<Vec<_>>(), [Interrupt::VBlank, Interrupt::Dma0]);
+    assert_eq!(set.bits(), 0xC101, "bits 14–15 kept");
+    assert!(set.contains(Interrupt::Dma0) && !set.contains(Interrupt::HBlank));
+    assert!(InterruptSet::default().is_empty());
+}
+
+/// Acknowledging removes exactly the sources written; inserting is idempotent.
+#[test]
+fn a_set_inserts_and_removes() {
+    let mut set = InterruptSet::default();
+    set.insert(Interrupt::HBlank);
+    set.insert(Interrupt::HBlank);
+    set.insert(Interrupt::Timer2);
+    set.remove_all(InterruptSet::from_bits(Interrupt::HBlank.bit() | Interrupt::Keypad.bit()));
+    assert_eq!(set.iter().collect::<Vec<_>>(), [Interrupt::Timer2]);
+    let enabled = InterruptSet::from_bits(Interrupt::Timer2.bit() | Interrupt::Serial.bit());
+    assert_eq!(set.intersection(enabled).iter().collect::<Vec<_>>(), [Interrupt::Timer2]);
+}

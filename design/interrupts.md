@@ -34,7 +34,7 @@ Scheduler  ──when──▶  Device  ──request(irq)──▶  Interrupts 
 
 ```rust
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct Interrupts { enable: u16, flags: u16, master: bool }
+pub struct Interrupts { enable: InterruptSet, flags: InterruptSet, master: bool }
 
 /// Discriminant = bit in IE / IF.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -42,8 +42,8 @@ pub enum Irq { VBlank = 0, HBlank, VCount, Timer0, Timer1, Timer2, Timer3,
                Serial, Dma0, Dma1, Dma2, Dma3, Keypad, GamePak }
 
 impl Interrupts {
-    pub fn request(&mut self, irq: Irq);      // IF |= bit
-    pub fn pending(&self) -> bool;            // IE & IF != 0
+    pub fn request(&mut self, irq: Irq);      // flags.insert(irq)
+    pub fn pending(&self) -> bool;            // enable ∩ flags non-empty
     pub fn irq_line(&self) -> bool;           // IME && pending()
     pub fn read(&self, offset: u32) -> u16;   // IE / IF / IME, for IO dispatch
     pub fn write(&mut self, offset: u32, value: u16, mask: ByteMask);
@@ -52,11 +52,17 @@ impl Interrupts {
 
 - **`Irq` discriminants are the bit numbers**, so `1 << irq as u16` is the bit and the enum
   can't drift from the register layout. 
+- **`IE` and `IF` are sets** of sources (`InterruptSet`, a `u16` in the registers' layout):
+  `insert` to request, `remove_all` to acknowledge, `intersection` for what's pending, `iter`
+  to list sources. Built from a raw value it keeps every bit, so `IE`'s bits 14–15 (no source;
+  hardware behaviour unverified) round-trip, while `iter` / `contains` only see sources. A
+  specific type for now; a generic `BitSet<E>` when a second set-shaped register (the keypad)
+  arrives.
 - **`pending()` and `irq_line()` are separate**: halt (later) wakes on `IE & IF` *regardless
   of `IME`*; the CPU's IRQ input also needs `IME`.
 - **Writes use the IO dispatch's byte mask** (`io_dispatch.md`):
-    - `IE`: `enable = (enable & !mask) | (value & mask)`, with `mask` = `ByteMask::bits()`.
-    - `IF`: `flags &= !(value & mask)`, so acknowledging clears only bits written as 1, and a
+    - `IE`: `mask.merge(enable, value)`, then back into a set.
+    - `IF`: `flags.remove_all(value & mask)`, so acknowledging clears only bits written as 1, and a
       byte write leaves the other byte's flags alone. Why the mask is passed in rather than
       read-modify-write.
     - `IME`: only bit 0 stored.
