@@ -68,6 +68,13 @@ pub(super) fn compare_with_pc_destination() {
     strict_violation!("compare with Rd = PC (unpredictable on ARMv4)");
 }
 
+/// An ARM instruction with condition NV (0b1111): reserved on ARMv4 (ARMv5 later reused the
+/// space for unconditional instructions). Treated as "never": the instruction does nothing, as
+/// the condition's name suggests (`Flags::satisfies` evaluates NV as false).
+pub(super) fn nv_condition(opcode: u32) {
+    strict_violation!("ARM opcode {opcode:#010x} with condition NV (reserved on ARMv4; unpredictable)");
+}
+
 /// A multiply, SWP or MRS with PC as a destination register. The value is written to PC and
 /// the write treated as a branch (the pipeline is refilled), so the CPU stays consistent.
 pub(super) fn pc_as_destination() {

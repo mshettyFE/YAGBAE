@@ -27,7 +27,7 @@ mod unpredictable;
 use crate::bus::{Bus, Access};
 use decoder::decode_arm;
 use exception::Exception;
-use instruction::ArmInstruction;
+use instruction::{ArmInstruction, Condition};
 use psr::Psr;
 use registers::{Mode, Reg, RegisterAccess, RegisterFile};
 
@@ -141,6 +141,9 @@ impl CPU {
             return;
         }
         let instruction = decode_arm(opcode);
+        if instruction.cond() == Condition::Nv {
+            unpredictable::nv_condition(opcode);
+        }
         // A failing condition does nothing beyond the fetch `step` already made.
         if !self.status_register().flags.satisfies(instruction.cond()) {
             return;
@@ -459,5 +462,31 @@ use crate::bus::Size;
                 fetch_read(12, Size::Word, Access::Seq, nop()),
             ]
         );
+    }
+
+    /// Condition NV is treated as "never": the instruction does nothing, and PC advances as for
+    /// any failed condition. (Unpredictable on ARMv4, so it panics under `strict`.)
+    #[cfg(not(feature = "strict"))]
+    #[test]
+    fn nv_condition_never_executes() {
+        const MOVNV_R0_1: u32 = 0xF3A0_0001; // mov r0, #1, with condition NV
+        let mut bus = TestBus::new(0x1000);
+        bus.load_arm(0, &[MOVNV_R0_1, nop(), nop()]);
+        let mut cpu = CPU::default();
+        cpu.reset(&mut bus);
+        cpu.step(&mut bus, false);
+        assert_eq!(cpu.read_reg(Reg::R0), 0, "didn't run");
+        assert_eq!(cpu.pc(), 12, "advanced past it");
+    }
+
+    #[cfg(feature = "strict")]
+    #[test]
+    #[should_panic(expected = "condition NV")]
+    fn nv_condition_is_flagged_under_strict() {
+        let mut bus = TestBus::new(0x1000);
+        bus.load_arm(0, &[0xF3A0_0001]);
+        let mut cpu = CPU::default();
+        cpu.reset(&mut bus);
+        cpu.step(&mut bus, false);
     }
 }

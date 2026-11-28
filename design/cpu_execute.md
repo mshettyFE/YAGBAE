@@ -72,6 +72,7 @@ each picks a deterministic behavior and panics under the `strict` feature.
 | MSR changing the T bit | T kept |
 | compare (TST/TEQ/CMP/CMN) with S and Rd = PC | CPSR = SPSR (mode, flags, T), no pipeline refill. A T change leaves execution incoherent, as on hardware; the burn-in ends a run there |
 | multiply, SWP or MRS with PC as a destination | value written to PC, treated as a branch |
+| ARM condition NV (`0b1111`; reserved on ARMv4, reused by ARMv5 for unconditional instructions) | treated as "never": the instruction does nothing |
 
 Not routed through `unpredictable.rs` but also unverified: BX to an ARM address with bit 1
 set (`flush_pipeline` aligns it down), and opcodes in the PSR-transfer / extension spaces that
