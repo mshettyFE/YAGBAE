@@ -316,16 +316,21 @@ fn normalized_thumb(opcode: u16) -> ThumbInstruction {
 /// should-be-zero fields given only as comments (compares' Rd, MOV/MVN's and MUL's Rn), and the
 /// W bit of post-indexed halfword transfers (also only a comment).
 fn normalized(opcode: u32) -> ArmInstruction {
-    let canonical = |imm: RotatedImmediate| {
-        let value = rotated(imm);
-        let rotate = (0..16).find(|r| value.rotate_left(2 * r) <= 0xFF).expect("came from a rotated immediate");
-        RotatedImmediate { value: value.rotate_left(2 * rotate) as u8, rotate: rotate as u8 }
-    };
+    let canonical = |imm: RotatedImmediate| encodable(rotated(imm)).expect("came from a rotated immediate");
     let mut instruction = decode_arm(opcode);
     match &mut instruction {
         ArmInstruction::DataProcessing(_, i) => {
             if let ShifterOperand::Immediate(imm) = &mut i.operand2 {
                 *imm = canonical(*imm);
+                // `as` treats `add rd, pc, #x` as an address calculation and, for large x, writes
+                // `sub rd, pc, #-x` instead: the same value modulo 2^32, and without S no flags
+                // to tell them apart. So such an ADD compares as that SUB.
+                if i.op == AluOp::Add && i.rn == Reg::PC && !i.set_flags {
+                    if let Some(negated) = encodable(rotated(*imm).wrapping_neg()) {
+                        i.op = AluOp::Sub;
+                        *imm = negated;
+                    }
+                }
             }
             match i.op {
                 AluOp::Tst | AluOp::Teq | AluOp::Cmp | AluOp::Cmn => i.rd = Reg::R0,
@@ -343,6 +348,35 @@ fn normalized(opcode: u32) -> ArmInstruction {
         _ => {}
     }
     instruction
+}
+
+/// `value` as a rotated immediate, at the smallest rotation (the one `as` picks), if it can be
+/// one.
+fn encodable(value: u32) -> Option<RotatedImmediate> {
+    let rotate = (0..16).find(|r| value.rotate_left(2 * r) <= 0xFF)?;
+    Some(RotatedImmediate { value: value.rotate_left(2 * rotate) as u8, rotate: rotate as u8 })
+}
+
+/// An `as` error message without its specifics (the quoted instruction, parenthesized values),
+/// so refusals for the same reason group together.
+fn refusal_reason(message: &str) -> String {
+    let message = message.split(['`', '\'']).next().unwrap_or(message);
+    let mut reason = String::new();
+    let mut depth = 0;
+    for c in message.chars() {
+        match c {
+            '(' => {
+                depth += 1;
+                if depth == 1 {
+                    reason.push_str("(...)");
+                }
+            }
+            ')' => depth -= 1,
+            _ if depth == 0 => reason.push(c),
+            _ => {}
+        }
+    }
+    reason.trim().trim_end_matches("--").trim().to_string()
 }
 
 /// Lines of a `.s` file before the instructions.
@@ -369,8 +403,7 @@ fn assemble(lines: &mut [String], thumb: bool, scratch: &str) -> (Vec<u8>, BTree
             let (location, message) = line.split_once(": Error: ").unwrap();
             let Some(number) = location.rsplit(':').next().and_then(|n| n.parse::<usize>().ok()) else { continue };
             let index = number - HEADER - 1;
-            // Without the quoted instruction, so the same reason groups together.
-            let reason: String = message.split(['`', '\'']).next().unwrap_or(message).trim().trim_end_matches("--").trim().to_string();
+            let reason = refusal_reason(message);
             refused.insert(index, reason);
             lines[index] = filler.to_string();
             found = true;
