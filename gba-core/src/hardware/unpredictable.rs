@@ -1,0 +1,12 @@
+//! Deterministic policies for hardware behavior (outside the CPU) that GBATEK leaves undefined
+//! or unknown. The hardware's counterpart of `cpu/unpredictable.rs`: with the `strict` feature,
+//! every case panics instead (`strict_violation!`, at the crate root).
+
+/// A DMA unit writing the DMA registers (`DMA_FIRST`–`DMA_LAST`), e.g. DMA3 copying over its
+/// own `CNT_H`. GBATEK doesn't say what happens; hardware may keep an internal running flag
+/// apart from the visible enable bit. The write happens as a CPU write would: a channel it
+/// disables stops after this unit, a preempted one is dropped (`design/dma.md`, "Stopping a
+/// channel").
+pub(super) fn dma_writes_dma_registers(channel: usize, addr: u32) {
+    strict_violation!("DMA{channel} writing the DMA registers at {addr:#010x} (unknown on hardware)");
+}

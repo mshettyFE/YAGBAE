@@ -9,6 +9,7 @@ mod io;
 mod memory_map;
 pub(crate) mod ppu;
 pub(crate) mod scheduler;
+mod unpredictable;
 mod waitstates;
 
 use crate::bus::{Access, Bus, Size, Timed, Width};

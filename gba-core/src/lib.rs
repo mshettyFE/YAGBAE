@@ -3,6 +3,20 @@
 pub const SCREEN_WIDTH: usize = 240;
 pub const SCREEN_HEIGHT: usize = 160;
 
+/// Panics when built with the `strict` feature; does nothing otherwise. For the cases real
+/// hardware leaves unpredictable or undocumented: the CPU's (`cpu/unpredictable.rs`) and the
+/// rest of the hardware's (`hardware/unpredictable.rs`). Defined here, before the modules, so
+/// it's in scope in all of them.
+/// `cfg!` (not `#[cfg]`) keeps the message arguments type-checked and "used" in both builds,
+/// so callers don't get unused-variable warnings without `strict`.
+macro_rules! strict_violation {
+    ($($arg:tt)*) => {
+        if cfg!(feature = "strict") {
+            panic!($($arg)*);
+        }
+    };
+}
+
 mod bits;
 mod bus;
 mod field;

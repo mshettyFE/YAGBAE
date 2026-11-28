@@ -2,21 +2,11 @@
 //!
 //! With the `strict` feature enabled, every case panics instead. That makes emulator bugs
 //! which accidentally trigger these paths fail loudly in tests, while normal builds keep
-//! running guest code that real hardware would also keep running.
+//! running guest code that real hardware would also keep running. (`strict_violation!` is
+//! defined at the crate root, shared with `hardware/unpredictable.rs`.)
 
 use super::instruction::HalfwordKind;
 use super::registers::Mode;
-
-/// Panics when built with the `strict` feature; does nothing otherwise.
-/// `cfg!` (not `#[cfg]`) keeps the message arguments type-checked and "used" in both builds,
-/// so callers don't get unused-variable warnings without `strict`.
-macro_rules! strict_violation {
-    ($($arg:tt)*) => {
-        if cfg!(feature = "strict") {
-            panic!($($arg)*);
-        }
-    };
-}
 
 /// Reading the SPSR in User/System mode, which have no SPSR. Returns 0.
 pub(super) fn spsr_read_without_spsr(mode: Mode) -> u32 {
