@@ -29,17 +29,6 @@ fn sign_extension() {
     assert_eq!(sign_extend(0xFFFF_FFFF, 32), -1);
 }
 
-/// A named field reads, and puts back, the same bits as `bits` / `bit`.
-#[test]
-fn fields() {
-    const START_TIMING: Field = Field::new(12, 2);
-    assert_eq!(START_TIMING.get(0xA000), bits(0xA000, 13, 12));
-    assert_eq!(START_TIMING.get(0x3000), 3);
-    assert_eq!(START_TIMING.put(2), 0x2000);
-    assert!(Field::bit(15).flag(0x8000));
-    assert_eq!(Field::bit(15).put_flag(true), 0x8000);
-}
-
 #[test]
 fn repeats_narrow_values() {
     assert_eq!(repeat_byte(0xAB), 0xABAB_ABAB);

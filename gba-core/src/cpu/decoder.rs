@@ -1,5 +1,5 @@
 //! Instruction decoding helpers: pattern matching and field decoding. The bit extraction they
-//! build on (`bit`, `bits`, `sign_extend`, `Field`) is in `crate::bits`.
+//! build on is in `crate::bits` (`bits`, `sign_extend`) and `crate::field` (`Field`).
 //!
 //! All helpers take the opcode as `u32`. THUMB opcodes (`u16`) are passed as `op as u32`;
 //!
@@ -17,7 +17,8 @@ use super::instruction::{
     ThumbAluOp, ThumbHiRegisterOp, ThumbImmediateOp, ThumbInstruction, ThumbSignedOp, TransferOffset, Undefined,
 };
 use super::registers::Reg;
-use crate::bits::{Field, bits, sign_extend};
+use crate::bits::{bits, sign_extend};
+use crate::field::Field;
 
 /// Whether the bits selected by `mask` equal `pattern`. 
 ///

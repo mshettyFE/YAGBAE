@@ -39,7 +39,7 @@ use super::io::ByteMask;
 use super::memory_map::{Mapping, RomWindow, Target};
 use crate::bus::{Access, Size};
 use crate::state::{RomWaits, WaitState};
-use crate::bits::Field;
+use crate::field::Field;
 
 /// IO offset of `WAITCNT`.
 pub const WAITCNT: u32 = 0x204;
@@ -55,7 +55,7 @@ const PREFETCH_ENABLE: u16 = 1 << 14;
 const NON_SEQUENTIAL: [u32; 4] = [4, 3, 2, 8];
 
 /// Bits 0–1: the save memory's wait states (a non-sequential field).
-const SRAM: Field = Field::new(0, 2);
+const SRAM: Field<u16> = Field::new(0, 2);
 
 /// The access-cost configuration: the `WAITCNT` register as written. Kept raw (not decoded)
 /// because games read it back to modify it, so bits that don't affect timing must survive;
@@ -110,7 +110,7 @@ impl WaitStates {
             Target::Bios | Target::Iwram | Target::Io | Target::Palette | Target::Vram | Target::Oam => 0,
             Target::Ewram => 2,
             Target::Rom { window } => self.rom(window, access),
-            Target::Save => NON_SEQUENTIAL[SRAM.get(self.register as u32) as usize],
+            Target::Save => NON_SEQUENTIAL[SRAM.get(self.register) as usize],
         }
     }
 
@@ -122,11 +122,10 @@ impl WaitStates {
             RomWindow::Ws1 => (Field::new(5, 2), Field::bit(7), 4),
             RomWindow::Ws2 => (Field::new(8, 2), Field::bit(10), 8),
         };
-        let register = self.register as u32;
         match access {
-            Access::NonSeq => NON_SEQUENTIAL[non_seq.get(register) as usize],
+            Access::NonSeq => NON_SEQUENTIAL[non_seq.get(self.register) as usize],
             Access::Seq => {
-                if seq.flag(register) { 1 } else { seq_slow }
+                if seq.flag(self.register) { 1 } else { seq_slow }
             }
         }
     }

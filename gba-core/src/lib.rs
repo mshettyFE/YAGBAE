@@ -5,6 +5,7 @@ pub const SCREEN_HEIGHT: usize = 160;
 
 mod bits;
 mod bus;
+mod field;
 mod cpu;
 mod gba;
 mod hardware;

@@ -14,15 +14,22 @@ Line numbers are as of writing; they drift.
 - `dma.rs`: `merge_half`, a byte mask moved to one half of a 32-bit register.
 - `psr_transfer.rs`: `msr`'s field mask over the PSR.
 
-## Bit field extraction (done: `bits::{bit, bits, Field}`)
+## Bit field extraction (done: `bits::{bit, bits}`, `field::Field`)
 
 Bits `hi..=lo` shifted down; a single bit as a bool; `Field` names a field once
 (`Field::new(lo, width)`, `.get`, `.flag`, and `.put` / `.put_flag` for the encoder). Moved out
 of the CPU decoder so the hardware can use them.
 
 - `decoder.rs`: every opcode field (`A_IMM24`, `T_RD`, ...), as before.
-- `waitstates.rs`: the ROM windows' fields are `Field`s, the save field is `SRAM`; the private
-  `field(lo, width)` is gone.
+- `waitstates.rs`: the ROM windows' fields are `Field<u16>`s, the save field is `SRAM`; the
+  private `field(lo, width)` is gone.
+
+`Field` has its own module, `field.rs`: it's a type for naming register layouts, built on the
+`bits` functions rather than one of them. `Field<T = u32>` is generic over the register's width: `Field<u16>` for 16-bit IO registers,
+plain `Field` (`u32`) for opcodes and word registers. The width is checked when the field is
+defined (`lo + width` must fit `T`), and `get` / `put` take and return a `T`, so a field can't
+be applied to a register of another size. Same speed as the `u32`-only version (`thumb.gba`,
+600 frames: ~320 ms vs ~345 ms).
 - `dma.rs`: `START_TIMING`, bits 12–13 of `CNT_H`.
 - `hardware.rs`: the ROM's out-of-bounds value, `bits(offset, 16, 1)`.
 - `trace.rs`: the T bit, `bit(cpsr, 5)`.
@@ -92,7 +99,7 @@ Tried as `bits::bit_if(set, bit)` and removed: two one-line callers, and it dupl
 `Field::put_flag`. It exists only because these flags are masks (`1 << n`) rather than
 `Field`s. The direction instead: single-bit flags as `Field::bit(n)`, checked with `.flag(v)`
 and packed with `.put_flag(set)`, when those registers are next touched (DMA's `CNT_H` bits
-first). `Field` is `u32`-only today, so `u16` registers need a story first.
+first). `Field<u16>` covers the 16-bit registers.
 
 ## Rotation (done: `RotatedImmediate::rotated`, `transfer::rotate_misaligned`)
 

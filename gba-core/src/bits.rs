@@ -46,53 +46,6 @@ pub(crate) const fn sign_extend(value: u32, width: u32) -> i32 {
     ((value << shift) as i32) >> shift
 }
 
-/// A bit field: `width` bits starting at bit `lo`, of an opcode or a register. Names a field
-/// once (`const START_TIMING: Field = Field::new(12, 2)`) instead of repeating its bits.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) struct Field {
-    lo: u32,
-    width: u32,
-}
-
-impl Field {
-    pub(crate) const fn new(lo: u32, width: u32) -> Field {
-        assert!(width >= 1 && lo + width <= 32);
-        Field { lo, width }
-    }
-
-    /// A single-bit field.
-    pub(crate) const fn bit(n: u32) -> Field {
-        Field::new(n, 1)
-    }
-
-    /// The field's value, shifted down to bit 0.
-    #[inline]
-    pub(crate) const fn get(self, value: u32) -> u32 {
-        bits(value, self.lo + self.width - 1, self.lo)
-    }
-
-    /// A single-bit field's value as a `bool`.
-    #[inline]
-    pub(crate) const fn flag(self, value: u32) -> bool {
-        debug_assert!(self.width == 1);
-        bit(value, self.lo)
-    }
-
-    /// `value` moved into the field's position, ready to be OR-ed into an opcode or register.
-    #[inline]
-    pub(crate) const fn put(self, value: u32) -> u32 {
-        debug_assert!(self.width == 32 || value < (1 << self.width), "value does not fit the field");
-        value << self.lo
-    }
-
-    /// `put` for a single-bit field.
-    #[inline]
-    pub(crate) const fn put_flag(self, set: bool) -> u32 {
-        debug_assert!(self.width == 1);
-        (set as u32) << self.lo
-    }
-}
-
 /// `byte` in every byte of a word (`0xAB` -> `0xABAB_ABAB`); truncate for a halfword. What an
 /// 8-bit bus shows on a wider read, or what a 16-bit bus does with a byte write.
 pub(crate) const fn repeat_byte(byte: u8) -> u32 {
