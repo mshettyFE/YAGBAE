@@ -26,6 +26,11 @@ pub enum Stop {
     StepLimit,
 }
 
+/// Cloning gives an independent copy of the whole machine (memory, devices, pending events,
+/// and the debugging state: breakpoints, timeline). Run either and the other is unaffected;
+/// run both the same way and they stay identical (see the fork test). The basis for save states
+/// and rewind later.
+#[derive(Clone)]
 pub struct Gba {
     cpu: CPU,
     hardware: Hardware,

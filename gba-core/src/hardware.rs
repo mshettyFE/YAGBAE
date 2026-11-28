@@ -40,6 +40,7 @@ const VRAM_OBJ_START: u32 = 0x1_0000;
 /// TODO: real open bus returns the last value the bus carried (usually the prefetched opcode).
 const OPEN_BUS: u32 = 0;
 
+#[derive(Clone)]
 pub(crate) struct Hardware {
     bios: Box<[u8]>,
     ewram: Box<[u8]>,

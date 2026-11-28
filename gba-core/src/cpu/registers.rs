@@ -106,7 +106,7 @@ impl Reg {
     }
 }
 
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub struct RegisterFile {
       base: [u32; 16],   // R0–R15 as seen by User/System
       fiq:  [u32; 7],    // R8_fiq–R14_fiq

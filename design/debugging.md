@@ -13,7 +13,7 @@ keeps internals from leaking out piecemeal.
 | 3 | Snapshots instead of leaked internals (`CpuState`, per-device views) | **done**: CPU, PPU, interrupts, wait states, scheduler |
 | 4 | Hot-path hooks that cost nothing when unused (watchpoints) | after 2 |
 | 5 | Tracing as a runtime feature (CPU steps, events, IO accesses, one merged timeline) | **done**; ROM harness dumps it on failure |
-| 6 | All state `Clone`, later serializable (save states, rewind) | mostly true already |
+| 6 | All state `Clone`, later serializable (save states, rewind) | **`Clone` done**, with a fork test; serialization later |
 | 7 | Disassembler (checked by reassembling with `as`) | **done**: in every CPU step of the timeline |
 
 ## What to see
@@ -284,6 +284,23 @@ with `CpuState` diffs answers "what did this change".
   Each step line includes its disassembly (item 7).
 - Planned: device tests (DMA, timers) print the timeline on failure.
 - Not done: marking where each ring's coverage starts in a dump (the caveat above).
+
+## 6. Clone
+
+`Gba` derives `Clone`, and so does everything in it: the CPU and register file, `Hardware` (its
+memories are boxed slices, its devices plain data), the scheduler's queue, and the debugging
+state (breakpoints, timeline). A clone is an independent copy of the whole machine.
+
+- **Fork test** (`gba/tests.rs`, `clone`): run `thumb.gba` partway, clone, run both the same
+  way, and compare everything observable after each stretch: CPU state, every device
+  snapshot, time, the timeline, and IWRAM / palette / VRAM / OAM read with `peek`. They must
+  stay identical. A determinism check too: nothing in a step may depend on anything but the
+  machine's own state. (`thumb.gba`, not `arm.gba`: the latter runs an unpredictable case on
+  purpose, which `strict` rejects.)
+- **Independence test**: poking, breakpointing and running the clone leaves the original
+  exactly as it was.
+- **Not yet**: serialization (save states to disk). Needs a format decision (`serde`, or a
+  hand-written one) and has no user yet. In-memory snapshots for rewind need only `Clone`.
 
 ## 7. Disassembler
 

@@ -241,3 +241,60 @@ mod timeline {
         assert!(gba.timeline().is_empty(), "and records nothing more");
     }
 }
+
+mod clone {
+    use super::*;
+    use crate::trace::TimelineCapacity;
+
+    /// A real program to fork: the THUMB test ROM (deterministic, and it touches IO, IWRAM, VRAM
+    /// and the palette). Not `arm.gba`: it runs an unpredictable case on purpose, which `strict`
+    /// rejects.
+    const ROM: &[u8] = include_bytes!(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/roms/thumb.gba"));
+
+    /// Everything observable about a machine: CPU, every device, time, the timeline, and the
+    /// memory the test ROM uses (IWRAM, palette, VRAM, OAM), read without side effects.
+    fn observe(gba: &Gba) -> impl PartialEq + std::fmt::Debug {
+        let memory = |start: u32, len: u32| -> Vec<u32> { (start..start + len).step_by(4).map(|addr| gba.peek32(addr)).collect() };
+        (
+            gba.cpu_state(),
+            gba.ppu_state(),
+            gba.interrupt_state(),
+            gba.wait_state(),
+            gba.scheduler_state(),
+            gba.cycles(),
+            gba.timeline(),
+            [memory(0x0300_0000, 0x8000), memory(0x0500_0000, 0x400), memory(0x0600_0000, 0x1_8000), memory(0x0700_0000, 0x400)],
+        )
+    }
+
+    /// A clone is a fork: run the original and the clone the same way and they stay identical,
+    /// down to every register, device, pending event, timeline entry and memory word.
+    #[test]
+    fn a_clone_runs_exactly_like_the_original() {
+        let mut original = Gba::new(ROM.to_vec());
+        original.enable_timeline(TimelineCapacity::all(256));
+        original.run(50_000); // partway through the tests
+        let mut fork = original.clone();
+        assert!(observe(&fork) == observe(&original), "identical when cloned");
+        for _ in 0..5 {
+            original.run(40_000);
+            fork.run(40_000);
+            assert_eq!(observe(&fork), observe(&original));
+        }
+        assert!(original.cycles() > 0 && original.cpu_state().registers[15] != 0, "it really ran");
+    }
+
+    /// And the two are independent: changing or running one leaves the other as it was.
+    #[test]
+    fn a_clone_is_independent() {
+        let mut original = Gba::new(ROM.to_vec());
+        original.run(1_000);
+        let mut fork = original.clone();
+        let before = observe(&original);
+        fork.poke32(0x0300_0000, 0xDEAD_BEEF);
+        fork.add_breakpoint(0x0800_0000);
+        fork.run(10_000);
+        assert_eq!(observe(&original), before, "the original didn't move");
+        assert_ne!(original.peek32(0x0300_0000), 0xDEAD_BEEF);
+    }
+}

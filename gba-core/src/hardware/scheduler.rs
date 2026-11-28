@@ -25,7 +25,7 @@ impl From<PpuEvent> for Event {
     }
 }
 
-#[derive(Debug, Default)]
+#[derive(Clone, Debug, Default)]
 pub struct Scheduler {
     /// Cycles since power-on.
     pub now: u64,

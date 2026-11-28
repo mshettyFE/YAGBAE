@@ -47,7 +47,7 @@ const BIOS_STACKS: [(Mode, u32); 3] = [(Mode::System, 0x0300_7F00), (Mode::Irq, 
 /// instruction + 8 (ARM) or + 4 (THUMB), so instructions read PC with no special case.
 ///
 /// A new `CPU` must be `reset` before stepping, to fill the pipeline from the reset vector.
-#[derive(Default, Debug)]
+#[derive(Clone, Default, Debug)]
 pub struct CPU {
     registers: RegisterFile,
     pipeline: [u32; 2],
