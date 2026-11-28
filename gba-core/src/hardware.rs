@@ -38,10 +38,6 @@ const SAVE_SIZE: u32 = 64 * KB;
 /// TODO: in bitmap modes (DISPCNT mode 3-5) the background area extends to 0x14000.
 const VRAM_OBJ_START: u32 = 0x1_0000;
 
-/// What a read of an unmapped address returns.
-/// TODO: real open bus returns the last value the bus carried (usually the prefetched opcode).
-const OPEN_BUS: u32 = 0;
-
 #[derive(Clone)]
 pub(crate) struct Hardware {
     bios: Box<[u8]>,
@@ -70,6 +66,9 @@ pub(crate) struct Hardware {
     profile: Option<ProfileCounts>,
     /// The watchpoints, and the first access that hit one (see `watch`).
     watches: Watches,
+    /// Open bus: what a read of unmapped memory returns, the last opcode the CPU fetched, as
+    /// the bus latched it (see `latch_fetch`). Zero at power-on.
+    open_bus: u32,
 }
 
 /// Scheduling mode.
@@ -100,6 +99,7 @@ impl Hardware {
             timeline: None,
             profile: None,
             watches: Watches::default(),
+            open_bus: 0,
         };
         // Power-on: when scheduling, producers seed their first events. When polling, their
         // counters start at zero and `poll` finds the events.
@@ -128,20 +128,27 @@ impl Hardware {
         self.read_as(addr, access, AccessKind::Read)
     }
 
-    /// `read`, for a data read or an instruction fetch (`kind`). The two only differ in what the
-    /// profile records; later the prefetch buffer and open bus will care too.
+    /// `read`, for a data read or an instruction fetch (`kind`). They differ in what the
+    /// profile records, and a fetch updates the open-bus latch; later the prefetch buffer will
+    /// care too.
     fn read_as<T: Width>(&mut self, addr: u32, access: Access, kind: AccessKind) -> Timed<T> {
         self.profile_access::<T>(addr, kind);
-        let read: Timed<T> = self.read_mapped(addr, access);
+        let read: Timed<T> = match decode(addr) {
+            Some(m) => {
+                let read = self.read_mapped(m, addr, access);
+                if kind == AccessKind::Fetch {
+                    self.latch_fetch(m, addr, read.value);
+                }
+                read
+            }
+            None => self.charge(self.read_open_bus(addr), 1),
+        };
         self.watch_access::<T>(addr, kind, read.value.to_u32());
         read
     }
 
-    /// `read_as`, past the debugging hooks: the access itself.
-    fn read_mapped<T: Width>(&mut self, addr: u32, access: Access) -> Timed<T> {
-        let Some(m) = decode(addr) else {
-            return self.charge(T::from_u32(OPEN_BUS), 1);
-        };
+    /// `read_as` for a mapped address, past the debugging hooks: the access itself.
+    fn read_mapped<T: Width>(&mut self, m: &Mapping, addr: u32, access: Access) -> Timed<T> {
         if m.target == Target::Io {
             self.run_due_events();
         }
@@ -158,8 +165,37 @@ impl Hardware {
     pub fn peek<T: Width>(&self, addr: u32) -> T {
         match decode(addr) {
             Some(m) => self.load(m, addr),
-            None => T::from_u32(OPEN_BUS),
+            None => self.read_open_bus(addr),
         }
+    }
+
+    /// An unmapped read: the byte lanes of the open-bus latch that `addr` selects.
+    fn read_open_bus<T: Width>(&self, addr: u32) -> T {
+        let lane = addr & 3 & !(T::SIZE.bytes() - 1);
+        T::from_u32(self.open_bus >> (8 * lane))
+    }
+
+    /// Update the open-bus latch after fetching `opcode` at `addr`, as the bus carries it
+    /// (GBATEK "Unpredictable Things", reading unused memory). An ARM fetch latches the word.
+    /// A THUMB fetch latches a halfword, and the latch's other half depends on the bus:
+    ///
+    /// - 16-bit buses (EWRAM, palette, VRAM, cartridge) carry the halfword on both halves.
+    /// - 32-bit BIOS and OAM carry the whole aligned word the halfword is in.
+    /// - IWRAM, also 32-bit, drives only the addressed half; the other keeps its old value.
+    ///
+    /// The CPU fetches at the start of each instruction, before its data accesses, so a data
+    /// read of open bus sees `[$+8]` (ARM) or `[$+4]` (THUMB) as GBATEK says.
+    fn latch_fetch<T: Width>(&mut self, m: &Mapping, addr: u32, opcode: T) {
+        let opcode = opcode.to_u32();
+        self.open_bus = match T::SIZE {
+            Size::Word => opcode,
+            Size::Half | Size::Byte => match m.target {
+                Target::Iwram if addr & 2 == 0 => (self.open_bus & 0xFFFF_0000) | opcode,
+                Target::Iwram => (self.open_bus & 0x0000_FFFF) | opcode << 16,
+                _ if m.bus_width == Size::Word => self.load::<u32>(m, addr),
+                _ => opcode * 0x0001_0001,
+            },
+        };
     }
 
     /// Write `data` at `addr` without the side effects of a bus access: no cycles charged, no

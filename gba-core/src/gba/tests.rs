@@ -67,6 +67,33 @@ fn breakpoint_stops_before_its_instruction() {
     assert_eq!(gba.cpu_state().registers[0], 3);
 }
 
+/// A load from unmapped memory gets the prefetched opcode: `[$+8]` in ARM; in THUMB from the
+/// cartridge (a 16-bit bus), `[$+4]` on both halves. GBATEK, "Unpredictable Things".
+#[test]
+fn unmapped_loads_see_the_prefetched_opcode() {
+    const MOV_R0_UNMAPPED: u32 = 0xE3A0_0401; // mov r0, #0x01000000
+    const LDR_R1_R0: u32 = 0xE590_1000; // ldr r1, [r0]
+    const MOV_R2_42: u32 = 0xE3A0_2042; // mov r2, #0x42: $+8 from the ldr
+    let mut gba = Gba::new(rom(&[MOV_R0_UNMAPPED, LDR_R1_R0, B_SELF, MOV_R2_42]));
+    gba.run(2);
+    assert_eq!(gba.cpu_state().registers[1], MOV_R2_42, "ARM");
+
+    let arm = rom(&[
+        0xE28F_3001, // add r3, pc, #1: the THUMB code below, with the THUMB bit
+        0xE12F_FF13, // bx r3
+    ]);
+    let thumb: [u16; 5] = [
+        0x2001, // movs r0, #1
+        0x0600, // lsls r0, r0, #24: 0x01000000
+        0x6801, // ldr r1, [r0]
+        0xE7FE, // b .
+        0x2242, // movs r2, #0x42: $+4 from the ldr
+    ];
+    let mut gba = Gba::new([arm, thumb.iter().flat_map(|h| h.to_le_bytes()).collect()].concat());
+    gba.run(5);
+    assert_eq!(gba.cpu_state().registers[1], 0x2242_2242, "THUMB from the cartridge");
+}
+
 /// In a loop, the breakpoint is hit again every time round; removing it lets the loop run.
 #[test]
 fn breakpoint_in_a_loop_hits_every_iteration() {

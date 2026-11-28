@@ -105,13 +105,106 @@ fn save_memory_is_8_bit() {
     assert_eq!(read32(&mut hw, 0x0E01_0001), 0x5A5A_5A5A, "64 KB mirror");
 }
 
-#[test]
-fn unmapped_addresses_read_open_bus_and_ignore_writes() {
-    let mut hw = Hardware::default();
-    for addr in [0x0000_4000, 0x0100_0000, 0x0400_0400, 0x1000_0000, 0xFFFF_FFFC] {
-        hw.write32(addr, 0xFFFF_FFFF, NonSeq);
-        let read = hw.read32(addr, NonSeq);
-        assert_eq!((read.value, read.cycles), (OPEN_BUS, 1), "{addr:#010x}");
+/// Open bus: unmapped reads return the last fetched opcode, as the bus latched it.
+mod open_bus {
+    use super::*;
+
+    const UNMAPPED: [u32; 5] = [0x0000_4000, 0x0100_0000, 0x0400_0400, 0x1000_0000, 0xFFFF_FFFC];
+    const UNMAPPED_ADDR: u32 = 0x0100_0000;
+
+    #[test]
+    fn reads_zero_before_any_fetch_and_ignores_writes() {
+        let mut hw = Hardware::default();
+        for addr in UNMAPPED {
+            hw.write32(addr, 0xFFFF_FFFF, NonSeq);
+            let read = hw.read32(addr, NonSeq);
+            assert_eq!((read.value, read.cycles), (0, 1), "{addr:#010x}");
+        }
+    }
+
+    /// ARM: the fetched word, whatever the region.
+    #[test]
+    fn an_arm_fetch_latches_the_word() {
+        let mut hw = Hardware::default();
+        hw.write32(0x0200_0000, 0x1234_5678, NonSeq);
+        hw.fetch32(0x0200_0000, NonSeq);
+        for addr in UNMAPPED {
+            assert_eq!(hw.read32(addr, NonSeq).value, 0x1234_5678, "{addr:#010x}");
+        }
+    }
+
+    /// Narrower reads take the byte lanes their address selects.
+    #[test]
+    fn narrow_reads_take_their_lanes() {
+        let mut hw = Hardware::default();
+        hw.write32(0x0300_0000, 0x1234_5678, NonSeq);
+        hw.fetch32(0x0300_0000, NonSeq);
+        let base = UNMAPPED_ADDR;
+        assert_eq!([0, 1, 2, 3].map(|i| hw.read8(base + i, NonSeq).value), [0x78, 0x56, 0x34, 0x12]);
+        assert_eq!([0, 1, 2, 3].map(|i| hw.read16(base + i, NonSeq).value), [0x5678, 0x5678, 0x1234, 0x1234], "forced down to halfword alignment");
+    }
+
+    /// THUMB on a 16-bit bus (EWRAM, palette, VRAM, cartridge): the halfword on both halves.
+    #[test]
+    fn a_thumb_fetch_on_a_16_bit_bus_repeats_the_halfword() {
+        let mut hw = Hardware::default();
+        hw.load_rom(vec![0x11, 0x11, 0x22, 0x22]);
+        hw.write32(0x0200_0000, 0x4444_3333, NonSeq);
+        hw.write32(0x0500_0000, 0x6666_5555, NonSeq);
+        hw.write32(0x0600_0000, 0x8888_7777, NonSeq);
+        for (addr, latched) in [(0x0800_0002, 0x2222_2222), (0x0200_0000, 0x3333_3333), (0x0500_0002, 0x6666_6666), (0x0600_0000, 0x7777_7777)] {
+            hw.fetch16(addr, NonSeq);
+            assert_eq!(hw.read32(UNMAPPED_ADDR, NonSeq).value, latched, "after fetching at {addr:#010x}");
+        }
+    }
+
+    /// THUMB on BIOS and OAM (32-bit): the whole word around the halfword.
+    #[test]
+    fn a_thumb_fetch_from_bios_or_oam_latches_the_word_around_it() {
+        let mut hw = Hardware::default();
+        hw.load_bios(&[0x11, 0x11, 0x22, 0x22]);
+        hw.write32(0x0700_0000, 0x4444_3333, NonSeq);
+        for (addr, latched) in [(0x0000_0000, 0x2222_1111), (0x0000_0002, 0x2222_1111), (0x0700_0000, 0x4444_3333), (0x0700_0002, 0x4444_3333)] {
+            hw.fetch16(addr, NonSeq);
+            assert_eq!(hw.read32(UNMAPPED_ADDR, NonSeq).value, latched, "after fetching at {addr:#010x}");
+        }
+    }
+
+    /// THUMB on IWRAM: only the addressed half changes; the other keeps what was there.
+    #[test]
+    fn a_thumb_fetch_from_iwram_replaces_only_its_half() {
+        let mut hw = Hardware::default();
+        hw.write32(0x0200_0000, 0xAAAA_BBBB, NonSeq);
+        hw.write32(0x0300_0000, 0x2222_1111, NonSeq);
+        hw.fetch32(0x0200_0000, NonSeq); // latch: 0xAAAA_BBBB
+        hw.fetch16(0x0300_0000, NonSeq);
+        assert_eq!(hw.read32(UNMAPPED_ADDR, NonSeq).value, 0xAAAA_1111, "aligned: the low half");
+        hw.fetch16(0x0300_0002, NonSeq);
+        assert_eq!(hw.read32(UNMAPPED_ADDR, NonSeq).value, 0x2222_1111, "unaligned: the high half");
+    }
+
+    /// Only fetches update the latch; data reads and writes don't, and neither does a fetch
+    /// from open bus itself.
+    #[test]
+    fn only_mapped_fetches_update_it() {
+        let mut hw = Hardware::default();
+        hw.write32(0x0300_0000, 0x1234_5678, NonSeq);
+        hw.write32(0x0300_0004, 0x9ABC_DEF0, NonSeq);
+        hw.fetch32(0x0300_0000, NonSeq);
+        hw.read32(0x0300_0004, NonSeq);
+        hw.write32(0x0300_0008, 0xFFFF_FFFF, NonSeq);
+        hw.fetch16(UNMAPPED_ADDR, NonSeq);
+        assert_eq!(hw.read32(UNMAPPED_ADDR, NonSeq).value, 0x1234_5678);
+    }
+
+    /// A debugger's peek sees it too, without changing it.
+    #[test]
+    fn peek_reads_it() {
+        let mut hw = Hardware::default();
+        hw.write32(0x0300_0000, 0x1234_5678, NonSeq);
+        hw.fetch32(0x0300_0000, NonSeq);
+        assert_eq!(hw.peek::<u32>(UNMAPPED_ADDR), 0x1234_5678);
+        assert_eq!(hw.peek::<u8>(UNMAPPED_ADDR + 3), 0x12);
     }
 }
 
