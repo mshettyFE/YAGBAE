@@ -305,12 +305,12 @@ fn run(start: &Start, thumb: bool, program: &[u32]) -> Option<Outcome> {
 
     let mut cpu = CPU::default();
     let mut psr = cpu.status_register();
-    psr.mode = Mode::USR;
+    psr.mode = Mode::User;
     psr.thumb = thumb;
     [psr.flags.n, psr.flags.z, psr.flags.c, psr.flags.v] = start.flags;
     cpu.set_status_register(psr);
     for (i, &value) in start.registers.iter().enumerate() {
-        cpu.registers.write(Reg::from_index(i as u32), Mode::USR, value);
+        cpu.registers.write(Reg::from_index(i as u32), Mode::User, value);
     }
     cpu.set_pc(CODE.start);
     cpu.flush_pipeline(&mut bus);
@@ -338,7 +338,7 @@ fn run(start: &Start, thumb: bool, program: &[u32]) -> Option<Outcome> {
     }
     let psr = cpu.status_register();
     Some(Outcome {
-        registers: std::array::from_fn(|i| cpu.registers.read(Reg::from_index(i as u32), Mode::USR)),
+        registers: std::array::from_fn(|i| cpu.registers.read(Reg::from_index(i as u32), Mode::User)),
         flags: [psr.flags.n, psr.flags.z, psr.flags.c, psr.flags.v],
         data_accesses,
     })

@@ -3,7 +3,7 @@
 use crate::bus::test_bus::TestBus;
 use crate::cpu::CPU;
 use crate::cpu::registers::{Mode, Reg, RegisterAccess};
-use crate::state::{self, Flags, StatusRegister};
+use crate::state::{Flags, Psr};
 
 /// After skip-BIOS: System mode, IRQ/FIQ enabled, the BIOS's stacks, pipeline at the cartridge.
 #[test]
@@ -13,7 +13,7 @@ fn after_skip_bios() {
     let mut cpu = CPU::default();
     cpu.skip_bios(&mut bus);
     let s = cpu.state();
-    assert_eq!(s.cpsr.mode, Some(state::Mode::System));
+    assert_eq!(s.cpsr.mode, Mode::System);
     assert!(!s.cpsr.irq_disabled && !s.cpsr.fiq_disabled && !s.cpsr.thumb);
     assert_eq!(s.registers[13], 0x0300_7F00, "System SP, as the current mode sees it");
     assert_eq!(s.banks.user[5], 0x0300_7F00, "the same register in the User/System bank (R13)");
@@ -27,45 +27,42 @@ fn after_skip_bios() {
 #[test]
 fn current_view_and_banks() {
     let mut cpu = CPU::default();
-    for mode in [Mode::USR, Mode::FIQ] {
+    for mode in [Mode::User, Mode::Fiq] {
         for r in 8..=14 {
             cpu.registers.write(Reg::from_index(r), mode, (mode as u32) << 8 | r);
         }
     }
-    cpu.registers.set_cpsr(Mode::FIQ.bits());
+    cpu.registers.set_cpsr(Mode::Fiq.bits());
     let s = cpu.state();
-    assert_eq!(s.registers[8], (Mode::FIQ as u32) << 8 | 8, "FIQ sees its own R8");
-    assert_eq!(s.banks.fiq, std::array::from_fn(|i| (Mode::FIQ as u32) << 8 | (8 + i as u32)));
-    assert_eq!(s.banks.user, std::array::from_fn(|i| (Mode::USR as u32) << 8 | (8 + i as u32)));
+    assert_eq!(s.registers[8], (Mode::Fiq as u32) << 8 | 8, "FIQ sees its own R8");
+    assert_eq!(s.banks.fiq, std::array::from_fn(|i| (Mode::Fiq as u32) << 8 | (8 + i as u32)));
+    assert_eq!(s.banks.user, std::array::from_fn(|i| (Mode::User as u32) << 8 | (8 + i as u32)));
 }
 
+/// `Psr::try_from_bits` decodes a raw value for looking at, and says so if its mode bits aren't
+/// a mode instead of treating that as an unpredictable case.
 #[test]
-fn status_registers_are_decoded() {
+fn status_registers_decode_for_inspection() {
     let raw = 0xA000_00F3; // N and C set; I, F, T set; Supervisor
-    assert_eq!(
-        StatusRegister::from_raw(raw),
-        StatusRegister {
-            raw,
-            flags: Flags { n: true, z: false, c: true, v: false },
-            irq_disabled: true,
-            fiq_disabled: true,
-            thumb: true,
-            mode: Some(state::Mode::Supervisor),
-        }
-    );
-    assert_eq!(StatusRegister::from_raw(0x0000_0000).mode, None, "mode bits 00000 aren't a mode");
+    let psr = Psr::try_from_bits(raw).expect("valid mode bits");
+    assert_eq!(psr.flags, Flags { n: true, z: false, c: true, v: false });
+    assert!(psr.irq_disabled && psr.fiq_disabled && psr.thumb);
+    assert_eq!(psr.mode, Mode::Supervisor);
+    assert_eq!(psr.to_bits(), raw, "round-trips");
+    assert_eq!(Psr::try_from_bits(0x0000_0000), None, "mode bits 00000 aren't a mode");
 }
 
 /// SPSRs keep whatever was written, invalid mode bits included.
 #[test]
 fn spsrs_per_mode() {
     let mut cpu = CPU::default();
-    cpu.registers.set_spsr(Mode::IRQ, 0x6000_001F);
-    cpu.registers.set_spsr(Mode::UND, 0x0000_0005);
+    cpu.registers.set_spsr(Mode::Irq, 0x6000_001F);
+    cpu.registers.set_spsr(Mode::Undefined, 0x0000_0005);
     let s = cpu.state();
-    assert_eq!(s.spsrs.irq.mode, Some(state::Mode::System));
-    assert!(s.spsrs.irq.flags.z && s.spsrs.irq.flags.c);
-    assert_eq!((s.spsrs.undefined.raw, s.spsrs.undefined.mode), (5, None));
+    assert_eq!((s.spsrs.irq, s.spsrs.undefined), (0x6000_001F, 5), "raw, as written");
+    let irq = Psr::try_from_bits(s.spsrs.irq).expect("valid");
+    assert!(irq.mode == Mode::System && irq.flags.z && irq.flags.c);
+    assert_eq!(Psr::try_from_bits(s.spsrs.undefined), None, "invalid mode bits");
 }
 
 /// A snapshot is a copy: it doesn't change when the CPU does, so two can be compared.

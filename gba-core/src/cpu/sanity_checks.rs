@@ -47,8 +47,8 @@ fn env_or<T: std::str::FromStr>(name: &str, default: T) -> T {
 }
 const STEPS_PER_RUN: usize = 20;
 
-const MODES: [Mode; 7] = [Mode::USR, Mode::FIQ, Mode::IRQ, Mode::SVC, Mode::ABT, Mode::UND, Mode::SYS];
-const EXCEPTION_MODES: [Mode; 5] = [Mode::FIQ, Mode::IRQ, Mode::SVC, Mode::ABT, Mode::UND];
+const MODES: [Mode; 7] = [Mode::User, Mode::Fiq, Mode::Irq, Mode::Supervisor, Mode::Abort, Mode::Undefined, Mode::System];
+const EXCEPTION_MODES: [Mode; 5] = [Mode::Fiq, Mode::Irq, Mode::Supervisor, Mode::Abort, Mode::Undefined];
 
 /// A random start: random memory, random registers in every bank, random
 /// SPSRs, flags, mode, ARM/THUMB state and PC. Returns the CPU with its pipeline filled.
@@ -68,7 +68,7 @@ fn random_start(rng: &mut impl Rng) -> (CPU, TestBus) {
         cpu.registers.set_spsr(mode, rng.next_u32());
     }
 
-    let mut psr = Psr::from_bits(rng.next_u32(), Mode::USR); // random flags and masks
+    let mut psr = Psr::from_bits(rng.next_u32(), Mode::User); // random flags and masks
     psr.mode = MODES[rng.random_range(0..MODES.len())];
     psr.thumb = rng.random();
     cpu.set_status_register(psr);
@@ -80,8 +80,8 @@ fn random_start(rng: &mut impl Rng) -> (CPU, TestBus) {
 /// The registers that belong to `mode` alone (its banked registers), plus its SPSR.
 fn banked_state(cpu: &CPU, mode: Mode) -> Vec<u32> {
     let banked: &[Reg] = match mode {
-        Mode::FIQ => &[Reg::R8, Reg::R9, Reg::R10, Reg::R11, Reg::R12, Reg::SP, Reg::LR],
-        Mode::USR | Mode::SYS => &[],
+        Mode::Fiq => &[Reg::R8, Reg::R9, Reg::R10, Reg::R11, Reg::R12, Reg::SP, Reg::LR],
+        Mode::User | Mode::System => &[],
         _ => &[Reg::SP, Reg::LR],
     };
     let mut state: Vec<u32> = banked.iter().map(|&r| cpu.registers.read(r, mode)).collect();
@@ -212,7 +212,7 @@ fn step_and_check(cpu: &mut CPU, bus: &mut TestBus) -> Result<Step, Violation> {
 
     // 5. Uninvolved modes' banks untouched.
     for (mode, state_before) in others_before {
-        let involved = mode == before.mode || mode == after.mode || matches!(mode, Mode::USR | Mode::SYS);
+        let involved = mode == before.mode || mode == after.mode || matches!(mode, Mode::User | Mode::System);
         let state_after = banked_state(cpu, mode);
         ensure!(involved || state_after == state_before, Invariant::OtherBanksUntouched, ctx, "{mode:?} bank changed: {state_before:x?} -> {state_after:x?}; {states}");
     }
@@ -454,7 +454,7 @@ fn burn_in_findings_stay_fixed() {
         psr.flags = super::psr::Flags { n, z, c, v };
         cpu.set_status_register(psr);
         // A THUMB, ABT-mode SPSR: what made the compare case switch state without a refill.
-        cpu.registers.set_spsr(Mode::SVC, 0x0000_0037);
+        cpu.registers.set_spsr(Mode::Supervisor, 0x0000_0037);
 
         let cond = decode_arm(opcode).cond();
         assert!(psr.flags.satisfies(cond), "{asm}: test setup must make {cond:?} pass");

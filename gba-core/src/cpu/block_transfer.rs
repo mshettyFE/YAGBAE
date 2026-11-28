@@ -45,7 +45,7 @@ impl CPU {
 
         let pc_in_list = list & (1 << 15) != 0;
         let restore_cpsr = psr_or_user && load && pc_in_list;
-        let bank = if psr_or_user && !restore_cpsr { Mode::USR } else { self.mode() };
+        let bank = if psr_or_user && !restore_cpsr { Mode::User } else { self.mode() };
         let in_list = (0..16).filter(|&r| list & (1 << r) != 0).map(Reg::from_index);
 
         let mut addr = start;

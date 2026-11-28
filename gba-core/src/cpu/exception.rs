@@ -30,13 +30,13 @@ impl Exception {
     /// The mode the exception enters.
     pub const fn mode(self) -> Mode {
         match self {
-            Exception::Reset => Mode::SVC,
-            Exception::Undefined => Mode::UND,
-            Exception::Swi => Mode::SVC,
-            Exception::PrefetchAbort => Mode::ABT,
-            Exception::DataAbort => Mode::ABT,
-            Exception::Irq => Mode::IRQ,
-            Exception::Fiq => Mode::FIQ,
+            Exception::Reset => Mode::Supervisor,
+            Exception::Undefined => Mode::Undefined,
+            Exception::Swi => Mode::Supervisor,
+            Exception::PrefetchAbort => Mode::Abort,
+            Exception::DataAbort => Mode::Abort,
+            Exception::Irq => Mode::Irq,
+            Exception::Fiq => Mode::Fiq,
         }
     }
 

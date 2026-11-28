@@ -1,68 +1,17 @@
 //! Snapshots: plain values describing part of the machine at one moment, for debuggers.
 //!
 //! Owned copies, built on demand (`Gba::cpu_state()`), so they can be kept across steps and
-//! compared. Their own public types, separate from the emulator's internals, so the internals
-//! can change without changing this interface. Read-only views, not save states: they show
-//! what's useful to look at, not everything needed to restore. See `design/debugging.md`.
+//! compared. Read-only views, not save states: they show what's useful to look at, not
+//! everything needed to restore. The small value types they're made of (`Mode`, `Psr`,
+//! `Interrupt`, `Event`, ...) are the emulator's own, re-exported here, not copies of them.
+//! See `design/debugging.md`.
 
-/// A processor mode.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub enum Mode {
-    User,
-    Fiq,
-    Irq,
-    Supervisor,
-    Abort,
-    Undefined,
-    System,
-}
-
-/// The condition flags.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct Flags {
-    pub n: bool,
-    pub z: bool,
-    pub c: bool,
-    pub v: bool,
-}
-
-/// A status register (CPSR or SPSR): its raw value and what it means.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct StatusRegister {
-    pub raw: u32,
-    pub flags: Flags,
-    pub irq_disabled: bool,
-    pub fiq_disabled: bool,
-    pub thumb: bool,
-    /// `None` if the mode bits aren't a valid mode (possible in an SPSR, which software can
-    /// fill with anything).
-    pub mode: Option<Mode>,
-}
-
-impl StatusRegister {
-    /// Decode a raw CPSR / SPSR value.
-    pub fn from_raw(raw: u32) -> StatusRegister {
-        let bit = |n: u32| raw & (1 << n) != 0;
-        let mode = match raw & 0b11111 {
-            0b10000 => Some(Mode::User),
-            0b10001 => Some(Mode::Fiq),
-            0b10010 => Some(Mode::Irq),
-            0b10011 => Some(Mode::Supervisor),
-            0b10111 => Some(Mode::Abort),
-            0b11011 => Some(Mode::Undefined),
-            0b11111 => Some(Mode::System),
-            _ => None,
-        };
-        StatusRegister {
-            raw,
-            flags: Flags { n: bit(31), z: bit(30), c: bit(29), v: bit(28) },
-            irq_disabled: bit(7),
-            fiq_disabled: bit(6),
-            thumb: bit(5),
-            mode,
-        }
-    }
-}
+// The emulator's own value types, shared rather than mirrored: small, stable, plain data.
+pub use crate::cpu::psr::{Flags, Psr};
+pub use crate::cpu::registers::Mode;
+pub use crate::hardware::interrupts::Interrupt;
+pub use crate::hardware::ppu::PpuEvent;
+pub use crate::hardware::scheduler::Event;
 
 /// Every mode's own copy of the banked registers. User and System mode share theirs.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -78,14 +27,15 @@ pub struct Banks {
     pub undefined: [u32; 2],
 }
 
-/// The SPSR of each mode that has one (User and System don't).
+/// The SPSR of each mode that has one (User and System don't), raw: software can put anything
+/// in an SPSR, including invalid mode bits. Decode with `Psr::try_from_bits`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Spsrs {
-    pub fiq: StatusRegister,
-    pub irq: StatusRegister,
-    pub supervisor: StatusRegister,
-    pub abort: StatusRegister,
-    pub undefined: StatusRegister,
+    pub fiq: u32,
+    pub irq: u32,
+    pub supervisor: u32,
+    pub abort: u32,
+    pub undefined: u32,
 }
 
 /// The two fetched-but-not-executed instructions.
@@ -102,8 +52,68 @@ pub struct Pipeline {
 pub struct CpuState {
     /// R0–R15 as the current mode sees them. R15 is the next fetch address.
     pub registers: [u32; 16],
-    pub cpsr: StatusRegister,
+    pub cpsr: Psr,
     pub spsrs: Spsrs,
     pub banks: Banks,
     pub pipeline: Pipeline,
+}
+
+/// The interrupt controller.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct InterruptState {
+    /// `IE`.
+    pub enable: u16,
+    /// `IF`: the requests waiting to be acknowledged.
+    pub requested: u16,
+    /// `IME`.
+    pub master_enable: bool,
+    /// Sources both requested and enabled, in bit order. The CPU's IRQ line is high when this
+    /// is non-empty and `master_enable` is set (and then the CPU's own I bit decides).
+    pub pending: Vec<Interrupt>,
+}
+
+/// The PPU's timing and `DISPSTAT`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct PpuState {
+    /// The current line, 0–227 (`VCOUNT`).
+    pub line: u16,
+    pub hblank: bool,
+    pub vblank: bool,
+    /// `DISPSTAT` as a read returns it.
+    pub dispstat: u16,
+    /// `DISPSTAT`'s interrupt enables.
+    pub vblank_irq: bool,
+    pub hblank_irq: bool,
+    pub vcount_irq: bool,
+    /// The line the VCount match compares against (`DISPSTAT` bits 8–15).
+    pub match_line: u16,
+    pub line_matches: bool,
+}
+
+/// Wait states for one GamePak ROM window, as `WAITCNT` sets them (each access costs 1 cycle
+/// plus these).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct RomWaits {
+    pub non_sequential: u32,
+    pub sequential: u32,
+}
+
+/// `WAITCNT` and the wait states it configures.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct WaitState {
+    pub waitcnt: u16,
+    /// ROM windows 0, 1 and 2 (`0x08`, `0x0A`, `0x0C`).
+    pub rom: [RomWaits; 3],
+    pub save: u32,
+    /// `WAITCNT` bit 14. Stored and reported; the prefetch buffer isn't modelled yet.
+    pub prefetch: bool,
+}
+
+/// Time, and the work scheduled for later.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SchedulerState {
+    /// Cycles since power-on.
+    pub now: u64,
+    /// Pending `(time, event)`, earliest first.
+    pub pending: Vec<(u64, Event)>,
 }

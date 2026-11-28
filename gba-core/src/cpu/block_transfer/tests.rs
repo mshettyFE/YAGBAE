@@ -12,7 +12,7 @@ use crate::cpu::CPU;
 /// Put the CPU in IRQ mode (keeping the rest of the CPSR).
 fn enter_irq_mode(cpu: &mut CPU) {
     let mut psr = cpu.status_register();
-    psr.mode = Mode::IRQ;
+    psr.mode = Mode::Irq;
     cpu.set_status_register(psr);
 }
 
@@ -111,13 +111,13 @@ fn ldm_pc_with_s_returns_from_exception() {
     let (cpu, _) = run_arm_on(bus, &program, 1, |cpu| {
         enter_irq_mode(cpu);
         let mut user = cpu.status_register();
-        user.mode = Mode::USR;
+        user.mode = Mode::User;
         user.thumb = true;
-        cpu.registers.set_spsr(Mode::IRQ, user.to_bits());
+        cpu.registers.set_spsr(Mode::Irq, user.to_bits());
         cpu.write_reg(R0, 0x800);
     });
     let psr = cpu.status_register();
-    assert_eq!(psr.mode, Mode::USR);
+    assert_eq!(psr.mode, Mode::User);
     assert!(psr.thumb);
     assert_eq!(cpu.pc(), 0x204, "THUMB refill from 0x200");
 }
@@ -127,7 +127,7 @@ fn ldm_pc_with_s_returns_from_exception() {
 fn stm_with_s_uses_user_registers() {
     let program = [block_transfer(false, false, true, true, false, R0, &[SP])];
     let (_, bus) = run_arm(&program, 1, |cpu| {
-        cpu.registers.write(SP, Mode::USR, 0x1111);
+        cpu.registers.write(SP, Mode::User, 0x1111);
         enter_irq_mode(cpu);
         cpu.write_reg(SP, 0x2222); // R13_irq
         cpu.write_reg(R0, 0x800);
@@ -145,9 +145,9 @@ fn ldm_with_s_without_pc_loads_user_registers() {
         cpu.write_reg(SP, 0x2222);
         cpu.write_reg(R0, 0x800);
     });
-    assert_eq!(cpu.registers.read(SP, Mode::USR), 0x3333);
+    assert_eq!(cpu.registers.read(SP, Mode::User), 0x3333);
     assert_eq!(cpu.read_reg(SP), 0x2222, "R13_irq untouched");
-    assert_eq!(cpu.mode(), Mode::IRQ, "no CPSR restore without PC");
+    assert_eq!(cpu.mode(), Mode::Irq, "no CPSR restore without PC");
 }
 
 /// LDM: fetch (S), first read N, rest S, internal cycle; next fetch N.

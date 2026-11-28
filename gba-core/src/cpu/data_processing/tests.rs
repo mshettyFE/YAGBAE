@@ -73,17 +73,17 @@ fn s_with_pc_destination_restores_cpsr_from_spsr() {
     // In IRQ mode with SPSR = User mode, THUMB: MOVS PC, LR returns to THUMB code at LR.
     let (cpu, _) = run_arm(&[movs(PC, reg(LR))], 1, |cpu| {
         let mut psr = cpu.status_register();
-        psr.mode = Mode::IRQ;
+        psr.mode = Mode::Irq;
         cpu.set_status_register(psr);
         let mut user = psr;
-        user.mode = Mode::USR;
+        user.mode = Mode::User;
         user.thumb = true;
         user.flags.n = true;
-        cpu.registers.set_spsr(Mode::IRQ, user.to_bits());
+        cpu.registers.set_spsr(Mode::Irq, user.to_bits());
         cpu.write_reg(LR, 0x201);
     });
     let psr = cpu.status_register();
-    assert_eq!(psr.mode, Mode::USR);
+    assert_eq!(psr.mode, Mode::User);
     assert!(psr.thumb && psr.flags.n, "{psr:?}");
     // Refilled in THUMB state from 0x200 (bit 0 ignored): PC = 0x200 + 4.
     assert_eq!(cpu.pc(), 0x204);
@@ -98,12 +98,12 @@ fn compare_with_pc_destination_copies_spsr_without_refill() {
     const CMP_PC_PC_R0: u32 = 0xE15F_F000; // cmp pc, pc, r0 (Rd field = PC); what the ROM uses
     let (cpu, bus) = run_arm(&[CMP_PC_PC_R0, mov(R1, imm(1))], 2, |cpu| {
         let mut psr = cpu.status_register();
-        psr.mode = Mode::FIQ;
+        psr.mode = Mode::Fiq;
         cpu.set_status_register(psr);
-        cpu.registers.set_spsr(Mode::FIQ, Mode::SYS.bits()); // flags all clear
+        cpu.registers.set_spsr(Mode::Fiq, Mode::System.bits()); // flags all clear
     });
     let psr = cpu.status_register();
-    assert_eq!(psr.mode, Mode::SYS, "mode from the SPSR");
+    assert_eq!(psr.mode, Mode::System, "mode from the SPSR");
     assert!(!psr.flags.z, "flags from the SPSR, not from comparing PC with itself");
     assert_eq!(cpu.read_reg(R1), 1, "the next instruction ran: no refill");
     let refills = bus.transactions.iter().filter(|t| matches!(t, Transaction::Read { access: Access::NonSeq, .. })).count();
@@ -117,7 +117,7 @@ fn compare_with_pc_destination_copies_spsr_without_refill() {
 fn compare_with_pc_destination_copies_the_t_bit() {
     const CMP_PC_PC_R0: u32 = 0xE15F_F000;
     let (cpu, _) = run_arm(&[CMP_PC_PC_R0], 1, |cpu| {
-        cpu.registers.set_spsr(Mode::SVC, Mode::SVC.bits() | 1 << 5); // SVC, THUMB
+        cpu.registers.set_spsr(Mode::Supervisor, Mode::Supervisor.bits() | 1 << 5); // SVC, THUMB
     });
     assert!(cpu.status_register().thumb);
 }

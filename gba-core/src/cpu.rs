@@ -7,9 +7,9 @@ mod decoder;
 mod exception;
 mod instruction;
 mod multiply;
-mod psr;
+pub(crate) mod psr;
 mod psr_transfer;
-mod registers;
+pub(crate) mod registers;
 #[cfg(test)]
 mod sanity_checks;
 mod shifter;
@@ -36,7 +36,7 @@ pub(crate) const CARTRIDGE_ENTRY: u32 = 0x0800_0000;
 
 /// The stack pointers the BIOS sets up before jumping to the cartridge, all at the top of IWRAM
 /// (GBATEK "BIOS RAM Usage"). System mode's is shared with User mode.
-const BIOS_STACKS: [(Mode, u32); 3] = [(Mode::SYS, 0x0300_7F00), (Mode::IRQ, 0x0300_7FA0), (Mode::SVC, 0x0300_7FE0)];
+const BIOS_STACKS: [(Mode, u32); 3] = [(Mode::System, 0x0300_7F00), (Mode::Irq, 0x0300_7FA0), (Mode::Supervisor, 0x0300_7FE0)];
 
 /// The ARM7TDMI core.
 ///
@@ -74,7 +74,7 @@ impl CPU {
         for (mode, sp) in BIOS_STACKS {
             self.registers.write(Reg::SP, mode, sp);
         }
-        self.registers.set_cpsr(Mode::SYS.bits()); // only the mode bits: I and F clear, ARM state
+        self.registers.set_cpsr(Mode::System.bits()); // only the mode bits: I and F clear, ARM state
         self.set_pc(CARTRIDGE_ENTRY);
         self.flush_pipeline(bus);
     }
@@ -304,7 +304,7 @@ mod tests {
     fn irq_entry_from_user_thumb() {
         let mut cpu = CPU::default();
         let mut psr = cpu.status_register();
-        psr.mode = Mode::USR;
+        psr.mode = Mode::User;
         psr.thumb = true;
         psr.irq_disabled = false;
         psr.fiq_disabled = false;
@@ -316,16 +316,16 @@ mod tests {
         cpu.enter_exception(Exception::Irq, 0x0800_0102);
 
         let after = cpu.status_register();
-        assert_eq!(after.mode, Mode::IRQ);
+        assert_eq!(after.mode, Mode::Irq);
         assert!(after.irq_disabled, "IRQs masked");
         assert!(!after.fiq_disabled, "FIQ mask unchanged");
         assert!(!after.thumb, "handler runs in ARM state");
         assert!(after.flags.z, "flags preserved");
 
-        assert_eq!(cpu.registers.spsr(Mode::IRQ), cpsr_before, "SPSR_irq = old CPSR");
-        assert_eq!(cpu.registers.read(Reg::LR, Mode::IRQ), 0x0800_0106, "LR_irq = next + 4");
-        assert_eq!(cpu.registers.read(Reg::LR, Mode::USR), 0, "User LR untouched");
-        assert_eq!(cpu.registers.read(Reg::PC, Mode::IRQ), 0x18, "PC = IRQ vector");
+        assert_eq!(cpu.registers.spsr(Mode::Irq), cpsr_before, "SPSR_irq = old CPSR");
+        assert_eq!(cpu.registers.read(Reg::LR, Mode::Irq), 0x0800_0106, "LR_irq = next + 4");
+        assert_eq!(cpu.registers.read(Reg::LR, Mode::User), 0, "User LR untouched");
+        assert_eq!(cpu.registers.read(Reg::PC, Mode::Irq), 0x18, "PC = IRQ vector");
     }
 
     use crate::bus::test_bus::{TestBus, Transaction};
@@ -347,7 +347,7 @@ use crate::bus::Size;
 
         assert_eq!(cpu.pipeline, [nop(), mov(Reg::R0, imm(1))]);
         assert_eq!(cpu.pc(), 8);
-        assert_eq!(cpu.mode(), Mode::SVC);
+        assert_eq!(cpu.mode(), Mode::Supervisor);
         assert_eq!(
             bus.transactions,
             [
@@ -397,8 +397,8 @@ use crate::bus::Size;
         cpu.step(&mut bus, true);
 
         // Pipeline held the instructions at 0 and 4; the one at 0 is next to run.
-        assert_eq!(cpu.registers.read(Reg::LR, Mode::IRQ), 0 + 4);
-        assert_eq!(cpu.mode(), Mode::IRQ);
+        assert_eq!(cpu.registers.read(Reg::LR, Mode::Irq), 0 + 4);
+        assert_eq!(cpu.mode(), Mode::Irq);
         assert_eq!(cpu.pc(), 0x18 + 8);
         assert_eq!(
             bus.transactions,
@@ -417,7 +417,7 @@ use crate::bus::Size;
         let mut cpu = CPU::default();
         cpu.reset(&mut bus);
         cpu.step(&mut bus, true);
-        assert_eq!(cpu.mode(), Mode::SVC);
+        assert_eq!(cpu.mode(), Mode::Supervisor);
         assert_eq!(cpu.read_reg(Reg::R0), 7);
     }
 

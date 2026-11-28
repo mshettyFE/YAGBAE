@@ -1,15 +1,15 @@
 use super::unpredictable;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
-pub enum Mode{
+pub enum Mode {
     #[default]
-    USR,
-    FIQ,
-    IRQ,
-    SVC,
-    ABT,
-    UND,
-    SYS
+    User,
+    Fiq,
+    Irq,
+    Supervisor,
+    Abort,
+    Undefined,
+    System,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -38,13 +38,13 @@ impl Mode {
     /// Decode the mode from the CPSR/SPSR mode bits M[4:0].
     pub const fn from_bits(bits: u32) -> Option<Mode> {
         match bits & 0b11111 {
-            0b10000 => Some(Mode::USR),
-            0b10001 => Some(Mode::FIQ),
-            0b10010 => Some(Mode::IRQ),
-            0b10011 => Some(Mode::SVC),
-            0b10111 => Some(Mode::ABT),
-            0b11011 => Some(Mode::UND),
-            0b11111 => Some(Mode::SYS),
+            0b10000 => Some(Mode::User),
+            0b10001 => Some(Mode::Fiq),
+            0b10010 => Some(Mode::Irq),
+            0b10011 => Some(Mode::Supervisor),
+            0b10111 => Some(Mode::Abort),
+            0b11011 => Some(Mode::Undefined),
+            0b11111 => Some(Mode::System),
             _ => None,
         }
     }
@@ -52,13 +52,13 @@ impl Mode {
     /// The M[4:0] encoding of this mode, for writing into the CPSR/SPSR.
     pub const fn bits(self) -> u32 {
         match self {
-            Mode::USR => 0b10000,
-            Mode::FIQ => 0b10001,
-            Mode::IRQ => 0b10010,
-            Mode::SVC => 0b10011,
-            Mode::ABT => 0b10111,
-            Mode::UND => 0b11011,
-            Mode::SYS => 0b11111,
+            Mode::User => 0b10000,
+            Mode::Fiq => 0b10001,
+            Mode::Irq => 0b10010,
+            Mode::Supervisor => 0b10011,
+            Mode::Abort => 0b10111,
+            Mode::Undefined => 0b11011,
+            Mode::System => 0b11111,
         }
     }
 }
@@ -114,7 +114,7 @@ impl Default for RegisterFile {
             svc: [0; 2],
             abt: [0; 2],
             und: [0; 2],
-            cpsr: I_BIT | F_BIT | Mode::SVC.bits(), // 0b1101_0011
+            cpsr: I_BIT | F_BIT | Mode::Supervisor.bits(), // 0b1101_0011
             spsr: [0; 5],
         }
     }
@@ -140,11 +140,11 @@ impl RegisterFile{
     fn slot_mut(&mut self, reg: Reg, mode: Mode) -> &mut u32 {
       let r = reg as usize;
       match (mode, r) {
-          (Mode::FIQ, 8..=14)  => &mut self.fiq[r - 8],
-          (Mode::IRQ, 13..=14) => &mut self.irq[r - 13],
-          (Mode::SVC, 13..=14) => &mut self.svc[r - 13],
-          (Mode::ABT, 13..=14) => &mut self.abt[r - 13],
-          (Mode::UND, 13..=14) => &mut self.und[r - 13],
+          (Mode::Fiq, 8..=14)  => &mut self.fiq[r - 8],
+          (Mode::Irq, 13..=14) => &mut self.irq[r - 13],
+          (Mode::Supervisor, 13..=14) => &mut self.svc[r - 13],
+          (Mode::Abort, 13..=14) => &mut self.abt[r - 13],
+          (Mode::Undefined, 13..=14) => &mut self.und[r - 13],
           _ => &mut self.base[r],
       }
     }
@@ -152,11 +152,11 @@ impl RegisterFile{
     fn slot(&self, reg: Reg, mode: Mode) -> & u32 {
       let r = reg as usize;
       match (mode, r) {
-          (Mode::FIQ, 8..=14)  => &self.fiq[r - 8],
-          (Mode::IRQ, 13..=14) => &self.irq[r - 13],
-          (Mode::SVC, 13..=14) => &self.svc[r - 13],
-          (Mode::ABT, 13..=14) => &self.abt[r - 13],
-          (Mode::UND, 13..=14) => &self.und[r - 13],
+          (Mode::Fiq, 8..=14)  => &self.fiq[r - 8],
+          (Mode::Irq, 13..=14) => &self.irq[r - 13],
+          (Mode::Supervisor, 13..=14) => &self.svc[r - 13],
+          (Mode::Abort, 13..=14) => &self.abt[r - 13],
+          (Mode::Undefined, 13..=14) => &self.und[r - 13],
           _ => &self.base[r],
       }
     }
@@ -164,12 +164,12 @@ impl RegisterFile{
     /// Index into `spsr` for a mode, or `None` for USR/SYS, which have no SPSR.
     const fn spsr_index(mode: Mode) -> Option<usize> {
         match mode {
-            Mode::FIQ => Some(0),
-            Mode::IRQ => Some(1),
-            Mode::SVC => Some(2),
-            Mode::ABT => Some(3),
-            Mode::UND => Some(4),
-            Mode::USR | Mode::SYS => None,
+            Mode::Fiq => Some(0),
+            Mode::Irq => Some(1),
+            Mode::Supervisor => Some(2),
+            Mode::Abort => Some(3),
+            Mode::Undefined => Some(4),
+            Mode::User | Mode::System => None,
         }
     }
 }
@@ -215,13 +215,13 @@ mod tests {
     use std::collections::HashMap;
 
     const ALL_MODES: [Mode; 7] = [
-        Mode::USR,
-        Mode::FIQ,
-        Mode::IRQ,
-        Mode::SVC,
-        Mode::ABT,
-        Mode::UND,
-        Mode::SYS,
+        Mode::User,
+        Mode::Fiq,
+        Mode::Irq,
+        Mode::Supervisor,
+        Mode::Abort,
+        Mode::Undefined,
+        Mode::System,
     ];
 
     /// Which physical register `(mode, reg)` refers to, written straight from the ARM7TDMI manual
@@ -230,13 +230,13 @@ mod tests {
         let r = reg as u32;
         let bank = match (mode, r) {
             (_, 0..=7) | (_, 15) => "shared",
-            (Mode::FIQ, 8..=14) => "fiq",
+            (Mode::Fiq, 8..=14) => "fiq",
             (_, 8..=12) => "shared",
-            (Mode::USR | Mode::SYS, 13..=14) => "usr",
-            (Mode::IRQ, 13..=14) => "irq",
-            (Mode::SVC, 13..=14) => "svc",
-            (Mode::ABT, 13..=14) => "abt",
-            (Mode::UND, 13..=14) => "und",
+            (Mode::User | Mode::System, 13..=14) => "usr",
+            (Mode::Irq, 13..=14) => "irq",
+            (Mode::Supervisor, 13..=14) => "svc",
+            (Mode::Abort, 13..=14) => "abt",
+            (Mode::Undefined, 13..=14) => "und",
             _ => unreachable!("register index out of range: {r}"),
         };
         (bank, r)
@@ -290,7 +290,7 @@ mod tests {
     /// return each mode's own value (no two modes share a slot).
     #[test]
     fn each_exception_mode_has_its_own_spsr() {
-        const EXCEPTION_MODES: [Mode; 5] = [Mode::FIQ, Mode::IRQ, Mode::SVC, Mode::ABT, Mode::UND];
+        const EXCEPTION_MODES: [Mode; 5] = [Mode::Fiq, Mode::Irq, Mode::Supervisor, Mode::Abort, Mode::Undefined];
         let mut regs = RegisterFile::default();
 
         for mode in EXCEPTION_MODES {

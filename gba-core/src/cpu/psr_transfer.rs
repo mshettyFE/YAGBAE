@@ -43,7 +43,7 @@ impl CPU {
 
         match psr {
             PsrKind::Cpsr => {
-                if mode == Mode::USR {
+                if mode == Mode::User {
                     mask &= 0xFF00_0000; // User mode can only write the flags
                 }
                 let old = self.registers.cpsr();

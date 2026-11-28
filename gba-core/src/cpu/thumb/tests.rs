@@ -100,10 +100,10 @@ fn bl_call_and_return() {
 fn swi_from_thumb() {
     let (cpu, _) = run_thumb(&[t_nop(), t_swi(5)], 2, |_| {});
     let psr = cpu.status_register();
-    assert_eq!(psr.mode, Mode::SVC);
+    assert_eq!(psr.mode, Mode::Supervisor);
     assert!(!psr.thumb, "the handler runs in ARM state");
-    assert_eq!(cpu.registers.read(LR, Mode::SVC), 2 + 2, "LR = the instruction after the SWI");
-    assert_ne!(cpu.registers.spsr(Mode::SVC) & (1 << 5), 0, "SPSR remembers THUMB state");
+    assert_eq!(cpu.registers.read(LR, Mode::Supervisor), 2 + 2, "LR = the instruction after the SWI");
+    assert_ne!(cpu.registers.spsr(Mode::Supervisor) & (1 << 5), 0, "SPSR remembers THUMB state");
     assert_eq!(cpu.pc(), 0x08 + 8);
 }
 
@@ -111,8 +111,8 @@ fn swi_from_thumb() {
 fn undefined_in_thumb() {
     const BLX_SUFFIX: u16 = 0xE800; // 11101...: BLX on ARMv5, undefined on ARMv4T
     let (cpu, _) = run_thumb(&[BLX_SUFFIX], 1, |_| {});
-    assert_eq!(cpu.mode(), Mode::UND);
-    assert_eq!(cpu.registers.read(LR, Mode::UND), 0 + 2);
+    assert_eq!(cpu.mode(), Mode::Undefined);
+    assert_eq!(cpu.registers.read(LR, Mode::Undefined), 0 + 2);
     assert_eq!(cpu.pc(), 0x04 + 8);
 }
 

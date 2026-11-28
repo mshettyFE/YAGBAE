@@ -50,14 +50,25 @@ pub struct Psr {
 }
 
 impl Psr {
-    /// Decode a raw PSR value, e.g. from `MSR`.
-
+    /// Decode a raw PSR value, e.g. from `MSR`. Invalid mode bits are unpredictable; the mode
+    /// then falls back to `current_mode` (see `unpredictable::invalid_mode_bits`).
     pub fn from_bits(bits: u32, current_mode: Mode) -> Psr {
-        // fallback to current mode if invalid mode bit pattern
         let mode = match Mode::from_bits(bits & MODE_MASK) {
             Some(mode) => mode,
             None => unpredictable::invalid_mode_bits(bits, current_mode),
         };
+        Psr::with_mode(bits, mode)
+    }
+
+    /// Decode a raw PSR value, or `None` if its mode bits aren't a valid mode. For looking at a
+    /// value (snapshots), where garbage in an SPSR is legitimate rather than an unpredictable
+    /// case.
+    pub fn try_from_bits(bits: u32) -> Option<Psr> {
+        Mode::from_bits(bits & MODE_MASK).map(|mode| Psr::with_mode(bits, mode))
+    }
+
+    /// Every field from `bits`, except the mode, which the caller has already decided.
+    fn with_mode(bits: u32, mode: Mode) -> Psr {
         Psr {
             flags: Flags {
                 n: (bits & N_BIT) != 0,
