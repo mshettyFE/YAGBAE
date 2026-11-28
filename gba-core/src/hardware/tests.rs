@@ -70,6 +70,7 @@ fn bios_and_rom_are_read_only() {
     hw.load_rom(vec![0x55, 0x66, 0x77, 0x88]);
     hw.write32(0x0000_0000, 0, NonSeq);
     hw.write32(0x0800_0000, 0, NonSeq);
+    hw.fetch32(0x0000_0000, NonSeq); // running the BIOS, so it can be read (see `bios_protection`)
     assert_eq!(read32(&mut hw, 0x0000_0000), 0x4433_2211);
     assert_eq!(read32(&mut hw, 0x0800_0000), 0x8877_6655);
 }
@@ -103,6 +104,72 @@ fn save_memory_is_8_bit() {
     assert_eq!(hw.read16(0x0E00_0001, NonSeq).value, 0x5A5A, "the byte repeated");
     assert_eq!(read32(&mut hw, 0x0E00_0001), 0x5A5A_5A5A);
     assert_eq!(read32(&mut hw, 0x0E01_0001), 0x5A5A_5A5A, "64 KB mirror");
+}
+
+/// BIOS read protection: data reads of the BIOS work only while the CPU runs it; otherwise they
+/// return the last word fetched from it (GBATEK "BIOS Memory").
+mod bios_protection {
+    use super::*;
+
+    const BIOS: [u8; 16] = [0x11, 0x11, 0x22, 0x22, 0x33, 0x33, 0x44, 0x44, 0x55, 0x55, 0x66, 0x66, 0x77, 0x77, 0x88, 0x88];
+
+    fn bios() -> Hardware {
+        let mut hw = Hardware::default();
+        hw.load_bios(&BIOS);
+        hw
+    }
+
+    #[test]
+    fn readable_while_running_the_bios() {
+        let mut hw = bios();
+        hw.fetch32(0x0000_0000, NonSeq);
+        assert_eq!(hw.read32(0x0000_000C, NonSeq).value, 0x8888_7777);
+        assert_eq!(hw.read8(0x0000_0009, NonSeq).value, 0x55);
+    }
+
+    /// Outside, every read gets the last BIOS fetch (its lanes, for narrow reads), at the
+    /// usual cost.
+    #[test]
+    fn outside_reads_get_the_last_bios_fetch() {
+        let mut hw = bios();
+        hw.fetch32(0x0000_0004, NonSeq);
+        hw.fetch32(0x0300_0000, NonSeq); // left the BIOS
+        let read = hw.read32(0x0000_000C, NonSeq);
+        assert_eq!((read.value, read.cycles), (0x4444_3333, 1));
+        assert_eq!(hw.read16(0x0000_0002, NonSeq).value, 0x4444, "the high half's lanes");
+        assert_eq!(hw.read8(0x0000_0008, NonSeq).value, 0x33);
+    }
+
+    /// The BIOS bus is 32 bits: a THUMB fetch latches the word around it.
+    #[test]
+    fn a_thumb_fetch_latches_the_word_around_it() {
+        let mut hw = bios();
+        hw.fetch16(0x0000_0006, NonSeq);
+        hw.fetch16(0x0800_0000, NonSeq);
+        assert_eq!(hw.read32(0x0000_0000, NonSeq).value, 0x4444_3333);
+    }
+
+    /// Before any BIOS fetch (power-on without one), the latch is zero; a skip-BIOS start sets
+    /// what the real BIOS leaves.
+    #[test]
+    fn the_latch_starts_as_the_boot_leaves_it() {
+        let mut hw = bios();
+        assert_eq!(hw.read32(0x0000_0000, NonSeq).value, 0);
+        hw.skip_bios();
+        assert_eq!(hw.read32(0x0000_0000, NonSeq).value, BIOS_LATCH_AFTER_BOOT);
+    }
+
+    /// Data reads in the BIOS don't change the latch, only fetches do; and a debugger's peek
+    /// sees the real BIOS wherever the CPU is.
+    #[test]
+    fn only_fetches_latch_and_peek_is_unprotected() {
+        let mut hw = bios();
+        hw.fetch32(0x0000_0000, NonSeq);
+        hw.read32(0x0000_000C, NonSeq);
+        hw.fetch32(0x0300_0000, NonSeq);
+        assert_eq!(hw.read32(0x0000_0008, NonSeq).value, 0x2222_1111);
+        assert_eq!(hw.peek::<u32>(0x0000_0008), 0x6666_5555);
+    }
 }
 
 /// Open bus: unmapped reads return the last fetched opcode, as the bus latched it.

@@ -50,6 +50,7 @@ impl Gba {
         let mut hardware = Hardware::default();
         hardware.load_rom(rom);
         let mut cpu = CPU::default();
+        hardware.skip_bios();
         cpu.skip_bios(&mut hardware);
         Gba { cpu, hardware, breakpoints: BTreeSet::new() }
     }

@@ -29,6 +29,7 @@ fn peek_reads_what_the_bus_reads() {
         0x0700_0009, 0x0800_0000, 0x0800_1000, 0x0A00_0002, 0x0E00_0003, 0x0E00_0000, 0x0100_0000, 0xFFFF_FFFF,
     ];
     let mut hw = filled();
+    hw.fetch32(0x0000_0000, NonSeq); // running the BIOS: peek ignores BIOS protection, the bus doesn't
     for addr in addrs {
         let peeked = (hw.peek::<u8>(addr), hw.peek::<u16>(addr), hw.peek::<u32>(addr));
         let read = (hw.read8(addr, NonSeq).value, hw.read16(addr, NonSeq).value, hw.read32(addr, NonSeq).value);

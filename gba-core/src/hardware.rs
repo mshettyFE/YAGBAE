@@ -69,7 +69,15 @@ pub(crate) struct Hardware {
     /// Open bus: what a read of unmapped memory returns, the last opcode the CPU fetched, as
     /// the bus latched it (see `latch_fetch`). Zero at power-on.
     open_bus: u32,
+    /// BIOS read protection: whether the CPU latest fetch is from the BIOS,
+    /// and the last word it fetched there, which data reads of the BIOS return otherwise.
+    in_bios: bool,
+    bios_latch: u32,
 }
+
+/// The BIOS latch as the real BIOS leaves it when it jumps to the cartridge.
+/// If skipping bios, this is the value on boot.
+const BIOS_LATCH_AFTER_BOOT: u32 = 0xE129_F000;
 
 /// Scheduling mode.
 impl Default for Hardware {
@@ -100,6 +108,8 @@ impl Hardware {
             profile: None,
             watches: Watches::default(),
             open_bus: 0,
+            in_bios: false,
+            bios_latch: 0,
         };
         // Power-on: when scheduling, producers seed their first events. When polling, their
         // counters start at zero and `poll` finds the events.
@@ -129,19 +139,22 @@ impl Hardware {
     }
 
     /// `read`, for a data read or an instruction fetch (`kind`). They differ in what the
-    /// profile records, and a fetch updates the open-bus latch; later the prefetch buffer will
-    /// care too.
+    /// profile records, and in the latches: a fetch updates them (open bus, BIOS), a data read
+    /// of the BIOS from outside it gets the BIOS latch. Later the prefetch buffer will care too.
     fn read_as<T: Width>(&mut self, addr: u32, access: Access, kind: AccessKind) -> Timed<T> {
         self.profile_access::<T>(addr, kind);
         let read: Timed<T> = match decode(addr) {
             Some(m) => {
-                let read = self.read_mapped(m, addr, access);
-                if kind == AccessKind::Fetch {
-                    self.latch_fetch(m, addr, read.value);
+                let mut read = self.read_mapped(m, addr, access);
+                match kind {
+                    AccessKind::Fetch => self.latch_fetch(m, addr, read.value),
+                    // Same cost as a real read; only the value is withheld.
+                    _ if m.target == Target::Bios && !self.in_bios => read.value = lanes(self.bios_latch, addr),
+                    _ => {}
                 }
                 read
             }
-            None => self.charge(self.read_open_bus(addr), 1),
+            None => self.charge(lanes(self.open_bus, addr), 1),
         };
         self.watch_access::<T>(addr, kind, read.value.to_u32());
         read
@@ -161,18 +174,18 @@ impl Hardware {
     }
 
     /// What's at `addr`, read without side effects: no cycles charged, no events run, no
-    /// register reacts. For debuggers. Unmapped addresses read as open bus.
+    /// register reacts. For debuggers. Unmapped addresses read as open bus. The BIOS reads as
+    /// itself, wherever the CPU is: protection is against programs, not debuggers.
     pub fn peek<T: Width>(&self, addr: u32) -> T {
         match decode(addr) {
             Some(m) => self.load(m, addr),
-            None => self.read_open_bus(addr),
+            None => lanes(self.open_bus, addr),
         }
     }
 
-    /// An unmapped read: the byte lanes of the open-bus latch that `addr` selects.
-    fn read_open_bus<T: Width>(&self, addr: u32) -> T {
-        let lane = addr & 3 & !(T::SIZE.bytes() - 1);
-        T::from_u32(self.open_bus >> (8 * lane))
+    /// Start as the BIOS leaves things when it jumps to the cartridge (with `CPU::skip_bios`).
+    pub fn skip_bios(&mut self) {
+        self.bios_latch = BIOS_LATCH_AFTER_BOOT;
     }
 
     /// Update the open-bus latch after fetching `opcode` at `addr`, as the bus carries it
@@ -185,7 +198,15 @@ impl Hardware {
     ///
     /// The CPU fetches at the start of each instruction, before its data accesses, so a data
     /// read of open bus sees `[$+8]` (ARM) or `[$+4]` (THUMB) as GBATEK says.
+    ///
+    /// Also BIOS read protection's state (GBATEK "BIOS Memory"): the CPU is in the BIOS when its
+    /// last fetch was, and a BIOS fetch latches the aligned word it's in (the BIOS bus is 32
+    /// bits, so a THUMB fetch carries both halves too).
     fn latch_fetch<T: Width>(&mut self, m: &Mapping, addr: u32, opcode: T) {
+        self.in_bios = m.target == Target::Bios;
+        if self.in_bios {
+            self.bios_latch = self.load::<u32>(m, addr);
+        }
         let opcode = opcode.to_u32();
         self.open_bus = match T::SIZE {
             Size::Word => opcode,
@@ -478,6 +499,13 @@ impl Bus for Hardware {
     fn fetch32(&mut self, addr: u32, access: Access) -> Timed<u32> {
         self.read_as(addr, access, AccessKind::Fetch)
     }
+}
+
+/// The byte lanes of a 32-bit `latch` that a read of `T` at `addr` selects: a byte at
+/// `addr & 3`, a halfword at `addr & 2`, the word.
+fn lanes<T: Width>(latch: u32, addr: u32) -> T {
+    let lane = addr & 3 & !(T::SIZE.bytes() - 1);
+    T::from_u32(latch >> (8 * lane))
 }
 
 fn align<T: Width>(addr: u32) -> u32 {
