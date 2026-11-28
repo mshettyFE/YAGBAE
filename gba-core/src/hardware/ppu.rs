@@ -111,10 +111,7 @@ impl Ppu {
     /// Write the register at IO `offset`. The flags and `VCOUNT` are read-only.
     pub fn write(&mut self, offset: u32, value: u16, mask: ByteMask) {
         match offset {
-            DISPSTAT => {
-                let mask = mask.bits() & DISPSTAT_WRITABLE;
-                self.dispstat_control = (self.dispstat_control & !mask) | (value & mask);
-            }
+            DISPSTAT => self.dispstat_control = mask.merge_writable(self.dispstat_control, value, DISPSTAT_WRITABLE),
             VCOUNT => {}
             _ => unreachable!("no PPU register at IO offset {offset:#x}"),
         }

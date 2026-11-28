@@ -32,6 +32,19 @@ impl ByteMask {
             ByteMask::Both => 0xFFFF,
         }
     }
+
+    /// A register's new value after this write: `value` over `old` in the bytes the mask
+    /// selects, `old` in the rest.
+    pub(crate) const fn merge(self, old: u16, value: u16) -> u16 {
+        self.merge_writable(old, value, 0xFFFF)
+    }
+
+    /// As `merge`, for a register where only the `writable` bits can change: the rest keep
+    /// `old`, whatever the mask.
+    pub(crate) const fn merge_writable(self, old: u16, value: u16, writable: u16) -> u16 {
+        let bits = self.bits() & writable;
+        (old & !bits) | (value & bits)
+    }
 }
 
 /// Which device owns an IO register.
@@ -104,11 +117,8 @@ impl Hardware {
             Some(Owner::WaitStates) => self.wait_states.write(value, mask),
             None => {
                 let at = offset as usize;
-                for (i, byte) in [ByteMask::Low, ByteMask::High].into_iter().enumerate() {
-                    if mask.bits() & byte.bits() != 0 {
-                        self.io_fallback[at + i] = (value >> (8 * i)) as u8;
-                    }
-                }
+                let old = u16::from_le_bytes([self.io_fallback[at], self.io_fallback[at + 1]]);
+                self.io_fallback[at..at + 2].copy_from_slice(&mask.merge(old, value).to_le_bytes());
             }
         }
     }

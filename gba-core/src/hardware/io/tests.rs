@@ -88,6 +88,16 @@ fn waitcnt_read_modify_write_by_byte() {
     assert_eq!(read16(&mut hw, WAITCNT), 0x4017, "the high byte survives a low-byte write");
 }
 
+/// A write's new value: the masked bytes from the write, the rest kept; with a writable mask,
+/// read-only bits are kept whatever the byte mask.
+#[test]
+fn byte_masks_merge_writes() {
+    use crate::hardware::io::ByteMask;
+    assert_eq!([ByteMask::Low, ByteMask::High, ByteMask::Both].map(|m| m.merge(0x1234, 0xABCD)), [0x12CD, 0xAB34, 0xABCD]);
+    assert_eq!(ByteMask::Both.merge_writable(0x1234, 0xABCD, 0x0FF0), 0x1BC4);
+    assert_eq!(ByteMask::High.merge_writable(0x1234, 0xABCD, 0x0FF0), 0x1B34);
+}
+
 /// Registers nobody owns yet keep what's written, at every width.
 #[test]
 fn unowned_registers_fall_back_to_storage() {

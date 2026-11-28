@@ -69,8 +69,7 @@ impl WaitStates {
 
     /// Write `WAITCNT`'s bytes selected by `mask`.
     pub fn write(&mut self, value: u16, mask: ByteMask) {
-        let mask = mask.bits() & WRITABLE;
-        self.register = (self.register & !mask) | (value & mask);
+        self.register = mask.merge_writable(self.register, value, WRITABLE);
     }
 
     /// `WAITCNT` and the wait states it sets, for snapshots.

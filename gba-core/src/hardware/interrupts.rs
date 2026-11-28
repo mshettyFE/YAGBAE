@@ -109,14 +109,13 @@ impl Interrupts {
     /// Write the register at IO `offset`. `mask` selects the bytes being written, so a byte
     /// write leaves the other byte alone.
     pub fn write(&mut self, offset: u32, value: u16, mask: ByteMask) {
-        let mask = mask.bits();
-        let written = value & mask;
+        let written = value & mask.bits();
         match offset {
-            IE => self.enable = (self.enable & !mask) | written,
+            IE => self.enable = mask.merge(self.enable, value),
             // Acknowledge: clear the bits written as 1.
             IF => self.flags &= !written,
             IME => {
-                if mask & 1 != 0 {
+                if mask.bits() & 1 != 0 {
                     self.master = written & 1 != 0;
                 }
             }
