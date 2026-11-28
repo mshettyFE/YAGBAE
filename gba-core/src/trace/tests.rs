@@ -126,13 +126,17 @@ fn capacities_are_per_ring() {
     assert_eq!((events, merged.len() - events), (1, 3));
 }
 
+/// CPU steps print the state, address and raw opcode, then the disassembly (padded so the CPSR
+/// column lines up), then the CPSR decoded.
 #[test]
-fn cpu_steps_print_state_address_and_opcode() {
+fn cpu_steps_print_state_address_opcode_and_disassembly() {
     let entry = |step| TimelineEntry { seq: 0, time: 64, kind: TimelineKind::Cpu(step) }.to_string();
     let arm = CpuStep { kind: StepKind::Instruction, address: 0x0800_0000, opcode: 0xE3A0_0001, cpsr: 0x1F };
     let thumb = CpuStep { kind: StepKind::Instruction, address: 0x0800_0102, opcode: 0x2001, cpsr: 0x3F };
     let irq = CpuStep { kind: StepKind::Interrupt, ..arm };
-    assert_eq!(entry(arm), "          64  cpu arm   0x08000000  e3a00001  cpsr 0000001f");
-    assert_eq!(entry(thumb), "          64  cpu thumb 0x08000102      2001  cpsr 0000003f");
-    assert_eq!(entry(irq), "          64  cpu arm   0x08000000  e3a00001  cpsr 0000001f  IRQ taken instead");
+    assert_eq!(entry(arm), format!("          64  cpu arm   0x08000000  e3a00001  {:<40} cpsr nzcv ift sys", "mov r0, #1"));
+    assert_eq!(entry(thumb), format!("          64  cpu thumb 0x08000102      2001  {:<40} cpsr nzcv ifT sys", "movs r0, #1"));
+    assert!(entry(irq).ends_with("cpsr nzcv ift sys  IRQ taken instead"), "{}", entry(irq));
+    let garbage = CpuStep { cpsr: 0x0000_0005, ..arm }; // mode bits aren't a mode
+    assert!(entry(garbage).ends_with("cpsr 00000005"), "raw when it can't be decoded: {}", entry(garbage));
 }

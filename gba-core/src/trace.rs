@@ -9,7 +9,8 @@
 use std::collections::VecDeque;
 use std::fmt;
 
-use crate::state::{Event, Size};
+use crate::cpu::disassemble;
+use crate::state::{Event, Psr, Size};
 
 /// A bounded history: once full, recording a new entry drops the oldest.
 #[derive(Clone, Debug)]
@@ -232,12 +233,15 @@ impl fmt::Display for TimelineEntry {
             }
             TimelineKind::Cpu(CpuStep { kind, address, opcode, cpsr }) => {
                 let thumb = cpsr & (1 << 5) != 0;
-                let (state, opcode) = if thumb { ("thumb", format!("    {:04x}", opcode & 0xFFFF)) } else { ("arm  ", format!("{opcode:08x}")) };
+                let (state, hex) = if thumb { ("thumb", format!("    {:04x}", opcode & 0xFFFF)) } else { ("arm  ", format!("{opcode:08x}")) };
+                let text = disassemble(address, opcode, thumb);
                 let note = match kind {
                     StepKind::Instruction => "",
                     StepKind::Interrupt => "  IRQ taken instead",
                 };
-                write!(f, "{:>12}  cpu {state} {address:#010x}  {opcode}  cpsr {cpsr:08x}{note}", self.time)
+                // Decoded (`nZCv Ift sys`); raw if the mode bits aren't a mode.
+                let psr = Psr::try_from_bits(cpsr).map_or_else(|| format!("{cpsr:08x}"), |psr| psr.to_string());
+                write!(f, "{:>12}  cpu {state} {address:#010x}  {hex}  {text:<40} cpsr {psr}{note}", self.time)
             }
         }
     }

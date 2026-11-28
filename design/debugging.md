@@ -14,7 +14,7 @@ keeps internals from leaking out piecemeal.
 | 4 | Hot-path hooks that cost nothing when unused (watchpoints) | after 2 |
 | 5 | Tracing as a runtime feature (CPU steps, events, IO accesses, one merged timeline) | **done**; ROM harness dumps it on failure |
 | 6 | All state `Clone`, later serializable (save states, rewind) | mostly true already |
-| 7 | Disassembler (`Display` for instructions, checked against `objdump`) | any time |
+| 7 | Disassembler (checked by reassembling with `as`) | **done**: in every CPU step of the timeline |
 
 ## What to see
 
@@ -242,7 +242,7 @@ order is: the instruction, the IO accesses it made, the events due after it. Whe
 takes an IRQ comes from `CPU::takes_irq`, which `step` itself uses, so the trace can't disagree
 with the CPU. Payload `CpuStep { kind, address, opcode, cpsr }` (+ the record's `time`), as
 `TimelineKind::Cpu(CpuStep)`; text form
-`          64  cpu arm   0x08000000  e3a00001  cpsr 0000001f` (THUMB opcodes as 4 digits; a
+`          64  cpu arm   0x08000000  e3a00001  cpsr nzcv ift sys` (THUMB opcodes as 4 digits; a
 step that took an IRQ ends `IRQ taken instead`).
 
 | Field | Why |
@@ -281,6 +281,72 @@ with `CpuState` diffs answers "what did this change".
   a BIOS a failing ROM prints its result via an SWI into empty memory, so the harness stops at
   the SWI and IRQ vectors (breakpoints at `0x08`, `0x18`), and the dump ends with the call
   rather than with frames of zero-filled memory. A tiny synthetic failing ROM checks the dump.
-  Opcodes print raw until the disassembler (item 7) exists.
+  Each step line includes its disassembly (item 7).
 - Planned: device tests (DMA, timers) print the timeline on failure.
 - Not done: marking where each ring's coverage starts in a dump (the caveat above).
+
+## 7. Disassembler
+
+`cpu::disassemble(address, opcode, thumb) -> String` (`cpu/disassembler.rs`): decode with the
+existing pure decoder, then format. Used by `TimelineEntry`'s `Display` for CPU steps, with the CPSR shown through `Psr`'s
+`Display` (uppercase letter = bit set: `NZCV`, then `IFT`, then the mode; raw hex if the mode
+bits are invalid):
+
+```text
+          64  cpu arm   0x08000000  e3a00001  mov r0, #1                               cpsr nzcv ift sys
+```
+
+- **Syntax: UAL as GNU `as` accepts it** (`.syntax unified`): mnemonic, then `s`, then the
+  condition (`addseq`); `r0`–`r12`, `sp`, `lr`, `pc`; hex immediates (single digits decimal).
+  Close to modern `objdump`, minus its aliases (`push` for `stmdb sp!`, `svc` for `swi`, `ip`
+  / `fp` / `sl` register names).
+- **The address resolves what's PC-relative**: branch targets print as absolute addresses (ARM:
+  this + 8 + offset; THUMB: this + 4 + offset), and PC-relative loads and THUMB's
+  `add rd, pc, #n` get the address they reach as an `@` comment, so the line still assembles.
+- **What the syntax can't say goes in a comment**: nonzero should-be-zero fields (a compare's
+  Rd, which with Rd = PC even matters; MOV/MVN's and MUL's Rn; THUMB BX's Rd), and the W bit of
+  a post-indexed halfword transfer.
+- No syntax at all: undefined encodings print as `.word` / `.short`; a halfword store with a
+  signed kind as `.word` plus a comment; each THUMB BL half on its own
+  (`bl (1/2): lr = pc + 0x5000`), since joining them needs the neighbouring entry.
+
+### Validation: reassemble and compare
+
+Rather than matching `objdump`'s text (aliases, decimal immediates, register names would all
+need normalising), the output is fed back to the assembler, a stricter check that needs no text
+matching: `thumb_` / `arm_reassembles_to_the_same_instructions` (`--ignored`; needs the `arm-none-eabi`
+toolchain, skipped without it) disassembles **all 65,536 THUMB opcodes** and **50,000 random
+ARM opcodes** (condition NV excluded: reserved on ARMv4), assembles each set with `as`, links at
+`0x0800_0000` so branch targets resolve, and compares every line with its original: the same
+bits, or bits that decode to the same instruction (after normalising what the syntax can't
+distinguish: a rotated immediate's rotation, the comment-only fields above, and THUMB forms
+`as` substitutes, like `adds rd, #n` for `adds rd, rd, #n`).
+
+The ARM side is a scalable fuzzer, set up like the CPU burn-in: `DISASM_OPCODES=n` (default
+50,000) and `DISASM_SEED=s` choose the sample, `DISASM_BATCH=n` (default 10,000) the opcodes per
+assembler run; batch `b` draws from `rng_for(seed, b)`, so batches are independent and run on
+all cores, with progress every 10 seconds and the merged report at the end (`DISASM_REPORT=path`
+to keep it). A mismatch needs no replay: its opcode is in the report and disassembly is
+deterministic. E.g.
+`DISASM_OPCODES=10000000 cargo test --release -p gba-core arm_reassembles -- --ignored --nocapture`.
+
+**Exhaustive sweep (`DISASM_ALL=1`): all 4,026,531,840 ARM opcodes except condition NV, 0
+mismatches** (3,551,270,820 exact, 354,620,370 equivalent, 120,640,650 refused, in the same
+no-syntax categories; 703 s in release on 20 cores, in 40,266 batches of 100,000). With the
+exhaustive THUMB check, every opcode the ARM7TDMI can encode is covered, except ARM's reserved
+NV slice (`0xF000_0000..`; see `cpu_execute.md`, unpredictable cases).
+
+Earlier campaign: **10 million ARM opcodes, 0 mismatches** (8,819,608 exact, 880,457 equivalent,
+299,935 refused, all in the no-syntax categories below; ~3 s in release on 20 cores). Its first
+run found one more `as` substitution: `add rd, pc, #x` without S, for large x, comes back as
+`sub rd, pc, #-x` (the same value modulo 2^32); now normalized. When `-x` isn't encodable `as`
+refuses the line instead ("invalid constant (...) after fixup", 193 lines).
+
+Result at the default sizes: **0 mismatches**. THUMB 60,822 exact + 441 equivalent; ARM 43,983 exact + 4,462
+equivalent. Lines `as` refuses are listed by reason for review; reviewed, they're all
+encodings with no valid syntax (empty register lists, the BL halves, PC where it's
+unpredictable, `msr` with no fields, overlapping `swp` registers), plus `add rd, pc, #large`
+lines that `as` itself mishandles ("invalid constant after fixup", see the campaign above). The first runs found 6
+groups of differences, all fixed: three were `as` choosing an equivalent encoding, three were
+information the text silently dropped (MUL's Rn, BX's Rd, a post-indexed halfword's W bit; now
+comments).
