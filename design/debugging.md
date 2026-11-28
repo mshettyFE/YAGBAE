@@ -10,7 +10,7 @@ keeps internals from leaking out piecemeal.
 |---|---|---|
 | 1 | `run` returns why it stopped (`Stop`) | `FrameDone`, `Breakpoint(addr)`, `StepLimit` |
 | 2 | Side-effect-free inspection (`peek` / `poke`, pure IO reads) | **done** |
-| 3 | Snapshots instead of leaked internals (`CpuState`, per-device views) | **`CpuState` done**; devices next |
+| 3 | Snapshots instead of leaked internals (`CpuState`, per-device views) | **done**: CPU, PPU, interrupts, wait states, scheduler |
 | 4 | Hot-path hooks that cost nothing when unused (watchpoints) | after 2 |
 | 5 | Tracing as a runtime feature (instruction ring buffer, event timeline) | any time |
 | 6 | All state `Clone`, later serializable (save states, rewind) | mostly true already |
@@ -135,11 +135,15 @@ Each part of the machine gives a snapshot: a plain value describing it now.
   references into the CPU, so a debugger can keep it across steps with no lifetime tying it
   to `Gba`. The big use is **diffing**: snapshot before a step and after, show what changed;
   traces and "what did this instruction do" are built that way.
-- **Public types of their own** (`gba_core::state`), not the internals. If `CpuState` held
-  `cpu::Mode` or `Psr`, they'd leak into the public interface (as `Reg` did, briefly). The
-  snapshot types are a small parallel set, each device converting into them: a little
-  duplication, in exchange for a stable interface: the internals can be reorganised freely
-  and only the conversion changes.
+- **Shared value types, not mirrors.** The small types snapshots are made of (`Mode`, `Psr`,
+  `Flags`, `Interrupt`, `Event`, `PpuEvent`) are the emulator's own, re-exported from
+  `gba_core::state`. A first version mirrored each as a separate public type, to keep
+  internals private; that duplicated their definitions and decoding and needed a conversion
+  `match` per type, for a public interface whose only user is our own frontend. They're
+  small, stable, plain data, so sharing them costs nothing; renaming them once to public
+  quality (`Mode::User` not `USR`, `Interrupt` not `Irq`) was cheaper than keeping two copies.
+  Snapshot *structs* remain only where they assemble or decode something stored differently:
+  `CpuState`'s banks, `WaitState`'s decoded wait states, `InterruptState::pending`.
 - **Raw and decoded**: debuggers want `DISPSTAT = 0x0538` *and* "VBlank IRQ enabled, LYC 5,
   in HBlank", so snapshots carry raw register values next to their decoded fields.
 - **Not save states.** A snapshot is a read-only, possibly lossy view, for looking at. A save
@@ -152,11 +156,14 @@ Each part of the machine gives a snapshot: a plain value describing it now.
 
 | Snapshot | Contents |
 |---|---|
-| `CpuState` (done) | `registers: [u32; 16]` as the current mode sees them; the banked registers of every mode (`Banks`); CPSR and the five SPSRs as `StatusRegister` (raw + flags, I/F/T, mode, `None` for invalid mode bits); the pipeline (next instruction's address and the two fetched opcodes) |
-| `PpuState` | line, HBlank / VBlank flags, `DISPSTAT` raw + decoded enables and LYC |
-| `InterruptState` | `IE`, `IF`, `IME` raw + the pending enabled sources |
-| `WaitState` | `WAITCNT` raw + decoded costs per ROM window and save memory |
-| `SchedulerState` | `now`, the pending queue as `(time, event)` |
+| `CpuState` | `registers: [u32; 16]` as the current mode sees them; the banked registers of every mode (`Banks`); the CPSR as a `Psr`; the five SPSRs raw (software can put invalid mode bits there; decode with `Psr::try_from_bits`, which returns `None` for those); the pipeline (next instruction's address and the two fetched opcodes) |
+| `PpuState` | line, HBlank / VBlank, `DISPSTAT` as read + decoded enables, match line, whether it matches |
+| `InterruptState` | `IE`, `IF`, `IME` raw + `pending`: the sources requested *and* enabled, as `Interrupt`s in bit order |
+| `WaitState` | `WAITCNT` raw + wait states per ROM window (`RomWaits`: non-sequential, sequential) and for save memory, + the prefetch-enable bit |
+| `SchedulerState` | `now`, the pending queue as `(time, Event)`, earliest first |
+
+Each device's conversion is a `state()` next to it (`Ppu::state`, `Interrupts::state`, ...),
+reached through `Hardware` to `Gba::{ppu,interrupt,wait,scheduler}_state()`. The value types inside them are the emulator's own (see "Shared value types" above).
 
 `CpuState` replaced the `pub(crate) Gba::register` stopgap; tests read
 `gba.cpu_state().registers[n]`.

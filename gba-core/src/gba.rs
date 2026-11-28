@@ -10,7 +10,7 @@
 use std::collections::BTreeSet;
 
 use crate::cpu::CPU;
-use crate::state::CpuState;
+use crate::state::{CpuState, InterruptState, PpuState, SchedulerState, WaitState};
 use crate::hardware::Hardware;
 
 /// Why `run` returned.
@@ -115,6 +115,26 @@ impl Gba {
     /// pipeline. A copy, so it can be kept and compared with a later one.
     pub fn cpu_state(&self) -> CpuState {
         self.cpu.state()
+    }
+
+    /// The PPU's timing and `DISPSTAT`.
+    pub fn ppu_state(&self) -> PpuState {
+        self.hardware.ppu_state()
+    }
+
+    /// `IE`, `IF`, `IME`, and what's pending.
+    pub fn interrupt_state(&self) -> InterruptState {
+        self.hardware.interrupt_state()
+    }
+
+    /// `WAITCNT` and the wait states it sets.
+    pub fn wait_state(&self) -> WaitState {
+        self.hardware.wait_state()
+    }
+
+    /// Time and the pending events.
+    pub fn scheduler_state(&self) -> SchedulerState {
+        self.hardware.scheduler_state()
     }
 
     /// Cycles since power-on.

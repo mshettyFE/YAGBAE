@@ -105,3 +105,16 @@ fn peek_and_poke_through_the_console() {
     gba.run(1);
     assert_eq!(gba.cpu_state().registers[2], 0x1234_5678, "the load sees the poked value");
 }
+
+/// Every device snapshot is reachable from the console, and reflects the machine at power-on.
+#[test]
+fn device_snapshots_at_power_on() {
+    use crate::state::{Event, PpuEvent};
+    let gba = Gba::new(rom(&[B_SELF]));
+    assert_eq!((gba.ppu_state().line, gba.ppu_state().vblank), (0, false));
+    assert!(gba.interrupt_state().pending.is_empty());
+    assert_eq!(gba.wait_state().waitcnt, 0);
+    let scheduler = gba.scheduler_state();
+    assert_eq!(scheduler.pending.first(), Some(&(960, Event::Ppu(PpuEvent::HBlankStart))));
+    assert_eq!(scheduler.now, gba.cycles());
+}
