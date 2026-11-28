@@ -118,3 +118,68 @@ fn device_snapshots_at_power_on() {
     assert_eq!(scheduler.pending.first(), Some(&(960, Event::Ppu(PpuEvent::HBlankStart))));
     assert_eq!(scheduler.now, gba.cycles());
 }
+
+mod timeline {
+    use super::*;
+    use crate::state::{Event, PpuEvent};
+    use crate::trace::TimelineKind;
+
+    /// The timeline as `(time, kind)`, leaving out sequence numbers.
+    fn recorded(gba: &Gba) -> Vec<(u64, TimelineKind)> {
+        gba.timeline().iter().map(|entry| (entry.time, entry.kind)).collect()
+    }
+
+    fn ppu(time: u64, event: PpuEvent) -> (u64, TimelineKind) {
+        (time, TimelineKind::Event(Event::Ppu(event)))
+    }
+
+    #[test]
+    fn off_by_default() {
+        let mut gba = Gba::new(rom(&[B_SELF]));
+        gba.run_frame();
+        assert!(gba.timeline().is_empty());
+    }
+
+    /// Recording starts when switched on, mid-run, and lists events at their due times.
+    #[test]
+    fn records_from_when_enabled() {
+        let mut gba = Gba::new(rom(&[B_SELF]));
+        gba.run_frame(); // up to line 160, unrecorded
+        gba.enable_timeline(100);
+        while gba.cycles() < 162 * LINE {
+            gba.run(1);
+        }
+        assert_eq!(
+            recorded(&gba),
+            [
+                ppu(160 * LINE + 960, PpuEvent::HBlankStart),
+                ppu(161 * LINE, PpuEvent::LineEnd),
+                ppu(161 * LINE + 960, PpuEvent::HBlankStart),
+                ppu(162 * LINE, PpuEvent::LineEnd),
+            ]
+        );
+    }
+
+    /// The capacity bounds memory: only the newest entries are kept.
+    #[test]
+    fn keeps_only_the_newest() {
+        let mut gba = Gba::new(rom(&[B_SELF]));
+        gba.enable_timeline(3);
+        gba.run_frame();
+        let kept = recorded(&gba);
+        assert_eq!(kept.len(), 3);
+        assert_eq!(kept.last(), Some(&ppu(160 * LINE, PpuEvent::LineEnd)), "the event that ended the frame");
+    }
+
+    #[test]
+    fn disabling_frees_it() {
+        let mut gba = Gba::new(rom(&[B_SELF]));
+        gba.enable_timeline(100);
+        gba.run_frame();
+        assert!(!gba.timeline().is_empty());
+        gba.disable_timeline();
+        assert!(gba.timeline().is_empty());
+        gba.run_frame();
+        assert!(gba.timeline().is_empty(), "and records nothing more");
+    }
+}

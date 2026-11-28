@@ -11,6 +11,7 @@ mod waitstates;
 
 use crate::bus::{Access, Bus, Size, Timed, Width};
 use crate::state::{InterruptState, PpuState, SchedulerState, WaitState};
+use crate::trace::{Timeline, TimelineEntry};
 use clocked::{Clocked, Signals, Timing, dispatch};
 use interrupts::Interrupts;
 use memory_map::{Mapping, Target, decode};
@@ -60,9 +61,8 @@ pub(crate) struct Hardware {
     scheduler: Scheduler,
     /// How producers fill the scheduler
     timing: Timing,
-    /// Every event handled, in order, for comparing the two timing modes; test only.
-    #[cfg(test)]
-    event_log: Vec<(u64, Event)>,
+    /// The hardware timeline, when tracing is on (see `trace`).
+    timeline: Option<Timeline>,
 }
 
 /// Scheduling mode.
@@ -90,8 +90,7 @@ impl Hardware {
             ppu: Ppu::default(),
             scheduler: Scheduler::default(),
             timing,
-            #[cfg(test)]
-            event_log: Vec::new(),
+            timeline: None,
         };
         // Power-on: when scheduling, producers seed their first events. When polling, their
         // counters start at zero and `poll` finds the events.
@@ -250,6 +249,22 @@ impl Hardware {
         self.ppu.take_frame_done()
     }
 
+    /// Start recording the hardware timeline, each kind's ring keeping its last `capacity`
+    /// entries. Replaces any timeline already recorded.
+    pub fn enable_timeline(&mut self, capacity: usize) {
+        self.timeline = Some(Timeline::new(capacity));
+    }
+
+    /// Stop recording, and free the timeline.
+    pub fn disable_timeline(&mut self) {
+        self.timeline = None;
+    }
+
+    /// The recorded timeline, merged, oldest first; empty when tracing is off.
+    pub fn timeline(&self) -> Vec<TimelineEntry> {
+        self.timeline.as_ref().map_or_else(Vec::new, Timeline::merged)
+    }
+
     /// The CPU's IRQ input. Not inlined to keep Hardware interface intact
     pub fn irq_line(&self) -> bool {
         self.interrupts.irq_line()
@@ -260,8 +275,9 @@ impl Hardware {
     /// unit, and before any IO access. See `design/scheduler.md`.
     pub fn run_due_events(&mut self) {
         while let Some((at, event)) = self.scheduler.pop_due() {
-            #[cfg(test)]
-            self.event_log.push((at, event));
+            if let Some(timeline) = &mut self.timeline {
+                timeline.event(at, event);
+            }
             // Split the borrows: the producer, the consumers it may signal, and the queue.
             let Hardware { ppu, interrupts, scheduler, timing, .. } = self;
             let mut signals = Signals { interrupts };

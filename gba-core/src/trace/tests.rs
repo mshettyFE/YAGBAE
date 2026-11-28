@@ -42,7 +42,7 @@ fn sequence_numbers_are_shared_across_rings() {
 /// The merged view is in recording order, numbered by the shared counter.
 #[test]
 fn merged_view_in_order() {
-    let mut timeline = Timeline::new(10);
+    let mut timeline = Timeline::new(TimelineCapacity::all(10));
     timeline.event(960, HBLANK_START);
     timeline.event(1232, LINE_END);
     let merged = timeline.merged();
@@ -53,7 +53,7 @@ fn merged_view_in_order() {
 /// Dropping old entries doesn't renumber: sequence numbers keep counting.
 #[test]
 fn a_full_ring_keeps_counting() {
-    let mut timeline = Timeline::new(2);
+    let mut timeline = Timeline::new(TimelineCapacity::all(2));
     for time in 0..5 {
         timeline.event(time, LINE_END);
     }
@@ -65,4 +65,63 @@ fn a_full_ring_keeps_counting() {
 fn entries_print_one_per_line() {
     let entry = TimelineEntry { seq: 7, time: 1232, kind: TimelineKind::Event(LINE_END) };
     assert_eq!(entry.to_string(), "        1232  event Ppu(LineEnd)");
+}
+
+fn io(direction: IoDirection, offset: u32, size: Size, value: u32) -> IoAccess {
+    IoAccess { direction, offset, size, value }
+}
+
+/// Events and IO accesses, in separate rings, come back interleaved in the order they were
+/// recorded, including within one cycle.
+#[test]
+fn merged_view_interleaves_the_rings() {
+    let mut timeline = Timeline::new(TimelineCapacity::all(10));
+    timeline.io(950, io(IoDirection::Write, 0x004, Size::Half, 0x0010));
+    timeline.event(960, HBLANK_START);
+    timeline.io(960, io(IoDirection::Read, 0x004, Size::Half, 0x0012)); // same cycle as the event
+    timeline.event(1232, LINE_END);
+    let kinds: Vec<TimelineKind> = timeline.merged().iter().map(|e| e.kind).collect();
+    assert_eq!(
+        kinds,
+        [
+            TimelineKind::Io(io(IoDirection::Write, 0x004, Size::Half, 0x0010)),
+            TimelineKind::Event(HBLANK_START),
+            TimelineKind::Io(io(IoDirection::Read, 0x004, Size::Half, 0x0012)),
+            TimelineKind::Event(LINE_END),
+        ]
+    );
+}
+
+/// Each kind has its own ring: a flood of IO doesn't push out events.
+#[test]
+fn a_flood_of_io_keeps_the_events() {
+    let mut timeline = Timeline::new(TimelineCapacity::all(4));
+    timeline.event(960, HBLANK_START);
+    for time in 961..1000 {
+        timeline.io(time, io(IoDirection::Read, 0x004, Size::Half, 0));
+    }
+    let merged = timeline.merged();
+    assert_eq!(merged.first().map(|e| e.kind), Some(TimelineKind::Event(HBLANK_START)), "the event survived");
+    assert_eq!(merged.len(), 1 + 4, "the event plus the IO ring's last four");
+}
+
+#[test]
+fn io_entries_print_address_and_value_at_their_size() {
+    let entry = |kind| TimelineEntry { seq: 0, time: 5000, kind: TimelineKind::Io(kind) }.to_string();
+    assert_eq!(entry(io(IoDirection::Read, 0x004, Size::Half, 0x12)), "        5000  io read  0x04000004 = 0x0012");
+    assert_eq!(entry(io(IoDirection::Write, 0x200, Size::Word, 0x0001_2001)), "        5000  io write 0x04000200 = 0x00012001");
+    assert_eq!(entry(io(IoDirection::Write, 0x301, Size::Byte, 0x80)), "        5000  io write 0x04000301 = 0x80");
+}
+
+/// Each ring is sized on its own.
+#[test]
+fn capacities_are_per_ring() {
+    let mut timeline = Timeline::new(TimelineCapacity { events: 1, io: 3 });
+    for time in 0..5 {
+        timeline.event(time, LINE_END);
+        timeline.io(time, io(IoDirection::Read, 0x006, Size::Half, time as u32));
+    }
+    let merged = timeline.merged();
+    let events = merged.iter().filter(|e| matches!(e.kind, TimelineKind::Event(_))).count();
+    assert_eq!((events, merged.len() - events), (1, 3));
 }

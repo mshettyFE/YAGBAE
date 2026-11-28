@@ -11,6 +11,7 @@ use std::collections::BTreeSet;
 
 use crate::cpu::CPU;
 use crate::state::{CpuState, InterruptState, PpuState, SchedulerState, WaitState};
+use crate::trace::TimelineEntry;
 use crate::hardware::Hardware;
 
 /// Why `run` returned.
@@ -135,6 +136,23 @@ impl Gba {
     /// Time and the pending events.
     pub fn scheduler_state(&self) -> SchedulerState {
         self.hardware.scheduler_state()
+    }
+
+    /// Start recording the hardware timeline (handled events; later IO accesses), each kind
+    /// keeping its last `capacity` entries. Off by default; switch on or off between runs.
+    pub fn enable_timeline(&mut self, capacity: usize) {
+        self.hardware.enable_timeline(capacity);
+    }
+
+    /// Stop recording, and free the timeline.
+    pub fn disable_timeline(&mut self) {
+        self.hardware.disable_timeline();
+    }
+
+    /// The recorded timeline, every kind merged into the order things happened, oldest first.
+    /// Empty when tracing is off.
+    pub fn timeline(&self) -> Vec<TimelineEntry> {
+        self.hardware.timeline()
     }
 
     /// Cycles since power-on.

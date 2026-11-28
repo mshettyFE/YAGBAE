@@ -92,13 +92,18 @@ fn matches_the_closed_form() {
 fn both_modes_handle_the_same_events() {
     let mut scheduling = Hardware::new(Timing::Scheduling);
     let mut polling = Hardware::new(Timing::Polling);
+    for hw in [&mut scheduling, &mut polling] {
+        hw.enable_timeline(1 << 16); // room for everything this test handles
+    }
     for t in sync_times(0x5EED_E0E1, 10) {
         assert_eq!(state_at(&mut scheduling, t), state_at(&mut polling, t), "t = {t}");
     }
-    let first_difference = scheduling.event_log.iter().zip(&polling.event_log).position(|(a, b)| a != b);
+    let (scheduling, polling) = (scheduling.timeline(), polling.timeline());
+    let first_difference = scheduling.iter().zip(&polling).position(|(a, b)| a != b);
     assert_eq!(first_difference, None, "first differing event");
-    assert_eq!(scheduling.event_log.len(), polling.event_log.len());
-    assert!(scheduling.event_log.len() > 2 * 228 * 9, "covers whole frames");
+    assert_eq!(scheduling.len(), polling.len());
+    assert!(scheduling.len() > 2 * 228 * 9, "covers whole frames");
+    assert!(scheduling.len() < 1 << 16, "nothing dropped");
 }
 
 /// `IF`, as a game reads it.

@@ -9,7 +9,7 @@
 use std::collections::VecDeque;
 use std::fmt;
 
-use crate::state::Event;
+use crate::state::{Event, Size};
 
 /// A bounded history: once full, recording a new entry drops the oldest.
 #[derive(Clone, Debug)]
@@ -56,13 +56,13 @@ pub(crate) struct Timeline {
     /// effective shared uuid generator
     next_seq: u64,
     events: Ring<Record<Event>>,
-    // Next: io: Ring<Record<IoAccess>>.
+    io: Ring<Record<IoAccess>>,
 }
 
 impl Timeline {
-    /// Empty rings, each holding at most `capacity` entries.
-    pub fn new(capacity: usize) -> Timeline {
-        Timeline { next_seq: 0, events: Ring::new(capacity) }
+    /// Empty rings, each sized as `capacity` says.
+    pub fn new(capacity: TimelineCapacity) -> Timeline {
+        Timeline { next_seq: 0, events: Ring::new(capacity.events), io: Ring::new(capacity.io) }
     }
 
     /// A scheduler event was handled. `time` is when it was due.
@@ -70,12 +70,40 @@ impl Timeline {
         record(&mut self.next_seq, &mut self.events, time, event);
     }
 
+    /// A bus master accessed an IO register. `time` is when the access started.
+    pub fn io(&mut self, time: u64, access: IoAccess) {
+        record(&mut self.next_seq, &mut self.io, time, access);
+    }
+
     /// Every ring's entries, merged into the order they happened in, oldest first.
     pub fn merged(&self) -> Vec<TimelineEntry> {
-        let mut entries: Vec<TimelineEntry> = public(&self.events).collect();
-        // With more rings: `.chain(public(&self.io))` and so on.
+        let mut entries: Vec<TimelineEntry> = public(&self.events).chain(public(&self.io)).collect();
         entries.sort_by_key(|entry| entry.seq);
         entries
+    }
+}
+
+/// How many entries each of the timeline's rings keeps. Separate because the kinds differ so
+/// much in volume: events are ~2 per scanline, while a game polling `DISPSTAT` makes an IO
+/// access every ~10 cycles. Each must be at least 1.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct TimelineCapacity {
+    pub events: usize,
+    pub io: usize,
+}
+
+impl TimelineCapacity {
+    /// The same capacity for every ring.
+    pub const fn all(capacity: usize) -> TimelineCapacity {
+        TimelineCapacity { events: capacity, io: capacity }
+    }
+}
+
+/// About 9 frames of events (456 per frame), and 64K IO accesses: a couple of frames of a
+/// polling loop, much longer for most code.
+impl Default for TimelineCapacity {
+    fn default() -> TimelineCapacity {
+        TimelineCapacity { events: 4096, io: 65536 }
     }
 }
 
@@ -109,7 +137,8 @@ pub struct TimelineEntry {
 pub enum TimelineKind {
     /// A scheduler event was handled.
     Event(Event),
-    // Next: IoRead { offset, value }, IoWrite { offset, value, mask }.
+    /// A bus master read or wrote an IO register.
+    Io(IoAccess),
 }
 
 impl From<Event> for TimelineKind {
@@ -118,11 +147,43 @@ impl From<Event> for TimelineKind {
     }
 }
 
+impl From<IoAccess> for TimelineKind {
+    fn from(access: IoAccess) -> TimelineKind {
+        TimelineKind::Io(access)
+    }
+}
+
+/// One access to the IO block, as the program made it: one entry per byte, halfword or word
+/// access (not per register touched). Debugger peeks and pokes aren't recorded.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct IoAccess {
+    pub direction: IoDirection,
+    /// Offset into the IO block (`0x0400_0000`), aligned to `size`.
+    pub offset: u32,
+    pub size: Size,
+    /// What was read, or written.
+    pub value: u32,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum IoDirection {
+    Read,
+    Write,
+}
+
 /// One line per entry: the time, then what happened.
 impl fmt::Display for TimelineEntry {
     fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
         match self.kind {
             TimelineKind::Event(event) => write!(f, "{:>12}  event {event:?}", self.time),
+            TimelineKind::Io(IoAccess { direction, offset, size, value }) => {
+                let digits = 2 * size.bytes() as usize;
+                let verb = match direction {
+                    IoDirection::Read => "read ",
+                    IoDirection::Write => "write",
+                };
+                write!(f, "{:>12}  io {verb} {:#010x} = {value:#0width$x}", self.time, 0x0400_0000 + offset, width = digits + 2)
+            }
         }
     }
 }

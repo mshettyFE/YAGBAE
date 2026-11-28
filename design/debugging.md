@@ -12,7 +12,7 @@ keeps internals from leaking out piecemeal.
 | 2 | Side-effect-free inspection (`peek` / `poke`, pure IO reads) | **done** |
 | 3 | Snapshots instead of leaked internals (`CpuState`, per-device views) | **done**: CPU, PPU, interrupts, wait states, scheduler |
 | 4 | Hot-path hooks that cost nothing when unused (watchpoints) | after 2 |
-| 5 | Tracing as a runtime feature (instruction ring buffer, event timeline) | any time |
+| 5 | Tracing as a runtime feature (instruction ring, hardware timeline) | **timeline: events done**; IO accesses, instructions next |
 | 6 | All state `Clone`, later serializable (save states, rewind) | mostly true already |
 | 7 | Disassembler (`Display` for instructions, checked against `objdump`) | any time |
 
@@ -167,3 +167,84 @@ reached through `Hardware` to `Gba::{ppu,interrupt,wait,scheduler}_state()`. The
 
 `CpuState` replaced the `pub(crate) Gba::register` stopgap; tests read
 `gba.cpu_state().registers[n]`.
+
+## 5. Tracing
+
+Recent history, kept in bounded ring buffers, switched on and off at runtime. For answering
+"how did it get here?" and "what did the game do to this device, and what happened next?".
+
+### One ring per kind, merged when read
+
+Kinds of history differ wildly in volume: events are ~2 per scanline, but a game waiting for
+VBlank reads `DISPSTAT` every ~10 cycles, and a 32 KB DMA is 8,000 units. One shared bounded
+ring would let the noisiest kind push everything else out, including the register write that
+set things up. So each kind gets its own ring and capacity:
+
+- **Instructions** (`Gba`).
+- **Hardware timeline** (`Hardware`): **events** (done), **IO accesses** (next), later
+  **DMA** (as start / end records, not per unit; per-unit detail an opt-in if ever needed).
+
+The order *between* kinds is still the point ("wrote `DMA3CNT_H`, then `HBlankStart`, then the
+transfer"), but that needs a merged *view*, not shared storage:
+
+- **A shared sequence number** stamps every entry, across rings. `time` alone can't order
+  entries within one cycle (an IO write and an event due that cycle); the counter records the
+  order they actually happened in.
+- **`timeline()` merges** the rings by sequence number, at read time: the cost is paid only
+  when someone looks.
+- Caveat: rings cover different spans (IO might reach back half a frame, events ten), so the
+  early part of a merged view can have events with no IO beside them. A dump should mark
+  where each ring's coverage starts.
+
+### Shape: a generic record, not a trait
+
+```rust
+struct Record<K> { seq: u64, time: u64, what: K }   // what every kind shares
+
+struct Timeline {
+    next_seq: u64,                     // the shared counter
+    events: Ring<Record<Event>>,
+    // next: io: Ring<Record<IoAccess>>; later dma: Ring<Record<DmaTransfer>>
+}
+```
+
+The shared part is data (sequence number, time), so it lives once in `Record<K>`; each kind
+is just its payload type plus a `From` into the public `TimelineKind`. Recording and merging
+are written once, generic over the payload. A trait (`fn seq(); fn time()`) would be
+implemented identically by every kind. One may appear later for per-kind *recording policy*
+(e.g. collapsing thousands of identical `DISPSTAT` reads into one entry with a count, or
+filtering IO by offset), which really does differ by kind.
+
+### Instruction entries (next after IO)
+
+| Field | Why |
+|---|---|
+| `kind` | `Instruction`, or `Interrupt` for a step that takes an IRQ (it executes nothing, so logging `pipeline[0]` would show an instruction that never ran); later other exception entries |
+| `address` | where it ran from |
+| `opcode` | **raw**: decoded only when looked at (the decoder is pure), so recording is a few stores |
+| `cpsr` | before the step: ARM or THUMB (needed to decode), whether a conditional instruction actually ran (its condition + these flags), the mode |
+| `time` | to line up with the timeline |
+
+About 24 bytes each: 64K instructions is ~1.5 MB. Registers are **not** recorded per
+instruction (64+ bytes each); the path answers "how did it get here", and single-stepping
+with `CpuState` diffs answers "what did this change".
+
+### Behavior
+
+- **Off by default, and off costs nothing**: no memory, one predictable `if` per record site.
+- **Enabling allocates** the rings (each with the given capacity); **disabling frees** them.
+  Switchable between `run` calls at any time; recording starts from that point.
+- **Bounded**: when a ring is full, its oldest entry goes.
+- **Reading copies**: `Gba::timeline()` returns the merged entries, oldest first, as a `Vec`,
+  like a snapshot.
+- **Text dump**: `Display` for entries, one line each.
+- **Event entries** are stamped with the event's **due** time (it's handled at the next sync
+  point, at or after it).
+- The timeline replaces the `cfg(test)` `event_log`: the scheduler equivalence test enables
+  it with a large capacity and compares the two modes' timelines.
+
+### Uses planned
+
+- The ROM test harness dumps the last N instructions (disassembled, once item 7 exists) and
+  the timeline automatically when a ROM fails.
+- Device tests (DMA, timers) print the timeline on failure.
