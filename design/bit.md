@@ -81,12 +81,18 @@ The positions of a mask's set bits, lowest first; visits only the set bits
   `fsxc` order (highest first), so it isn't a walk over the set bits.
 - `block_transfer.rs`: `count_ones` for the list's length (std; fine).
 
-## A bool as a bit
+## A bool as a bit (left as is)
 
 `if set { bit } else { 0 }`, as identical closures.
 
 - `psr.rs:91`: packing the CPSR's flags.
 - `ppu.rs:100`: packing `DISPSTAT`'s flags.
+
+Tried as `bits::bit_if(set, bit)` and removed: two one-line callers, and it duplicates
+`Field::put_flag`. It exists only because these flags are masks (`1 << n`) rather than
+`Field`s. The direction instead: single-bit flags as `Field::bit(n)`, checked with `.flag(v)`
+and packed with `.put_flag(set)`, when those registers are next touched (DMA's `CNT_H` bits
+first). `Field` is `u32`-only today, so `u16` registers need a story first.
 
 ## Rotation (done: `RotatedImmediate::rotated`, `transfer::rotate_misaligned`)
 
@@ -108,3 +114,13 @@ rather than a bit one.
 
 - `alu.rs:25`, `:34`, `:35`; `multiply.rs:45`; `shifter.rs:45`.
 - `condition.rs:58`: unpacking N, Z, C, V from a nibble.
+
+## Bytes as bits (done: `u8::BITS`)
+
+`8 * n` where `n` counts bytes (a lane, a misalignment, a PSR byte) is written
+`u8::BITS * n`, so the line says what the 8 is. No helper: a conversion function would only
+rename the multiplication.
+
+- `bits.rs` (`lane`), `transfer.rs` (`rotate_misaligned`), `psr_transfer.rs` (`byte_mask`).
+- Not a byte conversion: `instruction.rs`'s `2 * rotate`, the ARM encoding counting the
+  rotation in 2-bit steps; documented on the field.

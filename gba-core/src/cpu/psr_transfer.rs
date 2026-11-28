@@ -65,7 +65,7 @@ impl CPU {
 
 /// The 4-bit field mask (f, s, x, c from high to low) as a mask over the PSR's bytes.
 fn byte_mask(field_mask: u8) -> u32 {
-    one_positions(field_mask as u32).map(|byte| 0xFF << (8 * byte)).fold(0, |a, b| a | b)
+    one_positions(field_mask as u32).map(|byte| 0xFF << (u8::BITS * byte)).fold(0, |a, b| a | b)
 }
 
 #[cfg(test)]

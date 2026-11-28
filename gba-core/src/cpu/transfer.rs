@@ -150,7 +150,7 @@ fn rotate_misaligned<T: Width>(value: T, addr: u32) -> u32 {
     // Only halfword and word loads rotate: a byte can't be misaligned.
     debug_assert!(T::SIZE != Size::Byte, "byte loads never rotate");
     let misalignment = addr & (T::SIZE.bytes() - 1);
-    value.to_u32().rotate_right(8 * misalignment)
+    value.to_u32().rotate_right(u8::BITS * misalignment)
 }
 
 #[cfg(test)]

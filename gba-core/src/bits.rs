@@ -137,7 +137,7 @@ pub(crate) const fn repeat_half(half: u16) -> u32 {
 pub(crate) fn lane<N: Width, C: Width>(value: C, addr: u32) -> N {
     debug_assert!(N::SIZE <= C::SIZE, "a {:?} lane of a {:?}", N::SIZE, C::SIZE);
     let lane = align(addr & (C::SIZE.bytes() - 1), N::SIZE);
-    N::from_u32(value.to_u32() >> (8 * lane))
+    N::from_u32(value.to_u32() >> (u8::BITS * lane))
 }
 
 /// `addr` forced down to a multiple of `size`. The GBA's bus does this to
