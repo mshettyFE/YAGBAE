@@ -41,12 +41,6 @@ pub const fn low_reg(op: u32, lo: u32) -> Reg {
     Reg::from_index(bits(op, lo + 2, lo))
 }
 
-/// The ARM condition field, bits 31–28.
-#[inline]
-pub const fn condition(op: u32) -> u32 {
-    bits(op, 31, 28)
-}
-
 // ---------------------------------------------------------------------------------------------
 // Decode / encode
 //

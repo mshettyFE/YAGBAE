@@ -18,7 +18,7 @@ fn register_fields() {
     assert_eq!(reg(op, 16), Reg::R2);
     assert_eq!(reg(op, 12), Reg::R1);
     assert_eq!(reg(op, 0), Reg::R3);
-    assert_eq!(condition(op), 0b1110);
+    assert_eq!(A_COND.get(op), 0b1110);
     // THUMB ADD R0, R1, R2 (format 2: 0001100 Rn Rs Rd): Rd bits 2–0, Rs 5–3, Rn 8–6
     let t = 0b0001_1000_1000_1000u32;
     assert_eq!(low_reg(t, 0), Reg::R0);
