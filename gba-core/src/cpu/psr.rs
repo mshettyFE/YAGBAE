@@ -7,6 +7,8 @@
 //!  N  Z  C  V |   reserved    | I F T | M[4:0]
 //! ```
 
+use std::fmt;
+
 use super::registers::Mode;
 use super::unpredictable;
 
@@ -98,3 +100,28 @@ impl Psr {
             | self.reserved
     }
 }
+
+/// Compact, as debuggers show it: each bit's letter in uppercase when set, lowercase when clear
+/// (`NZCV` flags, then `IFT`: IRQs masked, FIQs masked, THUMB), then the mode. E.g.
+/// `nZCv Ift sys`: Z and C set, IRQs masked, FIQs enabled, ARM state, System mode.
+impl fmt::Display for Psr {
+    fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
+        let letter = |set: bool, upper: char| if set { upper } else { upper.to_ascii_lowercase() };
+        let Flags { n, z, c, v } = self.flags;
+        write!(
+            f,
+            "{}{}{}{} {}{}{} {}",
+            letter(n, 'N'),
+            letter(z, 'Z'),
+            letter(c, 'C'),
+            letter(v, 'V'),
+            letter(self.irq_disabled, 'I'),
+            letter(self.fiq_disabled, 'F'),
+            letter(self.thumb, 'T'),
+            self.mode.abbreviation()
+        )
+    }
+}
+
+#[cfg(test)]
+mod tests;
