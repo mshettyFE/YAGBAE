@@ -50,6 +50,13 @@ impl<T: Width> Field<T> {
         Field::new(n, 1)
     }
 
+    /// The bits the field covers, as a `u32` whatever `T` is. What the typed `mask` (below)
+    /// is built from.
+    const fn mask_bits(self) -> u32 {
+        let ones = if self.width == 32 { u32::MAX } else { (1 << self.width) - 1 };
+        ones << self.lo
+    }
+
     /// The field's value, shifted down to bit 0.
     #[inline]
     pub(crate) fn get(self, value: T) -> T {
@@ -78,6 +85,22 @@ impl<T: Width> Field<T> {
         T::from_u32((set as u32) << self.lo)
     }
 }
+
+/// `mask`, typed as the register: one inherent impl per width. A `const fn` in the generic
+/// `impl<T: Width>` can't make a `T` (that takes `Width::from_u32`, a trait method), but an
+/// impl on a concrete `Field<u16>` can just cast. So register masks combine fields in `const`s,
+/// in the register's own type: `const WRITABLE: u16 = A.mask() | B.mask()`.
+macro_rules! typed_mask {
+    ($($t:ty),*) => {$(
+        impl Field<$t> {
+            /// The bits the field covers, as a mask of the register's type.
+            pub(crate) const fn mask(self) -> $t {
+                self.mask_bits() as $t
+            }
+        }
+    )*};
+}
+typed_mask!(u8, u16, u32);
 
 #[cfg(test)]
 mod tests;

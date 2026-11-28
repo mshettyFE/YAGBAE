@@ -13,6 +13,7 @@ use super::clocked::{Clocked, Signals};
 use super::interrupts::Interrupt;
 use super::io::ByteMask;
 use super::scheduler::Scheduler;
+use crate::field::Field;
 use crate::state::PpuState;
 
 /// IO offsets of the PPU's registers.
@@ -20,14 +21,16 @@ pub const DISPSTAT: u32 = 0x004;
 pub const VCOUNT: u32 = 0x006;
 
 /// `DISPSTAT` bits.
-const VBLANK_FLAG: u16 = 1 << 0;
-const HBLANK_FLAG: u16 = 1 << 1;
-const VCOUNT_FLAG: u16 = 1 << 2;
-const VBLANK_IRQ: u16 = 1 << 3;
-const HBLANK_IRQ: u16 = 1 << 4;
-const VCOUNT_IRQ: u16 = 1 << 5;
-/// The bits software can write: the interrupt enables (3–5) and LYC (8–15).
-const DISPSTAT_WRITABLE: u16 = 0xFF38;
+const VBLANK_FLAG: Field<u16> = Field::bit(0);
+const HBLANK_FLAG: Field<u16> = Field::bit(1);
+const VCOUNT_FLAG: Field<u16> = Field::bit(2);
+const VBLANK_IRQ: Field<u16> = Field::bit(3);
+const HBLANK_IRQ: Field<u16> = Field::bit(4);
+const VCOUNT_IRQ: Field<u16> = Field::bit(5);
+/// The line to match (LYC).
+const LYC: Field<u16> = Field::new(8, 8);
+/// The bits software can write: the interrupt enables and LYC.
+const DISPSTAT_WRITABLE: u16 = VBLANK_IRQ.mask() | HBLANK_IRQ.mask() | VCOUNT_IRQ.mask() | LYC.mask();
 
 pub const DOTS_PER_LINE: u32 = 1232;
 pub const HBLANK_START_DOT: u32 = 960;
@@ -75,7 +78,7 @@ impl Ppu {
 
     /// Whether the current line is the one `DISPSTAT` asks to match.
     pub fn vcount_matches(&self) -> bool {
-        self.vcount == self.dispstat_control >> 8
+        self.vcount == LYC.get(self.dispstat_control)
     }
 
     /// The PPU's timing and `DISPSTAT`, for snapshots.
@@ -88,7 +91,7 @@ impl Ppu {
             vblank_irq: self.irq_enabled(VBLANK_IRQ),
             hblank_irq: self.irq_enabled(HBLANK_IRQ),
             vcount_irq: self.irq_enabled(VCOUNT_IRQ),
-            match_line: self.dispstat_control >> 8,
+            match_line: LYC.get(self.dispstat_control),
             line_matches: self.vcount_matches(),
         }
     }
@@ -97,11 +100,10 @@ impl Ppu {
     pub fn read(&self, offset: u32) -> u16 {
         match offset {
             DISPSTAT => {
-                let flag = |set: bool, bit: u16| if set { bit } else { 0 };
                 self.dispstat_control
-                    | flag(self.vblank, VBLANK_FLAG)
-                    | flag(self.hblank, HBLANK_FLAG)
-                    | flag(self.vcount_matches(), VCOUNT_FLAG)
+                    | VBLANK_FLAG.put_flag(self.vblank)
+                    | HBLANK_FLAG.put_flag(self.hblank)
+                    | VCOUNT_FLAG.put_flag(self.vcount_matches())
             }
             VCOUNT => self.vcount,
             _ => unreachable!("no PPU register at IO offset {offset:#x}"),
@@ -117,8 +119,8 @@ impl Ppu {
         }
     }
 
-    fn irq_enabled(&self, bit: u16) -> bool {
-        self.dispstat_control & bit != 0
+    fn irq_enabled(&self, irq: Field<u16>) -> bool {
+        irq.flag(self.dispstat_control)
     }
 
     /// Whether a frame has finished (VBlank started) since the last call.

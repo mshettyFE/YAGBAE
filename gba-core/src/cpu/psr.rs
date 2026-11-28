@@ -10,18 +10,22 @@
 use std::fmt;
 
 use super::registers::Mode;
+use crate::field::Field;
 use super::unpredictable;
 
-const N_BIT: u32 = 1 << 31;
-const Z_BIT: u32 = 1 << 30;
-const C_BIT: u32 = 1 << 29;
-const V_BIT: u32 = 1 << 28;
-const I_BIT: u32 = 1 << 7;
-const F_BIT: u32 = 1 << 6;
-const T_BIT: u32 = 1 << 5;
-const MODE_MASK: u32 = 0b11111;
+const N: Field = Field::bit(31);
+const Z: Field = Field::bit(30);
+const C: Field = Field::bit(29);
+const V: Field = Field::bit(28);
+/// IRQs disabled.
+pub(super) const I: Field = Field::bit(7);
+/// FIQs disabled.
+pub(super) const F: Field = Field::bit(6);
+/// THUMB state.
+pub(super) const T: Field = Field::bit(5);
+const MODE: Field = Field::new(0, 5);
 /// Bits 8–27: no meaning on the ARM7TDMI.
-const RESERVED_MASK: u32 = !(N_BIT | Z_BIT | C_BIT | V_BIT | I_BIT | F_BIT | T_BIT | MODE_MASK);
+const RESERVED_MASK: u32 = !(N.mask() | Z.mask() | C.mask() | V.mask() | I.mask() | F.mask() | T.mask() | MODE.mask());
 
 /// The condition flags, bits 31–28 of a PSR. Set by the ALU, read by condition checks.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
@@ -55,7 +59,7 @@ impl Psr {
     /// Decode a raw PSR value, e.g. from `MSR`. Invalid mode bits are unpredictable; the mode
     /// then falls back to `current_mode` (see `unpredictable::invalid_mode_bits`).
     pub fn from_bits(bits: u32, current_mode: Mode) -> Psr {
-        let mode = match Mode::from_bits(bits & MODE_MASK) {
+        let mode = match Mode::from_bits(MODE.get(bits)) {
             Some(mode) => mode,
             None => unpredictable::invalid_mode_bits(bits, current_mode),
         };
@@ -66,21 +70,21 @@ impl Psr {
     /// value (snapshots), where garbage in an SPSR is legitimate rather than an unpredictable
     /// case.
     pub fn try_from_bits(bits: u32) -> Option<Psr> {
-        Mode::from_bits(bits & MODE_MASK).map(|mode| Psr::with_mode(bits, mode))
+        Mode::from_bits(MODE.get(bits)).map(|mode| Psr::with_mode(bits, mode))
     }
 
     /// Every field from `bits`, except the mode, which the caller has already decided.
     fn with_mode(bits: u32, mode: Mode) -> Psr {
         Psr {
             flags: Flags {
-                n: (bits & N_BIT) != 0,
-                z: (bits & Z_BIT) != 0,
-                c: (bits & C_BIT) != 0,
-                v: (bits & V_BIT) != 0,
+                n: N.flag(bits),
+                z: Z.flag(bits),
+                c: C.flag(bits),
+                v: V.flag(bits),
             },
-            irq_disabled: (bits & I_BIT) != 0,
-            fiq_disabled: (bits & F_BIT) != 0,
-            thumb: (bits & T_BIT) != 0,
+            irq_disabled: I.flag(bits),
+            fiq_disabled: F.flag(bits),
+            thumb: T.flag(bits),
             mode,
             reserved: bits & RESERVED_MASK,
         }
@@ -88,14 +92,13 @@ impl Psr {
 
     /// Encode as a raw PSR value, e.g. for `MRS`.
     pub fn to_bits(self) -> u32 {
-        let flag = |set: bool, bit: u32| if set { bit } else { 0 };
-        flag(self.flags.n, N_BIT)
-            | flag(self.flags.z, Z_BIT)
-            | flag(self.flags.c, C_BIT)
-            | flag(self.flags.v, V_BIT)
-            | flag(self.irq_disabled, I_BIT)
-            | flag(self.fiq_disabled, F_BIT)
-            | flag(self.thumb, T_BIT)
+        N.put_flag(self.flags.n)
+            | Z.put_flag(self.flags.z)
+            | C.put_flag(self.flags.c)
+            | V.put_flag(self.flags.v)
+            | I.put_flag(self.irq_disabled)
+            | F.put_flag(self.fiq_disabled)
+            | T.put_flag(self.thumb)
             | self.mode.bits()
             | self.reserved
     }

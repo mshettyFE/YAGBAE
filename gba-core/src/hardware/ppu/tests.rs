@@ -119,9 +119,9 @@ fn dispstat_flags_and_vcount() {
     for timing in MODES {
         let mut hw = Hardware::new(timing);
         state_at(&mut hw, 960);
-        assert_eq!(hw.io_read::<u16>(DISPSTAT), HBLANK_FLAG | VCOUNT_FLAG, "{timing:?}: line 0, HBlank");
+        assert_eq!(hw.io_read::<u16>(DISPSTAT), HBLANK_FLAG.put_flag(true) | VCOUNT_FLAG.put_flag(true), "{timing:?}: line 0, HBlank");
         state_at(&mut hw, 160 * LINE + 5);
-        assert_eq!(hw.io_read::<u16>(DISPSTAT), VBLANK_FLAG, "{timing:?}: line 160, start of VBlank");
+        assert_eq!(hw.io_read::<u16>(DISPSTAT), VBLANK_FLAG.put_flag(true), "{timing:?}: line 160, start of VBlank");
         assert_eq!(hw.io_read::<u16>(VCOUNT), 160, "{timing:?}");
     }
 }
@@ -133,7 +133,7 @@ fn register_writes() {
     hw.io_write::<u16>(DISPSTAT, 0xFFFF);
     assert_eq!(hw.io_read::<u16>(DISPSTAT), 0xFF38, "flags unchanged (none set; LYC 0xFF doesn't match line 0)");
     hw.io_write::<u8>(DISPSTAT + 1, 0x00); // LYC = 0, enables untouched
-    assert_eq!(hw.io_read::<u16>(DISPSTAT), 0x0038 | VCOUNT_FLAG, "a new LYC is compared straight away");
+    assert_eq!(hw.io_read::<u16>(DISPSTAT), 0x0038 | VCOUNT_FLAG.put_flag(true), "a new LYC is compared straight away");
     hw.io_write::<u16>(VCOUNT, 0x1234);
     assert_eq!(hw.io_read::<u16>(VCOUNT), 0);
 }
@@ -146,7 +146,7 @@ fn interrupts_are_requested_only_when_enabled() {
         state_at(&mut hw, FRAME);
         assert_eq!(requested(&mut hw), 0, "{timing:?}");
 
-        hw.io_write::<u16>(DISPSTAT, HBLANK_IRQ | VBLANK_IRQ | VCOUNT_IRQ | (5 << 8));
+        hw.io_write::<u16>(DISPSTAT, HBLANK_IRQ.put_flag(true) | VBLANK_IRQ.put_flag(true) | VCOUNT_IRQ.put_flag(true) | LYC.put(5));
         state_at(&mut hw, FRAME + 960);
         assert_eq!(requested(&mut hw), Interrupt::HBlank.bit(), "{timing:?}: HBlank on line 0");
         state_at(&mut hw, FRAME + 5 * LINE);
@@ -164,7 +164,7 @@ fn interrupts_are_requested_only_when_enabled() {
 #[test]
 fn state_snapshot() {
     let mut hw = Hardware::default();
-    hw.io_write::<u16>(DISPSTAT, VBLANK_IRQ | VCOUNT_IRQ | (5 << 8));
+    hw.io_write::<u16>(DISPSTAT, VBLANK_IRQ.put_flag(true) | VCOUNT_IRQ.put_flag(true) | LYC.put(5));
     state_at(&mut hw, 5 * LINE + 960);
     let s = hw.ppu.state();
     assert_eq!((s.line, s.hblank, s.vblank), (5, true, false));

@@ -30,3 +30,14 @@ fn fields_of_halfword_registers() {
 fn a_field_past_its_register_is_rejected() {
     Field::<u16>::new(14, 4);
 }
+
+/// Masks come out in the register's own type, and combine in `const`s.
+#[test]
+fn masks_are_typed_and_const() {
+    const LOW: Field<u16> = Field::new(0, 4);
+    const TOP: Field<u16> = Field::bit(15);
+    const BOTH: u16 = LOW.mask() | TOP.mask();
+    assert_eq!(BOTH, 0x800F);
+    assert_eq!(!TOP.mask(), 0x7FFF, "inverted within 16 bits, not 32");
+    assert_eq!(Field::<u32>::new(0, 32).mask(), u32::MAX);
+}

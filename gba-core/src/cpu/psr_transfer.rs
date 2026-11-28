@@ -12,15 +12,13 @@
 
 use super::instruction::{Mrs, Msr, MsrOperand, PsrKind};
 use crate::bits::{merge_bits, one_positions};
-use super::psr::Psr;
+use super::psr::{Psr, T};
 use super::registers::{Mode, RegisterAccess};
 use super::shifter::rotated_immediate;
 use super::unpredictable;
 use super::CPU;
 use crate::bus::Bus;
 
-/// The CPSR's T bit.
-const T_BIT: u32 = 1 << 5;
 
 impl CPU {
     pub(super) fn execute_mrs<B: Bus>(&mut self, bus: &mut B, instruction: Mrs) {
@@ -49,9 +47,9 @@ impl CPU {
                 }
                 let old = self.registers.cpsr();
                 let mut new = merge_bits(old, value, mask);
-                if (new ^ old) & T_BIT != 0 {
+                if T.flag(new ^ old) {
                     unpredictable::msr_changes_thumb_bit();
-                    new = (new & !T_BIT) | (old & T_BIT);
+                    new = merge_bits(new, old, T.mask());
                 }
                 self.set_status_register(Psr::from_bits(new, mode));
             }

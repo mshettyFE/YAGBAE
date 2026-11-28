@@ -44,12 +44,15 @@ use crate::field::Field;
 /// IO offset of `WAITCNT`.
 pub const WAITCNT: u32 = 0x204;
 
-/// Bits a write can change: all but bit 15 (GamePak type, read-only). Bit 13 is unused and
-/// stored as written; whether hardware keeps it is unverified.
-const WRITABLE: u16 = 0x7FFF;
+/// Bit 15: the GamePak type (read-only).
+const GAMEPAK_TYPE: Field<u16> = Field::bit(15);
+
+/// Bits a write can change: all but the GamePak type. Bit 13 is unused and stored as written;
+/// whether hardware keeps it is unverified.
+const WRITABLE: u16 = !GAMEPAK_TYPE.mask();
 
 /// Bit 14: the GamePak prefetch buffer enable (stored, not modelled yet).
-const PREFETCH_ENABLE: u16 = 1 << 14;
+const PREFETCH_ENABLE: Field<u16> = Field::bit(14);
 
 /// Wait states for the 2-bit non-sequential fields.
 const NON_SEQUENTIAL: [u32; 4] = [4, 3, 2, 8];
@@ -83,7 +86,7 @@ impl WaitStates {
             waitcnt: self.register,
             rom: [rom(RomWindow::Ws0), rom(RomWindow::Ws1), rom(RomWindow::Ws2)],
             save: self.wait_states(Target::Save, Access::NonSeq),
-            prefetch: self.register & PREFETCH_ENABLE != 0,
+            prefetch: PREFETCH_ENABLE.flag(self.register),
         }
     }
 

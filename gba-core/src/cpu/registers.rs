@@ -124,8 +124,6 @@ pub struct RegisterFile {
 /// The hardware leaves the non-CPSR registers undefined after reset; choosing 0
 impl Default for RegisterFile {
     fn default() -> Self {
-        const I_BIT: u32 = 1 << 7;
-        const F_BIT: u32 = 1 << 6;
         RegisterFile {
             base: [0; 16],
             fiq: [0; 7],
@@ -133,7 +131,7 @@ impl Default for RegisterFile {
             svc: [0; 2],
             abt: [0; 2],
             und: [0; 2],
-            cpsr: I_BIT | F_BIT | Mode::Supervisor.bits(), // 0b1101_0011
+            cpsr: super::psr::I.mask() | super::psr::F.mask() | Mode::Supervisor.bits(), // 0b1101_0011
             spsr: [0; 5],
         }
     }
