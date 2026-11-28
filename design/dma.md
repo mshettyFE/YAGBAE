@@ -261,7 +261,10 @@ for the PPU.
    calls an unpredictable-case function, which panics under `strict` and otherwise lets the
    write happen as now. `strict_violation!` is private to `cpu/unpredictable.rs`, so it
    moves to the crate root, shared by the CPU's cases and a new `hardware/unpredictable.rs`
-   for the hardware's.
+   for the hardware's. **Done.** A unit that disables its own channel: `done` leaves the
+   channel stopped, no IRQ even with bit 14 still set. Until step 5, a breakpoint on the
+   instruction after the enabling write stops again after every DMA unit, and a watchpoint
+   hit by DMA reports the CPU's next PC.
 4. Triggers through `Signals`; HBlank/VBlank tests, preemption, equivalence.
 5. Debugging rules: breakpoint check, `TimelineKind::Dma`, `WatchHit` master; tests.
 6. Timing (startup cost) and its test.

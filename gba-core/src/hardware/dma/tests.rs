@@ -304,4 +304,18 @@ mod transfers {
             ]
         );
     }
+
+    /// A unit that disables its own channel (a DMA writing its `CNT_H`; the write itself is
+    /// `Hardware`'s) on its last unit: `done` leaves the channel stopped, with no IRQ.
+    #[test]
+    fn a_channel_disabled_by_its_own_unit_stops() {
+        let (mut dma, mut interrupts) = (Dma::default(), Interrupts::default());
+        start(&mut dma, 3, 0x0300_0000, 0x0400_00DE, 1, IMMEDIATE | destination(FIXED) | IRQ);
+        let t = dma.next().unwrap();
+        dma.write(at(3, Control), IRQ, ByteMask::Both); // what the unit wrote: disabled, IRQ bit still set
+        dma.done(&t, &mut interrupts);
+        assert!(!dma.active());
+        assert_eq!(dma.next(), None);
+        assert!(interrupts.read(IF) == 0, "no end-of-transfer IRQ");
+    }
 }

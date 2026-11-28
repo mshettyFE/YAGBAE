@@ -1,8 +1,8 @@
 //! The whole console: the CPU, the hardware it drives, and the loop that runs them.
 //!
 //! Each iteration picks which bus master runs next, lets it do one unit of work, then runs due
-//! events (a sync point). DMA would take priority over the CPU, which is stopped while a
-//! transfer runs; until DMA exists, the CPU always runs.
+//! events (a sync point). DMA takes priority over the CPU, which is stopped while a transfer
+//! runs: a step is then one DMA unit (see `design/dma.md`).
 //!
 //! Running is `run`, which says why it stopped (`Stop`): the end of a frame, a breakpoint, a
 //! watchpoint, or the step limit it was given.
@@ -130,16 +130,21 @@ impl Gba {
         self.hardware.poke(addr, data);
     }
 
-    /// One unit of work for whichever bus master runs next, then the events that came due.
+    /// One unit of work for whichever bus master runs next, then the events that came due:
+    /// a DMA unit if a channel is active (the CPU is stopped meanwhile; an IRQ requested now is
+    /// taken once the DMA is over), otherwise a CPU instruction.
     fn step(&mut self) {
-        // TODO with DMA: if a channel is active, `self.hardware.dma_step()` instead.
-        let irq = self.hardware.irq_line();
-        if self.hardware.timeline_enabled() {
-            let kind = if self.cpu.takes_irq(irq) { StepKind::Interrupt } else { StepKind::Instruction };
-            let address = self.cpu.next_instruction_address();
-            self.hardware.trace_step(CpuStep { kind, address, opcode: self.cpu.next_opcode(), cpsr: self.cpu.cpsr() });
+        if self.hardware.dma_active() {
+            self.hardware.dma_step();
+        } else {
+            let irq = self.hardware.irq_line();
+            if self.hardware.timeline_enabled() {
+                let kind = if self.cpu.takes_irq(irq) { StepKind::Interrupt } else { StepKind::Instruction };
+                let address = self.cpu.next_instruction_address();
+                self.hardware.trace_step(CpuStep { kind, address, opcode: self.cpu.next_opcode(), cpsr: self.cpu.cpsr() });
+            }
+            self.cpu.step(&mut self.hardware, irq);
         }
-        self.cpu.step(&mut self.hardware, irq);
         self.hardware.run_due_events();
     }
 

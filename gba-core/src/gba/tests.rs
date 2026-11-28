@@ -401,3 +401,38 @@ mod watchpoints {
         assert_eq!(gba.run(100), Stop::StepLimit);
     }
 }
+
+/// DMA as a second bus master: the loop runs its units instead of instructions.
+mod dma {
+    use super::*;
+
+    const IWRAM: u32 = 0x0300_0000;
+    const MOV_R0_IO: u32 = 0xE3A0_0301; // mov r0, #0x04000000
+    const ADD_R0_DMA3_COUNT: u32 = 0xE280_00DC; // add r0, r0, #0xDC: DMA3 CNT_L
+    const MOV_R1_ENABLE: u32 = 0xE3A0_1902; // mov r1, #0x8000
+    const STRH_R1_CONTROL: u32 = 0xE1C0_10B2; // strh r1, [r0, #2]: DMA3 CNT_H
+    const ADD_R2_R2_1: u32 = 0xE282_2001; // add r2, r2, #1
+
+    /// The program enables an immediate DMA3 of 4 halfwords (set up beforehand with pokes),
+    /// then counts in r2. The 4 steps after the `strh` are the DMA's units, with the CPU
+    /// stopped: the copy finishes before the counting starts.
+    #[test]
+    fn the_cpu_is_stopped_while_a_dma_runs() {
+        let program = [MOV_R0_IO, ADD_R0_DMA3_COUNT, MOV_R1_ENABLE, STRH_R1_CONTROL, ADD_R2_R2_1, B_SELF];
+        let mut gba = Gba::new(rom(&program));
+        for i in 0..4 {
+            gba.poke16(IWRAM + 2 * i, 0xA0 + i as u16);
+        }
+        gba.poke32(0x0400_00D4, IWRAM); // SAD
+        gba.poke32(0x0400_00D8, IWRAM + 0x100); // DAD
+        gba.poke16(0x0400_00DC, 4); // CNT_L
+        gba.run(4); // up to and including the strh
+        for unit in 1..=4 {
+            gba.run(1);
+            assert_eq!(gba.cpu_state().registers[2], 0, "unit {unit}: the CPU hasn't run");
+            assert_eq!(gba.peek16(IWRAM + 0x100 + 2 * (unit - 1)), 0x9F + unit as u16, "unit {unit} copied");
+        }
+        gba.run(1);
+        assert_eq!(gba.cpu_state().registers[2], 1, "the CPU runs again once the DMA is over");
+    }
+}

@@ -299,7 +299,7 @@ impl Dma {
         })
     }
 
-    /// `transfer` (from `next`) has moved: step its channel's addresses and count. 
+    /// `transfer` (from `next`) has finished moved: step its channel's addresses and count.
     pub fn done(&mut self, transfer: &Transfer, interrupts: &mut Interrupts) {
         let n = transfer.channel;
         for (i, channel) in self.channels.iter_mut().enumerate() {
@@ -307,7 +307,11 @@ impl Dma {
         }
         let widths = &WIDTHS[n];
         let channel = &mut self.channels[n];
-        debug_assert!(channel.active, "DMA{n} moved a unit without being active");
+        // The unit itself wrote this channel's `CNT_H` and disabled it (a DMA writing the DMA
+        // registers, `unpredictable::dma_writes_dma_registers`): it just stops, no IRQ.
+        if !channel.active {
+            return;
+        }
         let control = channel.control;
         let internal = &mut channel.internal;
         // Addresses wrap within the channel's width (*verify*).

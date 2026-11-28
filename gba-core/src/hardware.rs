@@ -22,7 +22,7 @@ use interrupts::Interrupts;
 use memory_map::{Mapping, Target, decode};
 use ppu::Ppu;
 use bus_latch::BusLatches;
-use dma::Dma;
+use dma::{DMA_FIRST, DMA_LAST, Dma, Transfer};
 use scheduler::{Event, Scheduler};
 use waitstates::WaitStates;
 use crate::bits::{align, bits, lane, repeat_byte};
@@ -76,6 +76,9 @@ pub(crate) struct Hardware {
     watches: Watches,
     /// What the bus last carried: open bus and BIOS read protection (see `bus_latch`).
     latches: BusLatches,
+    /// A DMA unit has used the bus since the CPU's last access, so the CPU's next access is
+    /// non-sequential whatever it asks for (see `cpu_access`).
+    dma_used_bus: bool,
 }
 
 /// Scheduling mode.
@@ -108,6 +111,7 @@ impl Hardware {
             profile: None,
             watches: Watches::default(),
             latches: BusLatches::default(),
+            dma_used_bus: false,
         };
         // Power-on: when scheduling, producers seed their first events. When polling, their
         // counters start at zero and `poll` finds the events.
@@ -415,6 +419,40 @@ impl Hardware {
         }
     }
 
+    /// Whether a DMA channel wants the bus. While one does, the CPU is stopped
+    pub fn dma_active(&self) -> bool {
+        self.dma.active()
+    }
+
+    /// One DMA unit: the highest-priority active channel's read then write, through the same
+    /// access path as the CPU's (wait states, IO dispatch, profile, watchpoints). Does nothing
+    /// if no channel is active.
+    pub fn dma_step(&mut self) {
+        let Some(transfer) = self.dma.next() else { return };
+        match transfer.size {
+            Size::Half => self.dma_move::<u16>(&transfer),
+            Size::Word => self.dma_move::<u32>(&transfer),
+            Size::Byte => unreachable!("DMA moves halfwords or words"),
+        }
+        self.dma.done(&transfer, &mut self.interrupts);
+        self.dma_used_bus = true;
+    }
+
+    /// `transfer`'s read and write, as `T`. Both take the transfer's access type.
+    fn dma_move<T: Width>(&mut self, transfer: &Transfer) {
+        let value: T = self.read(transfer.source, transfer.access).value;
+        if writes_dma_registers(transfer.destination) {
+            unpredictable::dma_writes_dma_registers(transfer.channel, transfer.destination);
+        }
+        self.write(transfer.destination, value, transfer.access);
+    }
+
+    /// The access type to charge for a CPU access the CPU asked to make as `access`: after a
+    /// DMA unit it's non-sequential, since the bus was used in between.
+    fn cpu_access(&mut self, access: Access) -> Access {
+        if std::mem::take(&mut self.dma_used_bus) { Access::NonSeq } else { access }
+    }
+
     /// Advance time. When polling, one cycle at a time, with every producer polled each cycle.
     fn advance(&mut self, cycles: u32) {
         match self.timing {
@@ -437,32 +475,45 @@ impl Hardware {
 
 impl Bus for Hardware {
     fn read8(&mut self, addr: u32, access: Access) -> Timed<u8> {
+        let access = self.cpu_access(access);
         self.read(addr, access)
     }
     fn read16(&mut self, addr: u32, access: Access) -> Timed<u16> {
+        let access = self.cpu_access(access);
         self.read(addr, access)
     }
     fn read32(&mut self, addr: u32, access: Access) -> Timed<u32> {
+        let access = self.cpu_access(access);
         self.read(addr, access)
     }
     fn write8(&mut self, addr: u32, data: u8, access: Access) -> Timed<()> {
+        let access = self.cpu_access(access);
         self.write(addr, data, access)
     }
     fn write16(&mut self, addr: u32, data: u16, access: Access) -> Timed<()> {
+        let access = self.cpu_access(access);
         self.write(addr, data, access)
     }
     fn write32(&mut self, addr: u32, data: u32, access: Access) -> Timed<()> {
+        let access = self.cpu_access(access);
         self.write(addr, data, access)
     }
     fn internal_cycles(&mut self, cycles: u32) {
         self.advance(cycles);
     }
     fn fetch16(&mut self, addr: u32, access: Access) -> Timed<u16> {
+        let access = self.cpu_access(access);
         self.read_as(addr, access, AccessKind::Fetch)
     }
     fn fetch32(&mut self, addr: u32, access: Access) -> Timed<u32> {
+        let access = self.cpu_access(access);
         self.read_as(addr, access, AccessKind::Fetch)
     }
+}
+
+/// Whether a write at `addr` lands in the DMA registers.
+fn writes_dma_registers(addr: u32) -> bool {
+    matches!(decode(addr), Some(m) if m.target == Target::Io && (DMA_FIRST..=DMA_LAST).contains(&m.offset(addr)))
 }
 
 /// VRAM's 128 KB period holds 96 KB: the last 32 KB mirrors the 32 KB before it.

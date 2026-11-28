@@ -285,3 +285,103 @@ fn accesses_cost_cycles_and_advance_time() {
     hw.internal_cycles(2);
     assert_eq!(hw.scheduler.now, 1 + 6 + 3 + 3 + 2);
 }
+
+/// `Hardware`'s side of DMA: moving the units through the access path. What `Dma` decides
+/// (stepping, counts, priority) is tested in `dma/tests.rs`.
+mod dma {
+    use super::*;
+
+    /// DMA3's registers: `SAD`, then `DAD` (+4), `CNT_L` (+8), `CNT_H` (+10).
+    const DMA3: u32 = 0x0400_00D4;
+    const ENABLE: u16 = 1 << 15;
+    const WORDS: u16 = 1 << 10;
+    const FIXED_DESTINATION: u16 = 2 << 5;
+
+    /// Write DMA3's registers and enable it, started immediately, with `control` (enable bit
+    /// added). `poke` writes IO registers as the bus would, so this enables the channel.
+    fn start_dma3(hw: &mut Hardware, from: u32, to: u32, count: u16, control: u16) {
+        hw.poke(DMA3, from);
+        hw.poke(DMA3 + 4, to);
+        hw.poke(DMA3 + 8, count);
+        hw.poke(DMA3 + 10, control | ENABLE);
+    }
+
+    /// Run DMA units until no channel is active, each unit's cost in cycles.
+    fn run_dma(hw: &mut Hardware) -> Vec<u64> {
+        let mut costs = Vec::new();
+        while hw.dma_active() {
+            let before = hw.now();
+            hw.dma_step();
+            costs.push(hw.now() - before);
+        }
+        costs
+    }
+
+    #[test]
+    fn an_immediate_dma_copies_memory() {
+        let mut hw = Hardware::default();
+        let words: [u32; 3] = [0x1111_1111, 0x2222_2222, 0x3333_3333];
+        for (i, word) in words.iter().enumerate() {
+            hw.poke(0x0300_0000 + 4 * i as u32, *word);
+        }
+        start_dma3(&mut hw, 0x0300_0000, 0x0200_0100, 3, WORDS);
+        assert!(hw.dma_active(), "immediate: active as soon as enabled");
+        assert_eq!(run_dma(&mut hw).len(), 3, "one step per unit");
+        let copied: Vec<u32> = (0..4).map(|i| hw.peek(0x0200_0100 + 4 * i)).collect();
+        assert_eq!(copied, [0x1111_1111, 0x2222_2222, 0x3333_3333, 0], "exactly the count");
+        assert_eq!(hw.peek::<u16>(DMA3 + 10), WORDS, "enable cleared at the end");
+    }
+
+    /// Each unit costs its read plus its write at the regions' wait states; the first unit's
+    /// accesses are non-sequential, the rest sequential. ROM shows the difference (window 0
+    /// halfword: 5 non-sequential, 3 sequential); IWRAM is 1 either way. No startup cost yet.
+    #[test]
+    fn units_cost_their_accesses_first_non_sequential() {
+        let mut hw = Hardware::default();
+        start_dma3(&mut hw, 0x0800_0000, 0x0300_0000, 3, 0);
+        assert_eq!(run_dma(&mut hw), [5 + 1, 3 + 1, 3 + 1]);
+    }
+
+    /// The bus was used by DMA in between, so the CPU's next access is non-sequential even if
+    /// the CPU asks for sequential; only that one.
+    #[test]
+    fn the_cpus_next_access_after_dma_is_non_sequential() {
+        let mut hw = Hardware::default();
+        start_dma3(&mut hw, 0x0300_0000, 0x0300_0100, 1, 0);
+        run_dma(&mut hw);
+        assert_eq!(hw.read16(0x0800_0010, Seq).cycles, 5, "charged non-sequential");
+        assert_eq!(hw.read16(0x0800_0012, Seq).cycles, 3, "then as asked");
+    }
+
+    /// DMA's writes take the same path as the CPU's, IO dispatch included: a DMA into `IE`
+    /// reaches the interrupt controller.
+    #[test]
+    fn a_dma_into_io_goes_through_the_dispatch() {
+        let mut hw = Hardware::default();
+        hw.poke(0x0300_0000, 0x0001_u16);
+        start_dma3(&mut hw, 0x0300_0000, 0x0400_0200, 1, 0);
+        run_dma(&mut hw);
+        assert_eq!(hw.interrupt_state().enable, 0x0001);
+    }
+
+    /// DMA3 copying 0 over its own `CNT_H`, with 3 units to go: the write lands (the
+    /// channel's disabled) and the channel stops after that unit. Unknown on hardware, so
+    /// `strict` flags it.
+    #[cfg(not(feature = "strict"))]
+    #[test]
+    fn a_dma_that_disables_itself_stops_after_that_unit() {
+        let mut hw = Hardware::default();
+        start_dma3(&mut hw, 0x0300_0000, DMA3 + 10, 3, FIXED_DESTINATION);
+        assert_eq!(run_dma(&mut hw).len(), 1);
+        assert_eq!(hw.peek::<u16>(DMA3 + 10), 0);
+    }
+
+    #[cfg(feature = "strict")]
+    #[test]
+    #[should_panic(expected = "DMA3 writing the DMA registers at 0x040000de")]
+    fn a_dma_writing_the_dma_registers_is_flagged_under_strict() {
+        let mut hw = Hardware::default();
+        start_dma3(&mut hw, 0x0300_0000, DMA3 + 10, 3, FIXED_DESTINATION);
+        hw.dma_step();
+    }
+}
