@@ -33,6 +33,31 @@ pub enum Condition {
     Nv, // 0b1111: "never" on ARMv4; reserved, behavior unpredictable
 }
 
+impl Condition {
+    /// The assembly suffix (`eq`, `ne`, ...), empty for "always".
+    pub const fn suffix(self) -> &'static str {
+        use Condition::*;
+        match self {
+            Eq => "eq",
+            Ne => "ne",
+            Cs => "cs",
+            Cc => "cc",
+            Mi => "mi",
+            Pl => "pl",
+            Vs => "vs",
+            Vc => "vc",
+            Hi => "hi",
+            Ls => "ls",
+            Ge => "ge",
+            Lt => "lt",
+            Gt => "gt",
+            Le => "le",
+            Al => "",
+            Nv => "nv",
+        }
+    }
+}
+
 /// Barrel shifter operation.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ShiftType {
@@ -41,6 +66,18 @@ pub enum ShiftType {
     Asr,
     /// ROR; with an immediate amount of 0 it encodes RRX (rotate right by one through carry).
     Ror,
+}
+
+impl ShiftType {
+    /// The assembly name: `lsl`, `lsr`, `asr`, `ror`.
+    pub const fn name(self) -> &'static str {
+        match self {
+            ShiftType::Lsl => "lsl",
+            ShiftType::Lsr => "lsr",
+            ShiftType::Asr => "asr",
+            ShiftType::Ror => "ror",
+        }
+    }
 }
 
 /// How far a register operand is shifted.
@@ -75,6 +112,16 @@ pub enum PsrKind {
     Cpsr,
     /// The SPSR of the current mode.
     Spsr,
+}
+
+impl PsrKind {
+    /// The assembly name: `cpsr` or `spsr`.
+    pub const fn name(self) -> &'static str {
+        match self {
+            PsrKind::Cpsr => "cpsr",
+            PsrKind::Spsr => "spsr",
+        }
+    }
 }
 
 /// Addressing-mode flags shared by the load/store classes.

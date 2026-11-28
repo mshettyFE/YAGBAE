@@ -64,6 +64,12 @@ impl Mode {
 }
 
 impl Reg {
+    /// The assembly name: `r0`–`r12`, then `sp`, `lr`, `pc`.
+    pub const fn name(self) -> &'static str {
+        const NAMES: [&str; 16] = ["r0", "r1", "r2", "r3", "r4", "r5", "r6", "r7", "r8", "r9", "r10", "r11", "r12", "sp", "lr", "pc"];
+        NAMES[self as usize]
+    }
+
     /// Convert a 4-bit register field from an instruction encoding (0 = R0 ... 15 = PC).
     pub const fn from_index(index: u32) -> Reg {
         match index & 0b1111 {
