@@ -7,6 +7,7 @@
 //! Values from GBATEK ("Interrupt Control").
 
 use super::io::ByteMask;
+use crate::state::InterruptState;
 
 /// IO offsets of the interrupt registers.
 pub const IE: u32 = 0x200;
@@ -15,7 +16,7 @@ pub const IME: u32 = 0x208;
 
 /// An interrupt source. The discriminant is its bit in `IE` / `IF`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Irq {
+pub enum Interrupt {
     VBlank = 0,
     HBlank = 1,
     VCount = 2,
@@ -32,23 +33,23 @@ pub enum Irq {
     GamePak = 13,
 }
 
-impl Irq {
+impl Interrupt {
     /// Every source, in bit order.
-    pub const ALL: [Irq; 14] = [
-        Irq::VBlank,
-        Irq::HBlank,
-        Irq::VCount,
-        Irq::Timer0,
-        Irq::Timer1,
-        Irq::Timer2,
-        Irq::Timer3,
-        Irq::Serial,
-        Irq::Dma0,
-        Irq::Dma1,
-        Irq::Dma2,
-        Irq::Dma3,
-        Irq::Keypad,
-        Irq::GamePak,
+    pub const ALL: [Interrupt; 14] = [
+        Interrupt::VBlank,
+        Interrupt::HBlank,
+        Interrupt::VCount,
+        Interrupt::Timer0,
+        Interrupt::Timer1,
+        Interrupt::Timer2,
+        Interrupt::Timer3,
+        Interrupt::Serial,
+        Interrupt::Dma0,
+        Interrupt::Dma1,
+        Interrupt::Dma2,
+        Interrupt::Dma3,
+        Interrupt::Keypad,
+        Interrupt::GamePak,
     ];
 
     /// This source's bit in `IE` / `IF`.
@@ -68,9 +69,19 @@ pub struct Interrupts {
 }
 
 impl Interrupts {
+    /// The registers as they are now, for snapshots.
+    pub fn state(&self) -> InterruptState {
+        InterruptState {
+            enable: self.enable,
+            requested: self.flags,
+            master_enable: self.master,
+            pending: Interrupt::ALL.into_iter().filter(|irq| self.enable & self.flags & irq.bit() != 0).collect(),
+        }
+    }
+
     /// Latch a request. Requesting one that's already pending changes nothing: the handler
     /// runs once.
-    pub fn request(&mut self, irq: Irq) {
+    pub fn request(&mut self, irq: Interrupt) {
         self.flags |= irq.bit();
     }
 

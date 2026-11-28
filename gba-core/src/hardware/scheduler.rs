@@ -6,6 +6,7 @@
 //! the sync points and hands them to the owning device. See `design/scheduler.md`.
 
 pub use super::ppu::PpuEvent;
+use crate::state;
 
 /// Work a device has to do at a given time: one variant per producing device (see
 /// `clocked.rs`), wrapping that device's own events.
@@ -77,6 +78,11 @@ impl Scheduler {
     #[cfg(test)]
     pub fn drain_due(&mut self) -> Vec<(u64, Event)> {
         std::iter::from_fn(|| self.pop_due()).collect()
+    }
+
+    /// Time and the pending queue, for snapshots.
+    pub fn state(&self) -> state::SchedulerState {
+        state::SchedulerState { now: self.now, pending: self.queue.clone() }
     }
 
     /// When the earliest pending event is due. For skipping idle time (halt, later).

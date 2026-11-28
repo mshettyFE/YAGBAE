@@ -38,6 +38,7 @@
 use super::io::ByteMask;
 use super::memory_map::{Mapping, RomWindow, Target};
 use crate::bus::{Access, Size};
+use crate::state::{RomWaits, WaitState};
 
 /// IO offset of `WAITCNT`.
 pub const WAITCNT: u32 = 0x204;
@@ -45,6 +46,9 @@ pub const WAITCNT: u32 = 0x204;
 /// Bits a write can change: all but bit 15 (GamePak type, read-only). Bit 13 is unused and
 /// stored as written; whether hardware keeps it is unverified.
 const WRITABLE: u16 = 0x7FFF;
+
+/// Bit 14: the GamePak prefetch buffer enable (stored, not modelled yet).
+const PREFETCH_ENABLE: u16 = 1 << 14;
 
 /// Wait states for the 2-bit non-sequential fields.
 const NON_SEQUENTIAL: [u32; 4] = [4, 3, 2, 8];
@@ -67,6 +71,17 @@ impl WaitStates {
     pub fn write(&mut self, value: u16, mask: ByteMask) {
         let mask = mask.bits() & WRITABLE;
         self.register = (self.register & !mask) | (value & mask);
+    }
+
+    /// `WAITCNT` and the wait states it sets, for snapshots.
+    pub fn state(&self) -> WaitState {
+        let rom = |window| RomWaits { non_sequential: self.rom(window, Access::NonSeq), sequential: self.rom(window, Access::Seq) };
+        WaitState {
+            waitcnt: self.register,
+            rom: [rom(RomWindow::Ws0), rom(RomWindow::Ws1), rom(RomWindow::Ws2)],
+            save: self.wait_states(Target::Save, Access::NonSeq),
+            prefetch: self.register & PREFETCH_ENABLE != 0,
+        }
     }
 
     /// Cycles for an access of `size` at `addr`, which lies in `mapping`. `access` is what the

@@ -2,14 +2,15 @@
 //! properly
 
 mod clocked;
-mod interrupts;
+pub(crate) mod interrupts;
 mod io;
 mod memory_map;
-mod ppu;
-mod scheduler;
+pub(crate) mod ppu;
+pub(crate) mod scheduler;
 mod waitstates;
 
 use crate::bus::{Access, Bus, Size, Timed, Width};
+use crate::state::{InterruptState, PpuState, SchedulerState, WaitState};
 use clocked::{Clocked, Signals, Timing, dispatch};
 use interrupts::Interrupts;
 use memory_map::{Mapping, Target, decode};
@@ -219,6 +220,23 @@ impl Hardware {
             Size::Word => half(offset) | half(offset + 2) << 16,
             Size::Half | Size::Byte => half(offset) >> (8 * (offset & 1)),
         })
+    }
+
+    /// Device snapshots (see `state`).
+    pub fn ppu_state(&self) -> PpuState {
+        self.ppu.state()
+    }
+
+    pub fn interrupt_state(&self) -> InterruptState {
+        self.interrupts.state()
+    }
+
+    pub fn wait_state(&self) -> WaitState {
+        self.wait_states.state()
+    }
+
+    pub fn scheduler_state(&self) -> SchedulerState {
+        self.scheduler.state()
     }
 
     /// Cycles since power-on.

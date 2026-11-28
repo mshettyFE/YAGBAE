@@ -4,7 +4,7 @@
 use crate::bus::Access::{NonSeq, Seq};
 use crate::bus::Bus;
 use crate::hardware::Hardware;
-use crate::hardware::interrupts::Irq;
+use crate::hardware::interrupts::Interrupt;
 
 const IO: u32 = 0x0400_0000;
 const IE: u32 = IO + 0x200;
@@ -19,13 +19,13 @@ fn read16(hw: &mut Hardware, addr: u32) -> u16 {
 #[test]
 fn interrupt_registers_route_to_interrupts() {
     let mut hw = Hardware::default();
-    hw.write16(IE, Irq::VBlank.bit() | Irq::Timer0.bit(), NonSeq);
+    hw.write16(IE, Interrupt::VBlank.bit() | Interrupt::Timer0.bit(), NonSeq);
     hw.write16(IME, 1, NonSeq);
-    assert_eq!(read16(&mut hw, IE), Irq::VBlank.bit() | Irq::Timer0.bit());
+    assert_eq!(read16(&mut hw, IE), Interrupt::VBlank.bit() | Interrupt::Timer0.bit());
     assert_eq!(read16(&mut hw, IME), 1);
     assert!(!hw.irq_line(), "nothing requested yet");
-    hw.interrupts.request(Irq::VBlank);
-    assert_eq!(read16(&mut hw, IF), Irq::VBlank.bit());
+    hw.interrupts.request(Interrupt::VBlank);
+    assert_eq!(read16(&mut hw, IF), Interrupt::VBlank.bit());
     assert!(hw.irq_line());
 }
 
@@ -33,10 +33,10 @@ fn interrupt_registers_route_to_interrupts() {
 #[test]
 fn writing_if_acknowledges() {
     let mut hw = Hardware::default();
-    hw.interrupts.request(Irq::VBlank);
-    hw.interrupts.request(Irq::HBlank);
-    hw.write16(IF, Irq::VBlank.bit(), NonSeq);
-    assert_eq!(read16(&mut hw, IF), Irq::HBlank.bit());
+    hw.interrupts.request(Interrupt::VBlank);
+    hw.interrupts.request(Interrupt::HBlank);
+    hw.write16(IF, Interrupt::VBlank.bit(), NonSeq);
+    assert_eq!(read16(&mut hw, IF), Interrupt::HBlank.bit());
 }
 
 /// A word at 0x200 covers IE (low half) and IF (high half): one store sets IE and acknowledges
@@ -44,12 +44,12 @@ fn writing_if_acknowledges() {
 #[test]
 fn a_word_access_is_two_halfword_registers() {
     let mut hw = Hardware::default();
-    hw.interrupts.request(Irq::Dma0);
-    hw.interrupts.request(Irq::Keypad);
-    hw.write32(IE, (Irq::Dma0.bit() as u32) << 16 | Irq::Keypad.bit() as u32, NonSeq);
-    assert_eq!(read16(&mut hw, IE), Irq::Keypad.bit());
-    assert_eq!(read16(&mut hw, IF), Irq::Keypad.bit(), "Dma0 acknowledged, Keypad still pending");
-    assert_eq!(hw.read32(IE, NonSeq).value, (Irq::Keypad.bit() as u32) << 16 | Irq::Keypad.bit() as u32);
+    hw.interrupts.request(Interrupt::Dma0);
+    hw.interrupts.request(Interrupt::Keypad);
+    hw.write32(IE, (Interrupt::Dma0.bit() as u32) << 16 | Interrupt::Keypad.bit() as u32, NonSeq);
+    assert_eq!(read16(&mut hw, IE), Interrupt::Keypad.bit());
+    assert_eq!(read16(&mut hw, IF), Interrupt::Keypad.bit(), "Dma0 acknowledged, Keypad still pending");
+    assert_eq!(hw.read32(IE, NonSeq).value, (Interrupt::Keypad.bit() as u32) << 16 | Interrupt::Keypad.bit() as u32);
 }
 
 /// A byte write to IF's high byte acknowledges only high-byte bits, even though the halfword
@@ -57,10 +57,10 @@ fn a_word_access_is_two_halfword_registers() {
 #[test]
 fn byte_writes_reach_registers_with_a_mask() {
     let mut hw = Hardware::default();
-    hw.interrupts.request(Irq::VBlank); // bit 0, low byte
-    hw.interrupts.request(Irq::Dma0); // bit 8, high byte
+    hw.interrupts.request(Interrupt::VBlank); // bit 0, low byte
+    hw.interrupts.request(Interrupt::Dma0); // bit 8, high byte
     hw.write8(IF + 1, 0xFF, NonSeq);
-    assert_eq!(read16(&mut hw, IF), Irq::VBlank.bit());
+    assert_eq!(read16(&mut hw, IF), Interrupt::VBlank.bit());
     // And byte reads take one byte of the register.
     hw.write16(IE, 0x1234, NonSeq);
     assert_eq!([hw.read8(IE, NonSeq).value, hw.read8(IE + 1, NonSeq).value], [0x34, 0x12]);

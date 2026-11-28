@@ -10,9 +10,10 @@
 //! rendering needs it), and rendering.
 
 use super::clocked::{Clocked, Signals};
-use super::interrupts::Irq;
+use super::interrupts::Interrupt;
 use super::io::ByteMask;
 use super::scheduler::Scheduler;
+use crate::state::PpuState;
 
 /// IO offsets of the PPU's registers.
 pub const DISPSTAT: u32 = 0x004;
@@ -77,6 +78,21 @@ impl Ppu {
         self.vcount == self.dispstat_control >> 8
     }
 
+    /// The PPU's timing and `DISPSTAT`, for snapshots.
+    pub fn state(&self) -> PpuState {
+        PpuState {
+            line: self.vcount,
+            hblank: self.hblank,
+            vblank: self.vblank,
+            dispstat: self.read(DISPSTAT),
+            vblank_irq: self.irq_enabled(VBLANK_IRQ),
+            hblank_irq: self.irq_enabled(HBLANK_IRQ),
+            vcount_irq: self.irq_enabled(VCOUNT_IRQ),
+            match_line: self.dispstat_control >> 8,
+            line_matches: self.vcount_matches(),
+        }
+    }
+
     /// Read the register at IO `offset` (`DISPSTAT` or `VCOUNT`).
     pub fn read(&self, offset: u32) -> u16 {
         match offset {
@@ -128,7 +144,7 @@ impl Clocked for Ppu {
                 self.hblank = true;
                 // Every line, VBlank included.
                 if self.irq_enabled(HBLANK_IRQ) {
-                    signals.interrupts.request(Irq::HBlank);
+                    signals.interrupts.request(Interrupt::HBlank);
                 }
             }
             PpuEvent::LineEnd => {
@@ -138,11 +154,11 @@ impl Clocked for Ppu {
                 if self.vcount == VBLANK_START_LINE {
                     self.frame_done = true;
                     if self.irq_enabled(VBLANK_IRQ) {
-                        signals.interrupts.request(Irq::VBlank);
+                        signals.interrupts.request(Interrupt::VBlank);
                     }
                 }
                 if self.vcount_matches() && self.irq_enabled(VCOUNT_IRQ) {
-                    signals.interrupts.request(Irq::VCount);
+                    signals.interrupts.request(Interrupt::VCount);
                 }
             }
         }

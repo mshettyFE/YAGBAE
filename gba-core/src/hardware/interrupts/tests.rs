@@ -6,15 +6,15 @@ use crate::hardware::io::ByteMask;
 /// The bit numbers match GBATEK's table.
 #[test]
 fn each_source_has_its_bit() {
-    let bits: Vec<u32> = Irq::ALL.iter().map(|irq| irq.bit().trailing_zeros()).collect();
+    let bits: Vec<u32> = Interrupt::ALL.iter().map(|irq| irq.bit().trailing_zeros()).collect();
     assert_eq!(bits, (0..14).collect::<Vec<_>>());
-    assert_eq!(Irq::Dma0.bit(), 1 << 8);
-    assert_eq!(Irq::GamePak.bit(), 1 << 13);
+    assert_eq!(Interrupt::Dma0.bit(), 1 << 8);
+    assert_eq!(Interrupt::GamePak.bit(), 1 << 13);
 }
 
 #[test]
 fn request_sets_only_its_bit() {
-    for irq in Irq::ALL {
+    for irq in Interrupt::ALL {
         let mut interrupts = Interrupts::default();
         interrupts.request(irq);
         assert_eq!(interrupts.read(IF), irq.bit(), "{irq:?}");
@@ -24,10 +24,10 @@ fn request_sets_only_its_bit() {
 #[test]
 fn repeated_requests_collapse() {
     let mut interrupts = Interrupts::default();
-    interrupts.request(Irq::HBlank);
-    interrupts.request(Irq::HBlank);
-    assert_eq!(interrupts.read(IF), Irq::HBlank.bit());
-    interrupts.write(IF, Irq::HBlank.bit(), ByteMask::Both);
+    interrupts.request(Interrupt::HBlank);
+    interrupts.request(Interrupt::HBlank);
+    assert_eq!(interrupts.read(IF), Interrupt::HBlank.bit());
+    interrupts.write(IF, Interrupt::HBlank.bit(), ByteMask::Both);
     assert_eq!(interrupts.read(IF), 0, "one acknowledge clears it");
 }
 
@@ -35,7 +35,7 @@ fn repeated_requests_collapse() {
 /// when all three are on; `pending` ignores IME.
 #[test]
 fn line_needs_master_enable_and_request() {
-    for irq in Irq::ALL {
+    for irq in Interrupt::ALL {
         for master in [false, true] {
             for enabled in [false, true] {
                 for requested in [false, true] {
@@ -59,13 +59,13 @@ fn line_needs_master_enable_and_request() {
 #[test]
 fn acknowledging_clears_only_bits_written_as_1() {
     let mut interrupts = Interrupts::default();
-    for irq in [Irq::VBlank, Irq::HBlank, Irq::Dma0, Irq::Keypad] {
+    for irq in [Interrupt::VBlank, Interrupt::HBlank, Interrupt::Dma0, Interrupt::Keypad] {
         interrupts.request(irq);
     }
-    interrupts.write(IF, Irq::HBlank.bit(), ByteMask::Both);
-    assert_eq!(interrupts.read(IF), Irq::VBlank.bit() | Irq::Dma0.bit() | Irq::Keypad.bit());
+    interrupts.write(IF, Interrupt::HBlank.bit(), ByteMask::Both);
+    assert_eq!(interrupts.read(IF), Interrupt::VBlank.bit() | Interrupt::Dma0.bit() | Interrupt::Keypad.bit());
     interrupts.write(IF, 0, ByteMask::Both);
-    assert_eq!(interrupts.read(IF), Irq::VBlank.bit() | Irq::Dma0.bit() | Irq::Keypad.bit(), "writing 0 does nothing");
+    assert_eq!(interrupts.read(IF), Interrupt::VBlank.bit() | Interrupt::Dma0.bit() | Interrupt::Keypad.bit(), "writing 0 does nothing");
 }
 
 /// A byte write to IF acknowledges within that byte only, even if the value's other byte is
@@ -73,10 +73,10 @@ fn acknowledging_clears_only_bits_written_as_1() {
 #[test]
 fn byte_acknowledge_leaves_the_other_byte_alone() {
     let mut interrupts = Interrupts::default();
-    interrupts.request(Irq::VBlank); // low byte
-    interrupts.request(Irq::Dma0); // high byte
+    interrupts.request(Interrupt::VBlank); // low byte
+    interrupts.request(Interrupt::Dma0); // high byte
     interrupts.write(IF, 0xFFFF, ByteMask::Low);
-    assert_eq!(interrupts.read(IF), Irq::Dma0.bit());
+    assert_eq!(interrupts.read(IF), Interrupt::Dma0.bit());
     interrupts.write(IF, 0xFFFF, ByteMask::High);
     assert_eq!(interrupts.read(IF), 0);
 }
@@ -107,4 +107,18 @@ fn starts_with_everything_off() {
     let interrupts = Interrupts::default();
     assert_eq!([interrupts.read(IE), interrupts.read(IF), interrupts.read(IME)], [0, 0, 0]);
     assert!(!interrupts.irq_line());
+}
+
+/// The snapshot: raw registers, and only the sources both requested and enabled as pending.
+#[test]
+fn state_snapshot() {
+    let mut interrupts = Interrupts::default();
+    interrupts.write(IE, Interrupt::VBlank.bit() | Interrupt::Dma0.bit() | Interrupt::Keypad.bit(), ByteMask::Both);
+    interrupts.write(IME, 1, ByteMask::Both);
+    interrupts.request(Interrupt::HBlank); // requested, not enabled
+    interrupts.request(Interrupt::Keypad);
+    interrupts.request(Interrupt::VBlank);
+    let s = interrupts.state();
+    assert_eq!((s.enable, s.requested, s.master_enable), (0x1101, 0x1003, true));
+    assert_eq!(s.pending, [Interrupt::VBlank, Interrupt::Keypad], "in bit order");
 }

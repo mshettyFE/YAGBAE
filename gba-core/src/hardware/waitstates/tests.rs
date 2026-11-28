@@ -145,3 +145,14 @@ fn byte_writes_merge() {
     assert_eq!(waits.read(), 0x0003);
     assert_eq!(half(&waits, "ROM (wait state 2)", Seq), 1 + 8);
 }
+
+/// The snapshot decodes every field: at reset, and at the common "3/1" setting with prefetch.
+#[test]
+fn state_snapshot() {
+    use crate::state::RomWaits;
+    let waits = |non_sequential, sequential| RomWaits { non_sequential, sequential };
+    let reset = WaitStates::default().state();
+    assert_eq!((reset.waitcnt, reset.rom, reset.save, reset.prefetch), (0, [waits(4, 2), waits(4, 4), waits(4, 8)], 4, false));
+    let s = with(0x4317).state();
+    assert_eq!((s.waitcnt, s.rom, s.save, s.prefetch), (0x4317, [waits(3, 1), waits(4, 4), waits(8, 8)], 8, true));
+}

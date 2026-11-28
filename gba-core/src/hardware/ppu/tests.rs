@@ -142,14 +142,27 @@ fn interrupts_are_requested_only_when_enabled() {
 
         hw.io_write::<u16>(DISPSTAT, HBLANK_IRQ | VBLANK_IRQ | VCOUNT_IRQ | (5 << 8));
         state_at(&mut hw, FRAME + 960);
-        assert_eq!(requested(&mut hw), Irq::HBlank.bit(), "{timing:?}: HBlank on line 0");
+        assert_eq!(requested(&mut hw), Interrupt::HBlank.bit(), "{timing:?}: HBlank on line 0");
         state_at(&mut hw, FRAME + 5 * LINE);
-        assert_eq!(requested(&mut hw), Irq::HBlank.bit() | Irq::VCount.bit(), "{timing:?}: line 5 = LYC");
+        assert_eq!(requested(&mut hw), Interrupt::HBlank.bit() | Interrupt::VCount.bit(), "{timing:?}: line 5 = LYC");
         hw.io_write::<u16>(IF, 0xFFFF); // acknowledge
         state_at(&mut hw, FRAME + 160 * LINE);
-        assert_eq!(requested(&mut hw), Irq::HBlank.bit() | Irq::VBlank.bit(), "{timing:?}: entering VBlank");
+        assert_eq!(requested(&mut hw), Interrupt::HBlank.bit() | Interrupt::VBlank.bit(), "{timing:?}: entering VBlank");
         hw.io_write::<u16>(IF, 0xFFFF);
         state_at(&mut hw, FRAME + 200 * LINE + 960);
-        assert_eq!(requested(&mut hw), Irq::HBlank.bit(), "{timing:?}: HBlank fires during VBlank too");
+        assert_eq!(requested(&mut hw), Interrupt::HBlank.bit(), "{timing:?}: HBlank fires during VBlank too");
     }
+}
+
+/// The snapshot after configuring `DISPSTAT` and moving to line 5's HBlank.
+#[test]
+fn state_snapshot() {
+    let mut hw = Hardware::default();
+    hw.io_write::<u16>(DISPSTAT, VBLANK_IRQ | VCOUNT_IRQ | (5 << 8));
+    state_at(&mut hw, 5 * LINE + 960);
+    let s = hw.ppu.state();
+    assert_eq!((s.line, s.hblank, s.vblank), (5, true, false));
+    assert_eq!((s.vblank_irq, s.hblank_irq, s.vcount_irq), (true, false, true));
+    assert_eq!((s.match_line, s.line_matches), (5, true));
+    assert_eq!(s.dispstat, hw.io_read::<u16>(DISPSTAT), "what a read returns");
 }

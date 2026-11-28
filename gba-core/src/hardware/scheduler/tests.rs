@@ -123,3 +123,18 @@ fn push_keeps_every_occurrence() {
     s.now = 3000;
     assert_eq!(s.drain_due(), [(960, HBLANK_START), (1232, LINE_END), (2192, HBLANK_START), (2464, LINE_END)]);
 }
+
+/// The snapshot lists what's pending, earliest first.
+#[test]
+fn state_snapshot() {
+    let mut s = Scheduler::default();
+    s.schedule(LINE_END, 1232);
+    s.schedule(HBLANK_START, 960);
+    s.now = 100;
+    let snapshot = s.state();
+    assert_eq!(snapshot.now, 100);
+    assert_eq!(
+        snapshot.pending,
+        [(960, HBLANK_START), (1232, LINE_END)]
+    );
+}
