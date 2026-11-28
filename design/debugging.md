@@ -75,6 +75,41 @@ keeps internals from leaking out piecemeal.
 7. **A disassembler**: `Display` for `ArmInstruction` / `ThumbInstruction`, validated against
    `objdump` the way the decoder was.
 
+## Profiling (implemented: accesses per address)
+
+Tracing and profiling are two views of the same activity, hooked into the same choke points:
+
+- **Trace** (`trace`, the timeline): *what happened, in order*: recent history, bounded.
+- **Profile** (`profile`): *how much, of what, where*: totals over the run, no order.
+
+**Recording is map-agnostic**: every bus access counts under `(aligned address, size, kind)`,
+where kind is `Fetch` (via `Bus::fetch16` / `fetch32`), `Read` or `Write`. Nothing about the
+memory map is decided while recording; meaning comes afterwards.
+
+**Analysis is classification**: `Profile::filter(predicate)` keeps the entries a predicate
+accepts, and views are filters. `Gba::missing_hardware()` classifies each address with the
+memory map: unmapped (open bus), or IO touching a register no device implements
+(`io::implemented`, the dispatch's own ownership table; a word access covering an implemented
+and an unimplemented register is kept). Other analyses are other filters, e.g. fetches only,
+sorted by count, give hot spots and coverage.
+
+- **Toggled**: `enable_profile()` / `disable_profile()` (frees the counts); off by default.
+  Recording is a map update on every access, every fetch included: on `thumb.gba`, 60 frames
+  take ~55 ms without it and ~110 ms with it, in release. Off, one check per access.
+- **Program accesses only**: recorded in the bus path, so debugger peeks and pokes never count.
+- `Gba::profile()` returns a copy in address order; `Display` prints one line per entry
+  (`0x04000004  half  read   x5361`).
+- The ROM harness profiles each test ROM, and a failure's message includes the
+  missing-hardware view.
+
+On `thumb.gba` (60 frames): 2.5 million accesses at 1,728 `(address, size, kind)` entries; the
+missing-hardware view is one `DISPCNT` write (still plain storage); the hottest fetches are the
+final idle loop (`0x0800_0AAC`..`0x0800_0AB4`, ~826,000 each).
+
+Earlier version, replaced: counters classified *while recording* (an IO-register site, an
+unmapped-block site). That baked one question into the data; recording raw addresses and
+classifying afterwards answers any question about the same data.
+
 ## 1. Run control 
 
 ```rust

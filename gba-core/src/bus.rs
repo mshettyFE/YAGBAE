@@ -12,7 +12,7 @@ pub enum Access{
 
 /// The size of something on the bus: an access (how much it moves) or a device's data bus
 /// (how much it can move at once).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum Size {
     Byte,
     Half,

@@ -7,6 +7,7 @@ mod bus;
 mod cpu;
 mod gba;
 mod hardware;
+pub mod profile;
 pub mod state;
 pub mod trace;
 

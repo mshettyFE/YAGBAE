@@ -83,6 +83,7 @@ fn run(rom: &TestRom) {
 fn check(rom: &TestRom) -> Result<(), String> {
     let mut gba = Gba::new(rom.image.to_vec());
     gba.enable_timeline(DUMP);
+    gba.enable_profile(); // for the missing-hardware view in a failure's message
     gba.add_breakpoint(SWI_VECTOR);
     gba.add_breakpoint(IRQ_VECTOR);
     let mut bios_call = None;
@@ -113,9 +114,10 @@ fn check(rom: &TestRom) -> Result<(), String> {
     Ok(())
 }
 
-/// A failure: the ROM, what went wrong, then the timeline.
+/// A failure: the ROM, what went wrong, what it tried to use that isn't there, then the
+/// timeline (last, so its final lines are the moments before the failure).
 fn fail(rom: &TestRom, gba: &Gba, what: String) -> Result<(), String> {
-    Err(format!("{}: {what}\n{}", rom.name, dump(gba)))
+    Err(format!("{}: {what}\nmissing hardware:\n{}\n{}", rom.name, gba.missing_hardware(), dump(gba)))
 }
 
 /// The timeline, one entry per line, oldest first.

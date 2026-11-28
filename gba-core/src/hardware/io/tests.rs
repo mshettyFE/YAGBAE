@@ -179,3 +179,84 @@ mod timeline {
         assert_eq!(flags & 0b10, 0b10, "and the read saw HBlank");
     }
 }
+
+mod profile {
+    use super::*;
+    use crate::bus::Size;
+    use crate::profile::{AccessKey, AccessKind};
+
+    const BG0CNT: u32 = IO + 0x008; // no device yet
+
+    fn key(address: u32, size: Size, kind: AccessKind) -> AccessKey {
+        AccessKey { address, size, kind }
+    }
+
+    /// Off by default: nothing is counted until profiling is switched on.
+    #[test]
+    fn off_by_default() {
+        let mut hw = Hardware::default();
+        read16(&mut hw, DISPSTAT_ADDR);
+        assert!(hw.profile().is_empty());
+    }
+
+    /// Every access counts, under its aligned address, size and kind, whatever the address is:
+    /// RAM, IO and unmapped alike. A misaligned access counts at the address it reached.
+    #[test]
+    fn counts_every_access_by_address_size_and_kind() {
+        let mut hw = Hardware::default();
+        hw.enable_profile();
+        hw.write32(0x0300_0010, 1, NonSeq);
+        hw.read32(0x0300_0013, NonSeq); // forced down to 0x0300_0010
+        read16(&mut hw, DISPSTAT_ADDR);
+        hw.read8(0x0100_0000, NonSeq); // unmapped
+        hw.fetch32(0x0800_0000, NonSeq);
+        assert_eq!(
+            hw.profile().entries,
+            [
+                (key(0x0100_0000, Size::Byte, AccessKind::Read), 1),
+                (key(0x0300_0010, Size::Word, AccessKind::Read), 1),
+                (key(0x0300_0010, Size::Word, AccessKind::Write), 1),
+                (key(0x0400_0004, Size::Half, AccessKind::Read), 1),
+                (key(0x0800_0000, Size::Word, AccessKind::Fetch), 1),
+            ]
+        );
+    }
+
+    /// The missing-hardware view classifies each address with the memory map: unmapped memory,
+    /// and IO accesses touching an unimplemented register. A word covering an implemented and
+    /// an unimplemented register (IME at 0x208, nothing at 0x20A) is kept.
+    #[test]
+    fn missing_hardware_classifies_addresses() {
+        let mut hw = Hardware::default();
+        hw.enable_profile();
+        read16(&mut hw, DISPSTAT_ADDR); // implemented
+        hw.write16(IME, 1, NonSeq); // implemented
+        hw.write32(IME, 0x0001_0001, NonSeq); // IME plus unimplemented 0x20A
+        hw.write16(BG0CNT, 1, NonSeq); // unimplemented
+        hw.read16(0x0100_0000, NonSeq); // unmapped
+        hw.write32(0x0300_0000, 1, NonSeq); // RAM
+        let missing: Vec<AccessKey> = hw.missing_hardware().entries.into_iter().map(|(key, _)| key).collect();
+        assert_eq!(
+            missing,
+            [key(0x0100_0000, Size::Half, AccessKind::Read), key(BG0CNT, Size::Half, AccessKind::Write), key(IME, Size::Word, AccessKind::Write)]
+        );
+    }
+
+    /// Debugger peeks and pokes aren't the program's: never counted. Disabling frees the counts;
+    /// enabling again starts from empty.
+    #[test]
+    fn ignores_the_debugger_and_toggles() {
+        let mut hw = Hardware::default();
+        hw.enable_profile();
+        hw.peek::<u16>(BG0CNT);
+        hw.poke::<u16>(BG0CNT, 1);
+        assert!(hw.profile().is_empty());
+        hw.write16(BG0CNT, 1, NonSeq);
+        assert_eq!(hw.profile().total(), 1);
+        hw.disable_profile();
+        assert!(hw.profile().is_empty());
+        hw.write16(BG0CNT, 1, NonSeq);
+        hw.enable_profile();
+        assert!(hw.profile().is_empty(), "nothing counted while off");
+    }
+}

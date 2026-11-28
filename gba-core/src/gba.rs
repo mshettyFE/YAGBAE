@@ -11,6 +11,7 @@ use std::collections::BTreeSet;
 
 use crate::cpu::CPU;
 use crate::state::{CpuState, InterruptState, PpuState, SchedulerState, WaitState};
+use crate::profile::Profile;
 use crate::trace::{CpuStep, StepKind, TimelineCapacity, TimelineEntry};
 use crate::hardware::Hardware;
 
@@ -164,6 +165,29 @@ impl Gba {
     /// Empty when tracing is off.
     pub fn timeline(&self) -> Vec<TimelineEntry> {
         self.hardware.timeline()
+    }
+
+    /// Start profiling: count every bus access (fetches, data reads, writes) per address. Off
+    /// by default, since it costs a map update per access; switch on or off between runs.
+    pub fn enable_profile(&mut self) {
+        self.hardware.enable_profile();
+    }
+
+    /// Stop profiling, and free the counts.
+    pub fn disable_profile(&mut self) {
+        self.hardware.disable_profile();
+    }
+
+    /// The profile so far, in address order; empty when profiling is off. Analyse it by
+    /// filtering (`Profile::filter`) on what the addresses are.
+    pub fn profile(&self) -> Profile {
+        self.hardware.profile()
+    }
+
+    /// What the program tried to use that isn't there, from the profile (so only while it's
+    /// on): unmapped memory, and IO registers no device implements yet.
+    pub fn missing_hardware(&self) -> Profile {
+        self.hardware.missing_hardware()
     }
 
     /// Cycles since power-on.

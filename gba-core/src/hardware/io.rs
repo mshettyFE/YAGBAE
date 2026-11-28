@@ -34,6 +34,30 @@ impl ByteMask {
     }
 }
 
+/// Which device owns an IO register.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Owner {
+    Ppu,
+    Interrupts,
+    WaitStates,
+}
+
+/// The device owning the halfword register at `offset`, or `None` if no device implements it
+/// yet (it's then plain storage in `io_fallback`).
+fn owner(offset: u32) -> Option<Owner> {
+    match offset {
+        DISPSTAT | VCOUNT => Some(Owner::Ppu),
+        IE | IF | IME => Some(Owner::Interrupts),
+        WAITCNT => Some(Owner::WaitStates),
+        _ => None,
+    }
+}
+
+/// Whether a device implements the halfword register at `offset`.
+pub(super) fn implemented(offset: u32) -> bool {
+    owner(offset & !1).is_some()
+}
+
 impl Hardware {
     /// Read the IO block at `offset`, which is aligned to `T`'s size. No side effects.
     pub(super) fn io_read<T: Width>(&self, offset: u32) -> T {
@@ -62,11 +86,11 @@ impl Hardware {
     }
 
     fn io_read16(&self, offset: u32) -> u16 {
-        match offset {
-            DISPSTAT | VCOUNT => self.ppu.read(offset),
-            IE | IF | IME => self.interrupts.read(offset),
-            WAITCNT => self.wait_states.read(),
-            _ => {
+        match owner(offset) {
+            Some(Owner::Ppu) => self.ppu.read(offset),
+            Some(Owner::Interrupts) => self.interrupts.read(offset),
+            Some(Owner::WaitStates) => self.wait_states.read(),
+            None => {
                 let at = offset as usize;
                 u16::from_le_bytes([self.io_fallback[at], self.io_fallback[at + 1]])
             }
@@ -74,11 +98,11 @@ impl Hardware {
     }
 
     fn io_write16(&mut self, offset: u32, value: u16, mask: ByteMask) {
-        match offset {
-            DISPSTAT | VCOUNT => self.ppu.write(offset, value, mask),
-            IE | IF | IME => self.interrupts.write(offset, value, mask),
-            WAITCNT => self.wait_states.write(value, mask),
-            _ => {
+        match owner(offset) {
+            Some(Owner::Ppu) => self.ppu.write(offset, value, mask),
+            Some(Owner::Interrupts) => self.interrupts.write(offset, value, mask),
+            Some(Owner::WaitStates) => self.wait_states.write(value, mask),
+            None => {
                 let at = offset as usize;
                 for (i, byte) in [ByteMask::Low, ByteMask::High].into_iter().enumerate() {
                     if mask.bits() & byte.bits() != 0 {

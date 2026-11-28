@@ -11,6 +11,7 @@ mod waitstates;
 
 use crate::bus::{Access, Bus, Size, Timed, Width};
 use crate::state::{InterruptState, PpuState, SchedulerState, WaitState};
+use crate::profile::{AccessKey, AccessKind, Profile, ProfileCounts};
 use crate::trace::{CpuStep, IoAccess, IoDirection, Timeline, TimelineCapacity, TimelineEntry};
 use clocked::{Clocked, Signals, Timing, dispatch};
 use interrupts::Interrupts;
@@ -64,6 +65,8 @@ pub(crate) struct Hardware {
     timing: Timing,
     /// The hardware timeline, when tracing is on (see `trace`).
     timeline: Option<Timeline>,
+    /// Access counts per address, when profiling is on (see `profile`).
+    profile: Option<ProfileCounts>,
 }
 
 /// Scheduling mode.
@@ -92,6 +95,7 @@ impl Hardware {
             scheduler: Scheduler::default(),
             timing,
             timeline: None,
+            profile: None,
         };
         // Power-on: when scheduling, producers seed their first events. When polling, their
         // counters start at zero and `poll` finds the events.
@@ -117,6 +121,13 @@ impl Hardware {
     /// access. Before an IO access, due events run (a sync point), so the registers are up to
     /// date; then the access's cost is charged.
     fn read<T: Width>(&mut self, addr: u32, access: Access) -> Timed<T> {
+        self.read_as(addr, access, AccessKind::Read)
+    }
+
+    /// `read`, for a data read or an instruction fetch (`kind`). The two only differ in what the
+    /// profile records; later the prefetch buffer and open bus will care too.
+    fn read_as<T: Width>(&mut self, addr: u32, access: Access, kind: AccessKind) -> Timed<T> {
+        self.profile_access::<T>(addr, kind);
         let Some(m) = decode(addr) else {
             return self.charge(T::from_u32(OPEN_BUS), 1);
         };
@@ -174,6 +185,7 @@ impl Hardware {
     /// The access path for every write: the store (`store_at`), plus a real access's side
     /// effects, as for `read`.
     fn write<T: Width>(&mut self, addr: u32, data: T, access: Access) -> Timed<()> {
+        self.profile_access::<T>(addr, AccessKind::Write);
         let Some(m) = decode(addr) else {
             return self.charge((), 1);
         };
@@ -291,6 +303,43 @@ impl Hardware {
         }
     }
 
+    /// Count a bus access in the profile, if it's on: under its aligned address, size and kind,
+    /// whatever the address is.
+    fn profile_access<T: Width>(&mut self, addr: u32, kind: AccessKind) {
+        if let Some(profile) = &mut self.profile {
+            profile.record(AccessKey { address: align::<T>(addr), size: T::SIZE, kind });
+        }
+    }
+
+    /// Start profiling, from empty. Replaces any profile already recorded.
+    pub fn enable_profile(&mut self) {
+        self.profile = Some(ProfileCounts::default());
+    }
+
+    /// Stop profiling, and free the counts.
+    pub fn disable_profile(&mut self) {
+        self.profile = None;
+    }
+
+    /// The profile so far; empty when profiling is off.
+    pub fn profile(&self) -> Profile {
+        self.profile.as_ref().map_or_else(Profile::default, ProfileCounts::profile)
+    }
+
+    /// The profile's missing-hardware view, classifying each address with the memory map:
+    /// unmapped memory (open bus), and IO accesses touching a register no device implements
+    /// (a word access covers two halfword registers; it's kept if either is missing).
+    pub fn missing_hardware(&self) -> Profile {
+        self.profile().filter(|key| match decode(key.address) {
+            None => true,
+            Some(m) if m.target == Target::Io => {
+                let first = m.offset(key.address) & !1;
+                (first..first + key.size.bytes().max(2)).step_by(2).any(|offset| !io::implemented(offset))
+            }
+            Some(_) => false,
+        })
+    }
+
     /// The CPU's IRQ input. Not inlined to keep Hardware interface intact
     pub fn irq_line(&self) -> bool {
         self.interrupts.irq_line()
@@ -354,6 +403,12 @@ impl Bus for Hardware {
     }
     fn internal_cycles(&mut self, cycles: u32) {
         self.advance(cycles);
+    }
+    fn fetch16(&mut self, addr: u32, access: Access) -> Timed<u16> {
+        self.read_as(addr, access, AccessKind::Fetch)
+    }
+    fn fetch32(&mut self, addr: u32, access: Access) -> Timed<u32> {
+        self.read_as(addr, access, AccessKind::Fetch)
     }
 }
 
