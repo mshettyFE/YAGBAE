@@ -45,7 +45,7 @@ Notes:
   need another one.
 - It also helps point 2: a single-bit field's `mask()` is the value with that flag set.
 
-### 2. A field isn't a value, so building values is wordy
+### 2. A field isn't a value, so building values is wordy (resolved: typed `mask`; and `set`)
 
 Tests built register values with `|`; with fields that no longer compiles:
 
@@ -54,16 +54,24 @@ HBLANK_IRQ | VBLANK_IRQ | VCOUNT_IRQ | (5 << 8)                                 
 HBLANK_IRQ.put_flag(true) | VBLANK_IRQ.put_flag(true) | VCOUNT_IRQ.put_flag(true) | LYC.put(5)    // now
 ```
 
-Options:
+The typed `mask()` (point 1) is the value with a flag set, in the register's type, so values
+can be built as `HBLANK_IRQ.mask() | VBLANK_IRQ.mask() | LYC.put(5)`. No separate "flag as a
+value" method; the name `set` went to editing instead (below). The tests still use
+`put_flag(true)`.
 
-- The typed `mask()` (point 1) already gives the value with a flag set, in the register's
-  type: `HBLANK_IRQ.mask() | VBLANK_IRQ.mask() | LYC.put(5)`. Reads as "the mask" rather than
-  "the flag set", though.
-- A `set()` method returning `T` (`put_flag(true)`), the same value under a value-ish name:
-  `HBLANK_IRQ.set() | VBLANK_IRQ.set() | LYC.put(5)`.
-- `BitOr` on `Field`, giving back plain `|`, but blurring "where the bits are" with "a value".
+**Building vs editing.** Two different operations, two pairs of methods:
 
-**Open**: add `set()`?
+| | Takes | Gives | Other bits |
+|---|---|---|---|
+| `put` / `put_flag` | a field value | the value in position, zeros elsewhere | none: there's no register |
+| `set` / `set_flag` | `&mut` register, a field value | (the register, updated) | kept |
+
+`put` builds values from scratch, OR-ed with other pieces (the encoder, tests). `set` changes
+one field of a register that already exists, clearing as well as setting: `register |
+FIELD.put(v)` can't clear, so it would leave old bits behind. `set` is
+`merge_bits(register, put(value), mask)`. For the hardware changing part of a raw register it
+stores; first user: DMA clearing its enable bit at the end of a transfer. Program writes come
+with a byte mask and keep using `ByteMask::merge_writable`.
 
 ### 3. `T` as a constant name
 
@@ -85,15 +93,15 @@ nothing; left as they are.
 `ppu.rs`, and `inspection_tests` isn't under it. One duplicate stays unless the PPU exports its
 fields (`pub(crate)`).
 
-### 6. `put` is dead outside tests
+### 6. `put`, `set` are dead outside tests
 
-The dead-code warning is down to `put` (`put_flag` has non-test users now): only the encoder
-and tests call it. Goes away once a device writes a multi-bit field into a register value.
+Dead-code warnings: `put` (only the encoder and tests call it), `set` / `set_flag` (until DMA
+uses them), and `Field<u8>::mask` (until the first 8-bit register). Accepted.
 
 ## Before the next wave of registers
 
 Settle:
 
 1. ~~`mask()`: keep `u32`, or something typed.~~ Typed, per width.
-2. `set()`: add it, or use the typed `mask()` for values too.
+2. ~~`set()`~~: values use the typed `mask()`; `set` / `set_flag` edit a stored register.
 3. Naming of exported flags (`THUMB`, not `T`).

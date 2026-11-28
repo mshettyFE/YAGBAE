@@ -41,3 +41,19 @@ fn masks_are_typed_and_const() {
     assert_eq!(!TOP.mask(), 0x7FFF, "inverted within 16 bits, not 32");
     assert_eq!(Field::<u32>::new(0, 32).mask(), u32::MAX);
 }
+
+/// `set` replaces the field's bits, clearing as well as setting, and leaves the rest alone;
+/// OR-ing `put` into the register would leave old bits behind.
+#[test]
+fn set_replaces_only_the_field() {
+    const ENABLE: Field<u16> = Field::bit(15);
+    const START_TIMING: Field<u16> = Field::new(12, 2);
+    let mut control: u16 = 0xBA40; // enabled, start timing 3, other bits set
+    START_TIMING.set(&mut control, 1);
+    assert_eq!(control, 0x9A40, "0b11 replaced by 0b01, not OR-ed into it");
+    ENABLE.set_flag(&mut control, false);
+    assert_eq!(control, 0x1A40, "only bit 15 cleared");
+    ENABLE.set_flag(&mut control, true);
+    assert_eq!(control, 0x9A40);
+    assert_eq!(0xBA40 | START_TIMING.put(1), 0xBA40, "what OR-ing would have done: nothing");
+}

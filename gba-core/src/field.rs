@@ -7,7 +7,7 @@
 use std::fmt;
 use std::marker::PhantomData;
 
-use crate::bits::{bit, bits};
+use crate::bits::{bit, bits, merge_bits};
 use crate::bus::Width;
 
 /// A bit field of a `T`: `width` bits starting at bit `lo`, of an opcode or a register. 
@@ -70,7 +70,9 @@ impl<T: Width> Field<T> {
         bit(value.to_u32(), self.lo)
     }
 
-    /// `value` moved into the field's position, ready to be OR-ed into an opcode or register.
+    /// `value` moved into the field's position, zeros elsewhere: a piece for building an opcode
+    /// or register value from scratch, OR-ed with other pieces. To change a field of a value that
+    /// already exists, use `set`: OR-ing can't clear bits.
     #[inline]
     pub(crate) fn put(self, value: T) -> T {
         let value = value.to_u32();
@@ -83,6 +85,21 @@ impl<T: Width> Field<T> {
     pub(crate) fn put_flag(self, set: bool) -> T {
         debug_assert!(self.width == 1);
         T::from_u32((set as u32) << self.lo)
+    }
+
+    /// Replace this field's bits in `register` with `value`; every other bit stays as it was.
+    /// Writes by the program come with a byte mask instead (`ByteMask::merge_writable`).
+    #[inline]
+    pub(crate) fn set(self, register: &mut T, value: T) {
+        let merged = merge_bits(register.to_u32(), self.put(value).to_u32(), self.mask_bits());
+        *register = T::from_u32(merged);
+    }
+
+    /// `set` for a single-bit field.
+    #[inline]
+    pub(crate) fn set_flag(self, register: &mut T, on: bool) {
+        debug_assert!(self.width == 1);
+        self.set(register, T::from_u32(on as u32));
     }
 }
 
