@@ -22,7 +22,7 @@ use ppu::Ppu;
 use bus_latch::BusLatches;
 use scheduler::{Event, Scheduler};
 use waitstates::WaitStates;
-use crate::bits::{bits, lane, repeat_byte};
+use crate::bits::{align, bits, lane, repeat_byte};
 
 const KB: u32 = 1024;
 const MB: u32 = 1024 * KB;
@@ -161,7 +161,7 @@ impl Hardware {
         if m.target == Target::Io {
             self.trace_io(IoDirection::Read, m, addr, T::SIZE, value.to_u32());
         }
-        let cycles = self.wait_states.cost(m, align::<T>(addr), T::SIZE, access);
+        let cycles = self.wait_states.cost(m, align(addr, T::SIZE), T::SIZE, access);
         self.charge(value, cycles)
     }
 
@@ -185,7 +185,7 @@ impl Hardware {
     /// react as to any write (e.g. `IF` acknowledges): poking a register means writing it.
     pub fn poke<T: Width>(&mut self, addr: u32, data: T) {
         let Some(m) = decode(addr) else { return };
-        let offset = m.offset(align::<T>(addr));
+        let offset = m.offset(align(addr, T::SIZE));
         match m.target {
             Target::Bios => store(&mut self.bios, offset, data),
             Target::Rom { .. } if ((offset + T::SIZE.bytes()) as usize) <= self.rom.len() => store(&mut self.rom, offset, data),
@@ -196,7 +196,7 @@ impl Hardware {
     /// The value at `addr` in `m`: halfword and word accesses are forced down to alignment
     /// (rotating misaligned loads is the CPU's job). No side effects.
     fn load<T: Width>(&self, m: &Mapping, addr: u32) -> T {
-        let offset = m.offset(align::<T>(addr));
+        let offset = m.offset(align(addr, T::SIZE));
         match m.target {
             Target::Bios => load(&self.bios, offset),
             Target::Ewram => load(&self.ewram, offset),
@@ -224,14 +224,14 @@ impl Hardware {
             self.trace_io(IoDirection::Write, m, addr, T::SIZE, data.to_u32());
         }
         self.store_at(m, addr, data);
-        let cycles = self.wait_states.cost(m, align::<T>(addr), T::SIZE, access);
+        let cycles = self.wait_states.cost(m, align(addr, T::SIZE), T::SIZE, access);
         self.charge((), cycles)
     }
 
     /// Store `data` at `addr` in `m` as the bus would (read-only regions ignore it, byte-write
     /// quirks apply). Forced down to alignment like reads.
     fn store_at<T: Width>(&mut self, m: &Mapping, addr: u32, data: T) {
-        let offset = m.offset(align::<T>(addr));
+        let offset = m.offset(align(addr, T::SIZE));
         match m.target {
             Target::Bios | Target::Rom { .. } => {} // read-only
             Target::Ewram => store(&mut self.ewram, offset, data),
@@ -325,7 +325,7 @@ impl Hardware {
     /// run, so the merged order shows them first.
     fn trace_io(&mut self, direction: IoDirection, m: &Mapping, addr: u32, size: Size, value: u32) {
         if let Some(timeline) = &mut self.timeline {
-            let offset = m.offset(addr & !(size.bytes() - 1));
+            let offset = m.offset(align(addr, size));
             timeline.io(self.scheduler.now, IoAccess { direction, offset, size, value });
         }
     }
@@ -334,14 +334,14 @@ impl Hardware {
     /// whatever the address is.
     fn profile_access<T: Width>(&mut self, addr: u32, kind: AccessKind) {
         if let Some(profile) = &mut self.profile {
-            profile.record(AccessKey { address: align::<T>(addr), size: T::SIZE, kind });
+            profile.record(AccessKey { address: align(addr, T::SIZE), size: T::SIZE, kind });
         }
     }
 
     /// Check a bus access against the watchpoints, if there are any.
     fn watch_access<T: Width>(&mut self, addr: u32, kind: AccessKind, value: u32) {
         if !self.watches.is_empty() {
-            self.watches.check(AccessKey { address: align::<T>(addr), size: T::SIZE, kind }, value);
+            self.watches.check(AccessKey { address: align(addr, T::SIZE), size: T::SIZE, kind }, value);
         }
     }
 
@@ -380,7 +380,7 @@ impl Hardware {
         self.profile().filter(|key| match decode(key.address) {
             None => true,
             Some(m) if m.target == Target::Io => {
-                let first = m.offset(key.address) & !1;
+                let first = align(m.offset(key.address), Size::Half);
                 (first..first + key.size.bytes().max(2)).step_by(2).any(|offset| !io::implemented(offset))
             }
             Some(_) => false,
@@ -459,10 +459,6 @@ impl Bus for Hardware {
     }
 }
 
-fn align<T: Width>(addr: u32) -> u32 {
-    addr & !(T::SIZE.bytes() - 1)
-}
-
 /// VRAM's 128 KB period holds 96 KB: the last 32 KB mirrors the 32 KB before it.
 fn vram_offset(offset: u32) -> u32 {
     if offset >= VRAM_SIZE { offset - 32 * KB } else { offset }
@@ -486,7 +482,7 @@ fn store<T: Width>(memory: &mut [u8], offset: u32, data: T) {
 /// lands in both bytes of its halfword.
 fn store_video<T: Width>(memory: &mut [u8], offset: u32, data: T) {
     match T::SIZE {
-        Size::Byte => store(memory, offset & !1, repeat_byte(data.to_u32() as u8) as u16),
+        Size::Byte => store(memory, align(offset, Size::Half), repeat_byte(data.to_u32() as u8) as u16),
         Size::Half | Size::Word => store(memory, offset, data),
     }
 }

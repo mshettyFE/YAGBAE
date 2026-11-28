@@ -5,7 +5,7 @@
 
 use std::ops::{BitAnd, BitOr, Not};
 
-use crate::bus::Width;
+use crate::bus::{Size, Width};
 
 /// `value` written over `old` in the 1 bits of `bits`, `old` kept in the rest: read, mask,
 /// modify, write back. What every partial register write comes down to: byte writes to IO
@@ -136,8 +136,14 @@ pub(crate) const fn repeat_half(half: u16) -> u32 {
 /// address; `lane` does the masking.
 pub(crate) fn lane<N: Width, C: Width>(value: C, addr: u32) -> N {
     debug_assert!(N::SIZE <= C::SIZE, "a {:?} lane of a {:?}", N::SIZE, C::SIZE);
-    let lane = addr & (C::SIZE.bytes() - 1) & !(N::SIZE.bytes() - 1);
+    let lane = align(addr & (C::SIZE.bytes() - 1), N::SIZE);
     N::from_u32(value.to_u32() >> (8 * lane))
+}
+
+/// `addr` forced down to a multiple of `size`. The GBA's bus does this to
+/// every misaligned access.
+pub(crate) const fn align(addr: u32, size: Size) -> u32 {
+    addr & !(size.bytes() - 1)
 }
 
 #[cfg(test)]

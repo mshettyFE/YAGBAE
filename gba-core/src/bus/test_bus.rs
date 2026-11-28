@@ -11,6 +11,7 @@
 use std::ops::{Deref, DerefMut};
 
 use super::{Access, Bus, Size, Timed};
+use crate::bits::align;
 
 /// One recorded bus cycle.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -29,7 +30,7 @@ pub enum Transaction {
 ///
 /// - Size is a power of two; address `a` maps to byte `a & (size - 1)`.
 /// - Little-endian, like the GBA.
-/// - Misaligned halfword/word accesses are forced down to alignment (`addr & !1` / `addr & !3`),
+/// - Misaligned halfword/word accesses are forced down to alignment (`bits::align`),
 ///   as the GBA's bus does. Rotating misaligned load results is the CPU's job.
 /// - Every access costs a fixed `cycles_per_access`.
 ///
@@ -80,12 +81,12 @@ impl FlatMemory {
     }
 
     pub fn peek16(&self, addr: u32) -> u16 {
-        let addr = addr & !1;
+        let addr = align(addr, Size::Half);
         u16::from_le_bytes([self.peek8(addr), self.peek8(addr + 1)])
     }
 
     pub fn peek32(&self, addr: u32) -> u32 {
-        let addr = addr & !3;
+        let addr = align(addr, Size::Word);
         u32::from_le_bytes([self.peek8(addr), self.peek8(addr + 1), self.peek8(addr + 2), self.peek8(addr + 3)])
     }
 
@@ -95,11 +96,11 @@ impl FlatMemory {
     }
 
     pub fn poke16(&mut self, addr: u32, value: u16) {
-        self.load(addr & !1, &value.to_le_bytes());
+        self.load(align(addr, Size::Half), &value.to_le_bytes());
     }
 
     pub fn poke32(&mut self, addr: u32, value: u32) {
-        self.load(addr & !3, &value.to_le_bytes());
+        self.load(align(addr, Size::Word), &value.to_le_bytes());
     }
 
     fn timed<T>(&self, value: T) -> Timed<T> {

@@ -14,7 +14,7 @@ use super::interrupts::{IE, IF, IME};
 use super::ppu::{DISPSTAT, VCOUNT};
 use super::waitstates::WAITCNT;
 use super::{Hardware, Size, Width};
-use crate::bits::{lane, merge_bits};
+use crate::bits::{align, lane, merge_bits};
 
 /// Which bytes of a 16-bit register a write touches. Every register's `write` takes one.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -68,14 +68,14 @@ fn owner(offset: u32) -> Option<Owner> {
 
 /// Whether a device implements the halfword register at `offset`.
 pub(super) fn implemented(offset: u32) -> bool {
-    owner(offset & !1).is_some()
+    owner(align(offset, Size::Half)).is_some()
 }
 
 impl Hardware {
     /// Read the IO block at `offset`, which is aligned to `T`'s size. No side effects.
     pub(super) fn io_read<T: Width>(&self, offset: u32) -> T {
         T::from_u32(match T::SIZE {
-            Size::Byte => lane::<u8, _>(self.io_read16(offset & !1), offset) as u32,
+            Size::Byte => lane::<u8, _>(self.io_read16(align(offset, Size::Half)), offset) as u32,
             Size::Half => self.io_read16(offset) as u32,
             Size::Word => self.io_read16(offset) as u32 | (self.io_read16(offset + 2) as u32) << 16,
         })
@@ -88,7 +88,7 @@ impl Hardware {
             Size::Byte => {
                 // The byte goes in its lane; the mask says which lane is being written.
                 let (value, mask) = if offset & 1 == 0 { (data, ByteMask::Low) } else { (data << 8, ByteMask::High) };
-                self.io_write16(offset & !1, value as u16, mask);
+                self.io_write16(align(offset, Size::Half), value as u16, mask);
             }
             Size::Half => self.io_write16(offset, data as u16, ByteMask::Both),
             Size::Word => {

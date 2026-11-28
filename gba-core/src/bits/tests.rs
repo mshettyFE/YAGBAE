@@ -73,3 +73,9 @@ fn lanes_of_narrower_values() {
 fn a_lane_wider_than_its_value_is_a_bug() {
     let _: u16 = lane(0x42u8, 0);
 }
+
+#[test]
+fn aligns_down_to_the_size() {
+    assert_eq!([Size::Byte, Size::Half, Size::Word].map(|s| align(0x0300_0007, s)), [0x0300_0007, 0x0300_0006, 0x0300_0004]);
+    assert_eq!(align(0x0300_0004, Size::Word), 0x0300_0004, "already aligned");
+}

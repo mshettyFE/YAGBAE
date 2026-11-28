@@ -16,6 +16,8 @@ use super::registers::{Mode, Reg, RegisterAccess};
 use super::test_asm::{imm, nop, reg, shifted_by, t_nop};
 use super::CPU;
 use crate::test_rng::{rng_for, Rng, RngExt};
+use crate::bits::align;
+use crate::bus::Size;
 use crate::bus::test_bus::{TestBus, Transaction};
 
 /// The ARM equivalent of a THUMB instruction, and whether the C flag is meaningless
@@ -331,7 +333,7 @@ fn run(start: &Start, thumb: bool, program: &[u32]) -> Option<Outcome> {
             Transaction::Internal { .. } => continue,
         };
         let touches_code = |a: u32| CODE.contains(&(a % MEMORY_SIZE as u32));
-        if touches_code(addr & !3) || touches_code(addr | 3) {
+        if touches_code(align(addr, Size::Word)) || touches_code(addr | 3) {
             return None;
         }
         data_accesses.push(t);

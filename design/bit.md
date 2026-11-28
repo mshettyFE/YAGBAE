@@ -55,13 +55,18 @@ address.
 - `hardware.rs`: the byte a wide write to save memory stores; the byte of the ROM's
   out-of-bounds halfword; byte `i` in the little-endian store loop.
 
-## Alignment
+## Alignment (done: `bits::align`)
 
-An address forced down to a multiple of the access size.
+An address forced down to a multiple of the access size: `align(addr, size)`. Takes a `Size`,
+not a type, so generic code passes `T::SIZE` and code with a runtime size (`trace_io`) passes
+that.
 
-- `hardware.rs:469`: `align<T>`, private to `hardware`.
-- `& !1` / `& !3` inline: `io.rs:74`, `io.rs:81`, `io.rs:94`, `hardware.rs:390`,
-  `hardware.rs:496`, `bus/test_bus.rs:83–102`, `cpu/thumb_arm_equivalence.rs:334`.
+- `hardware.rs`: the access path (`align(addr, T::SIZE)`, was its private `align<T>`), the IO
+  trace's offset, the missing-hardware view's first register, a video byte write's halfword.
+- `io.rs`: the halfword register a byte access belongs to (`implemented`, `io_read`,
+  `io_write`).
+- `bits.rs`: `lane`'s alignment to the result width.
+- Tests: `bus/test_bus.rs`'s peeks and pokes; `cpu/thumb_arm_equivalence.rs`'s code check.
 - Not alignment, though it reads the same: `branch.rs:32`, `target & !1` clears the THUMB bit.
 
 ## Iterating set bits
