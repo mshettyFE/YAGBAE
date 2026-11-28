@@ -8,6 +8,10 @@
 //! - `DISASM_BATCH=n`: opcodes per assembler run (default 10,000). Batch `b` draws its opcodes
 //!   from `rng_for(seed, b)`, so batches are independent: they run on all cores, and each is
 //!   reproducible on its own.
+//! - `DISASM_ALL=1`: instead of random opcodes, sweep every opcode in order, condition NV
+//!   excepted (`0x0000_0000..0xF000_0000`, 4,026,531,840 opcodes; ~18 minutes in release on 20
+//!   cores). `DISASM_FROM` / `DISASM_TO` (hex, `TO` exclusive) narrow the sweep, to try it on a
+//!   small range or split it. Batches default to 100,000 opcodes here.
 //! - `DISASM_REPORT=path`: also write the final report to a file.
 //!
 //! Progress is printed every 10 seconds (pass `-- --nocapture` to see it), e.g.
@@ -147,12 +151,16 @@ fn arm_reassembles_to_the_same_instructions() {
     if !toolchain_available() {
         return;
     }
-    let seed = env_or("DISASM_SEED", 0xD15A_55E3u64);
-    let total = env_or("DISASM_OPCODES", 50_000u64);
-    let batch = env_or("DISASM_BATCH", 10_000u64).max(1);
+    let source = if std::env::var("DISASM_ALL").is_ok_and(|v| v == "1") {
+        Source::Sweep { from: env_hex("DISASM_FROM", 0), to: env_hex("DISASM_TO", 0xF000_0000) }
+    } else {
+        Source::Random { seed: env_or("DISASM_SEED", 0xD15A_55E3u64), count: env_or("DISASM_OPCODES", 50_000u64) }
+    };
+    let total = source.len();
+    let batch = env_or("DISASM_BATCH", source.default_batch()).max(1);
     let batches = total.div_ceil(batch);
     let threads = std::thread::available_parallelism().map_or(1, |n| n.get()) as u64;
-    eprintln!("ARM round trip: DISASM_SEED={seed:#x}, {total} opcodes in {batches} batches of up to {batch}, on {threads} threads");
+    eprintln!("ARM round trip: {source}, {total} opcodes in {batches} batches of up to {batch}, on {threads} threads");
 
     let next_batch = AtomicU64::new(0);
     let done = AtomicU64::new(0);
@@ -165,8 +173,8 @@ fn arm_reassembles_to_the_same_instructions() {
                 if b >= batches {
                     break;
                 }
-                let size = batch.min(total - b * batch) as usize;
-                let result = round_trip(&arm_batch(seed, b, size), false, &format!("arm-{b}"));
+                let size = batch.min(total - b * batch);
+                let result = round_trip(&source.batch(b, batch, size), false, &format!("arm-{b}"));
                 report.lock().unwrap().merge(result);
                 done.fetch_add(1, Ordering::Relaxed);
             });
@@ -188,12 +196,62 @@ fn arm_reassembles_to_the_same_instructions() {
     check_round_trip("ARM", &report.into_inner().unwrap());
 }
 
-/// Batch `b`'s opcodes: `size` random ones from their own stream. Condition NV (0b1111) is
-/// reserved on ARMv4 and has no syntax, so it's left out: a "bad instruction" refusal then
-/// means a syntax bug.
-fn arm_batch(seed: u64, b: u64, size: usize) -> Vec<u32> {
-    let mut rng = rng_for(seed, b);
-    std::iter::repeat_with(|| rng.next_u32()).filter(|op| op >> 28 != 0xF).take(size).collect()
+/// Where the ARM round trip's opcodes come from. Either way, condition NV (0b1111) is left out:
+/// it's reserved on ARMv4 and has no syntax, so a "bad instruction" refusal means a syntax bug.
+enum Source {
+    /// `count` random opcodes; batch `b` from `rng_for(seed, b)`.
+    Random { seed: u64, count: u64 },
+    /// Every opcode in `from..to`, in order.
+    Sweep { from: u64, to: u64 },
+}
+
+impl Source {
+    fn len(&self) -> u64 {
+        match *self {
+            Source::Random { count, .. } => count,
+            Source::Sweep { from, to } => to.saturating_sub(from),
+        }
+    }
+
+    /// Bigger batches for a sweep: fewer assembler runs over billions of opcodes.
+    fn default_batch(&self) -> u64 {
+        match self {
+            Source::Random { .. } => 10_000,
+            Source::Sweep { .. } => 100_000,
+        }
+    }
+
+    /// Batch `b` (of `batch` opcodes each), holding `size` of them.
+    fn batch(&self, b: u64, batch: u64, size: u64) -> Vec<u32> {
+        let not_nv = |op: &u32| op >> 28 != 0xF;
+        match *self {
+            Source::Random { seed, .. } => {
+                let mut rng = rng_for(seed, b);
+                std::iter::repeat_with(|| rng.next_u32()).filter(not_nv).take(size as usize).collect()
+            }
+            Source::Sweep { from, .. } => {
+                let start = from + b * batch;
+                (start..start + size).map(|op| op as u32).filter(not_nv).collect()
+            }
+        }
+    }
+}
+
+impl std::fmt::Display for Source {
+    fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+        match self {
+            Source::Random { seed, .. } => write!(f, "random, DISASM_SEED={seed:#x}"),
+            Source::Sweep { from, to } => write!(f, "sweep of {from:#010x}..{to:#010x}"),
+        }
+    }
+}
+
+/// A hex environment variable (`0x` and `_` allowed), or `default`.
+fn env_hex(name: &str, default: u64) -> u64 {
+    match std::env::var(name) {
+        Ok(v) => u64::from_str_radix(&v.trim_start_matches("0x").replace('_', ""), 16).unwrap_or_else(|_| panic!("{name}={v}: not hex")),
+        Err(_) => default,
+    }
 }
 
 #[derive(Default)]
