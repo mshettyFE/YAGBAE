@@ -57,12 +57,20 @@ pub(crate) struct Timeline {
     next_seq: u64,
     events: Ring<Record<Event>>,
     io: Ring<Record<IoAccess>>,
+    /// What the CPU did each step. Kept here, not apart, so it shares the sequence counter and
+    /// merges exactly with the device side.
+    steps: Ring<Record<CpuStep>>,
 }
 
 impl Timeline {
     /// Empty rings, each sized as `capacity` says.
     pub fn new(capacity: TimelineCapacity) -> Timeline {
-        Timeline { next_seq: 0, events: Ring::new(capacity.events), io: Ring::new(capacity.io) }
+        Timeline {
+            next_seq: 0,
+            events: Ring::new(capacity.events),
+            io: Ring::new(capacity.io),
+            steps: Ring::new(capacity.steps),
+        }
     }
 
     /// A scheduler event was handled. `time` is when it was due.
@@ -75,35 +83,43 @@ impl Timeline {
         record(&mut self.next_seq, &mut self.io, time, access);
     }
 
+    /// The CPU is about to run one step. Recorded before the step, so its IO accesses and the
+    /// events after it follow it in the merged order.
+    pub fn step(&mut self, time: u64, step: CpuStep) {
+        record(&mut self.next_seq, &mut self.steps, time, step);
+    }
+
     /// Every ring's entries, merged into the order they happened in, oldest first.
     pub fn merged(&self) -> Vec<TimelineEntry> {
-        let mut entries: Vec<TimelineEntry> = public(&self.events).chain(public(&self.io)).collect();
+        let mut entries: Vec<TimelineEntry> = public(&self.events).chain(public(&self.io)).chain(public(&self.steps)).collect();
         entries.sort_by_key(|entry| entry.seq);
         entries
     }
 }
 
 /// How many entries each of the timeline's rings keeps. Separate because the kinds differ so
-/// much in volume: events are ~2 per scanline, while a game polling `DISPSTAT` makes an IO
-/// access every ~10 cycles. Each must be at least 1.
+/// much in volume: events are ~2 per scanline, a game polling `DISPSTAT` makes an IO access
+/// every ~10 cycles, and the CPU steps every few cycles. Each must be at least 1.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct TimelineCapacity {
     pub events: usize,
     pub io: usize,
+    pub steps: usize,
 }
 
 impl TimelineCapacity {
     /// The same capacity for every ring.
     pub const fn all(capacity: usize) -> TimelineCapacity {
-        TimelineCapacity { events: capacity, io: capacity }
+        TimelineCapacity { events: capacity, io: capacity, steps: capacity }
     }
 }
 
-/// About 9 frames of events (456 per frame), and 64K IO accesses: a couple of frames of a
-/// polling loop, much longer for most code.
+/// About 9 frames of events (456 per frame), 64K IO accesses (a couple of frames of a polling
+/// loop, much longer for most code), and 64K CPU steps (a fraction of a frame: the last
+/// stretch of code, which is what "how did it get here?" needs).
 impl Default for TimelineCapacity {
     fn default() -> TimelineCapacity {
-        TimelineCapacity { events: 4096, io: 65536 }
+        TimelineCapacity { events: 4096, io: 65536, steps: 65536 }
     }
 }
 
@@ -139,6 +155,8 @@ pub enum TimelineKind {
     Event(Event),
     /// A bus master read or wrote an IO register.
     Io(IoAccess),
+    /// The CPU ran one step.
+    Cpu(CpuStep),
 }
 
 impl From<Event> for TimelineKind {
@@ -151,6 +169,34 @@ impl From<IoAccess> for TimelineKind {
     fn from(access: IoAccess) -> TimelineKind {
         TimelineKind::Io(access)
     }
+}
+
+impl From<CpuStep> for TimelineKind {
+    fn from(step: CpuStep) -> TimelineKind {
+        TimelineKind::Cpu(step)
+    }
+}
+
+/// One CPU step, as it began. The opcode is kept raw and decoded only when looked at.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct CpuStep {
+    pub kind: StepKind,
+    /// Where the instruction is.
+    pub address: u32,
+    /// The instruction's raw bits (a THUMB opcode in the low halfword).
+    pub opcode: u32,
+    /// The CPSR before the step: ARM or THUMB (needed to decode the opcode), the flags (whether a
+    /// conditional instruction ran), the mode.
+    pub cpsr: u32,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum StepKind {
+    /// The instruction at `address` ran (or failed its condition).
+    Instruction,
+    /// The step took an IRQ instead: the instruction at `address` didn't run; it's where the
+    /// handler returns to.
+    Interrupt,
 }
 
 /// One access to the IO block, as the program made it: one entry per byte, halfword or word
@@ -183,6 +229,15 @@ impl fmt::Display for TimelineEntry {
                     IoDirection::Write => "write",
                 };
                 write!(f, "{:>12}  io {verb} {:#010x} = {value:#0width$x}", self.time, 0x0400_0000 + offset, width = digits + 2)
+            }
+            TimelineKind::Cpu(CpuStep { kind, address, opcode, cpsr }) => {
+                let thumb = cpsr & (1 << 5) != 0;
+                let (state, opcode) = if thumb { ("thumb", format!("    {:04x}", opcode & 0xFFFF)) } else { ("arm  ", format!("{opcode:08x}")) };
+                let note = match kind {
+                    StepKind::Instruction => "",
+                    StepKind::Interrupt => "  IRQ taken instead",
+                };
+                write!(f, "{:>12}  cpu {state} {address:#010x}  {opcode}  cpsr {cpsr:08x}{note}", self.time)
             }
         }
     }

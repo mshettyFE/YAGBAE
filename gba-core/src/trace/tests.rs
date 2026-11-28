@@ -116,7 +116,7 @@ fn io_entries_print_address_and_value_at_their_size() {
 /// Each ring is sized on its own.
 #[test]
 fn capacities_are_per_ring() {
-    let mut timeline = Timeline::new(TimelineCapacity { events: 1, io: 3 });
+    let mut timeline = Timeline::new(TimelineCapacity { events: 1, io: 3, steps: 2 });
     for time in 0..5 {
         timeline.event(time, LINE_END);
         timeline.io(time, io(IoDirection::Read, 0x006, Size::Half, time as u32));
@@ -124,4 +124,15 @@ fn capacities_are_per_ring() {
     let merged = timeline.merged();
     let events = merged.iter().filter(|e| matches!(e.kind, TimelineKind::Event(_))).count();
     assert_eq!((events, merged.len() - events), (1, 3));
+}
+
+#[test]
+fn cpu_steps_print_state_address_and_opcode() {
+    let entry = |step| TimelineEntry { seq: 0, time: 64, kind: TimelineKind::Cpu(step) }.to_string();
+    let arm = CpuStep { kind: StepKind::Instruction, address: 0x0800_0000, opcode: 0xE3A0_0001, cpsr: 0x1F };
+    let thumb = CpuStep { kind: StepKind::Instruction, address: 0x0800_0102, opcode: 0x2001, cpsr: 0x3F };
+    let irq = CpuStep { kind: StepKind::Interrupt, ..arm };
+    assert_eq!(entry(arm), "          64  cpu arm   0x08000000  e3a00001  cpsr 0000001f");
+    assert_eq!(entry(thumb), "          64  cpu thumb 0x08000102      2001  cpsr 0000003f");
+    assert_eq!(entry(irq), "          64  cpu arm   0x08000000  e3a00001  cpsr 0000001f  IRQ taken instead");
 }
