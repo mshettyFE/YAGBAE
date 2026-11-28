@@ -12,7 +12,7 @@ keeps internals from leaking out piecemeal.
 | 2 | Side-effect-free inspection (`peek` / `poke`, pure IO reads) | **done** |
 | 3 | Snapshots instead of leaked internals (`CpuState`, per-device views) | **done**: CPU, PPU, interrupts, wait states, scheduler |
 | 4 | Hot-path hooks that cost nothing when unused (watchpoints) | after 2 |
-| 5 | Tracing as a runtime feature (instruction ring, hardware timeline) | **timeline done** (events, IO accesses); instructions next |
+| 5 | Tracing as a runtime feature (CPU steps, events, IO accesses, one merged timeline) | **done**; ROM harness dumps it on failure |
 | 6 | All state `Clone`, later serializable (save states, rewind) | mostly true already |
 | 7 | Disassembler (`Display` for instructions, checked against `objdump`) | any time |
 
@@ -180,7 +180,7 @@ VBlank reads `DISPSTAT` every ~10 cycles, and a 32 KB DMA is 8,000 units. One sh
 ring would let the noisiest kind push everything else out, including the register write that
 set things up. So each kind gets its own ring and capacity:
 
-- **Instructions** (`Gba`).
+- **CPU steps**, recorded by `Gba`'s loop but stored in the same `Timeline` (see below).
 - **Hardware timeline** (`Hardware`): **events** and **IO accesses** (done), later **DMA**
   (as start / end records, not per unit; per-unit detail an opt-in if ever needed).
 
@@ -232,7 +232,18 @@ view (the payload type is public and shared by the ring and the view, like `Even
 - `time` is when the access started (before its cycles are charged).
 - Text form: `        5000  io read  0x04000004 = 0x0012`, the value at the access's width.
 
-### Instruction entries (next)
+### CPU step entries
+
+Stored as a third ring **inside `Timeline`**, next to events and IO, rather than in a separate
+structure in `Gba` as first planned: that way it shares the sequence counter with no plumbing,
+steps merge exactly with device entries, and one toggle (`enable_timeline`) covers it all.
+`Gba::step` records each step **before** it runs (`Hardware::trace_step`), so the merged
+order is: the instruction, the IO accesses it made, the events due after it. Whether the step
+takes an IRQ comes from `CPU::takes_irq`, which `step` itself uses, so the trace can't disagree
+with the CPU. Payload `CpuStep { kind, address, opcode, cpsr }` (+ the record's `time`), as
+`TimelineKind::Cpu(CpuStep)`; text form
+`          64  cpu arm   0x08000000  e3a00001  cpsr 0000001f` (THUMB opcodes as 4 digits; a
+step that took an IRQ ends `IRQ taken instead`).
 
 | Field | Why |
 |---|---|
@@ -249,9 +260,10 @@ with `CpuState` diffs answers "what did this change".
 ### Behavior
 
 - **Off by default, and off costs nothing**: no memory, one predictable `if` per record site.
-- **Enabling allocates** the rings, each sized separately by `TimelineCapacity { events, io }`
-  (the kinds differ hugely in volume; `default()` is about 9 frames of events and 64K IO
-  accesses, `all(n)` one size for every ring); **disabling frees** them.
+- **Enabling allocates** the rings, each sized separately by
+  `TimelineCapacity { events, io, steps }` (the kinds differ hugely in volume; `default()` is
+  about 9 frames of events, 64K IO accesses and 64K CPU steps; `all(n)` one size for every
+  ring); **disabling frees** them.
   Switchable between `run` calls at any time; recording starts from that point.
 - **Bounded**: when a ring is full, its oldest entry goes.
 - **Reading copies**: `Gba::timeline()` returns the merged entries, oldest first, as a `Vec`,
@@ -262,8 +274,13 @@ with `CpuState` diffs answers "what did this change".
 - The timeline replaces the `cfg(test)` `event_log`: the scheduler equivalence test enables
   it with a large capacity and compares the two modes' timelines.
 
-### Uses planned
+### Uses
 
-- The ROM test harness dumps the last N instructions (disassembled, once item 7 exists) and
-  the timeline automatically when a ROM fails.
-- Device tests (DMA, timers) print the timeline on failure.
+- **The ROM test harness dumps the timeline on failure** (done): it records the last 48 steps,
+  32 IO accesses and 16 events, and a failure's message ends with them, one per line. Without
+  a BIOS a failing ROM prints its result via an SWI into empty memory, so the harness stops at
+  the SWI and IRQ vectors (breakpoints at `0x08`, `0x18`), and the dump ends with the call
+  rather than with frames of zero-filled memory. A tiny synthetic failing ROM checks the dump.
+  Opcodes print raw until the disassembler (item 7) exists.
+- Planned: device tests (DMA, timers) print the timeline on failure.
+- Not done: marking where each ring's coverage starts in a dump (the caveat above).

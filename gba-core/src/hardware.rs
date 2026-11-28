@@ -11,7 +11,7 @@ mod waitstates;
 
 use crate::bus::{Access, Bus, Size, Timed, Width};
 use crate::state::{InterruptState, PpuState, SchedulerState, WaitState};
-use crate::trace::{IoAccess, IoDirection, Timeline, TimelineCapacity, TimelineEntry};
+use crate::trace::{CpuStep, IoAccess, IoDirection, Timeline, TimelineCapacity, TimelineEntry};
 use clocked::{Clocked, Signals, Timing, dispatch};
 use interrupts::Interrupts;
 use memory_map::{Mapping, Target, decode};
@@ -262,6 +262,18 @@ impl Hardware {
     /// Stop recording, and free the timeline.
     pub fn disable_timeline(&mut self) {
         self.timeline = None;
+    }
+
+    /// Whether the timeline is recording.
+    pub fn timeline_enabled(&self) -> bool {
+        self.timeline.is_some()
+    }
+
+    /// Record a CPU step in the timeline, if it's on. Called by the loop before the step runs.
+    pub fn trace_step(&mut self, step: CpuStep) {
+        if let Some(timeline) = &mut self.timeline {
+            timeline.step(self.scheduler.now, step);
+        }
     }
 
     /// The recorded timeline, merged, oldest first; empty when tracing is off.

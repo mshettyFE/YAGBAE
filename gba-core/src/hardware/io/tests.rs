@@ -129,7 +129,7 @@ mod timeline {
             .iter()
             .filter_map(|e| match e.kind {
                 TimelineKind::Io(access) => Some((e.time, access)),
-                TimelineKind::Event(_) => None,
+                _ => None,
             })
             .collect()
     }

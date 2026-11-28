@@ -124,9 +124,10 @@ mod timeline {
     use crate::state::{Event, PpuEvent};
     use crate::trace::{TimelineCapacity, TimelineKind};
 
-    /// The timeline as `(time, kind)`, leaving out sequence numbers.
+    /// The timeline's events as `(time, kind)`, leaving out sequence numbers and the other
+    /// kinds.
     fn recorded(gba: &Gba) -> Vec<(u64, TimelineKind)> {
-        gba.timeline().iter().map(|entry| (entry.time, entry.kind)).collect()
+        gba.timeline().iter().filter(|e| matches!(e.kind, TimelineKind::Event(_))).map(|e| (e.time, e.kind)).collect()
     }
 
     fn ppu(time: u64, event: PpuEvent) -> (u64, TimelineKind) {
@@ -183,9 +184,49 @@ mod timeline {
         gba.run(2);
         let io: Vec<IoAccess> = gba.timeline().iter().filter_map(|e| match e.kind {
             TimelineKind::Io(access) => Some(access),
-            TimelineKind::Event(_) => None,
+            _ => None,
         }).collect();
         assert_eq!(io, [IoAccess { direction: IoDirection::Read, offset: 0x004, size: Size::Half, value: gba.cpu_state().registers[1] }]);
+    }
+
+    /// Each step is recorded before it runs, so the merged order is: the instruction, then the
+    /// IO accesses it made.
+    #[test]
+    fn records_each_step_before_its_accesses() {
+        use crate::trace::{CpuStep, StepKind};
+        const MOV_R0_IO: u32 = 0xE3A0_0301; // mov r0, #0x04000000
+        const LDRH_R1_DISPSTAT: u32 = 0xE1D0_10B4; // ldrh r1, [r0, #4]
+        let mut gba = Gba::new(rom(&[MOV_R0_IO, LDRH_R1_DISPSTAT, B_SELF]));
+        gba.enable_timeline(TimelineCapacity::all(100));
+        gba.run(2);
+        let summary: Vec<String> = gba.timeline().iter().map(|e| match e.kind {
+            TimelineKind::Cpu(CpuStep { kind: StepKind::Instruction, address, opcode, .. }) => format!("cpu {address:#x} {opcode:08x}"),
+            TimelineKind::Io(access) => format!("io {:#x}", access.offset),
+            other => format!("{other:?}"),
+        }).collect();
+        assert_eq!(summary, [
+            format!("cpu {CARTRIDGE_ENTRY:#x} {MOV_R0_IO:08x}"),
+            format!("cpu {:#x} {LDRH_R1_DISPSTAT:08x}", CARTRIDGE_ENTRY + 4),
+            "io 0x4".to_string(),
+        ]);
+    }
+
+    /// A step that takes an IRQ is recorded as such, at the instruction it didn't run.
+    #[test]
+    fn records_a_step_that_takes_an_irq() {
+        use crate::trace::StepKind;
+        let mut gba = Gba::new(rom(&[B_SELF]));
+        gba.poke16(0x0400_0004, 1 << 3); // DISPSTAT: VBlank IRQ enabled
+        gba.poke16(0x0400_0200, 1); // IE: VBlank
+        gba.poke16(0x0400_0208, 1); // IME
+        gba.enable_timeline(TimelineCapacity::all(100));
+        gba.run_frame(); // ends on entering VBlank, which requests the IRQ
+        gba.run(1); // the step that takes it
+        let last = gba.timeline().iter().rev().find_map(|e| match e.kind {
+            TimelineKind::Cpu(step) => Some(step),
+            _ => None,
+        });
+        assert_eq!(last.map(|s| (s.kind, s.address)), Some((StepKind::Interrupt, CARTRIDGE_ENTRY)));
     }
 
     #[test]

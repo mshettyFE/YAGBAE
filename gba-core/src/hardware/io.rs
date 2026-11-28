@@ -17,7 +17,7 @@ use super::{Hardware, Size, Width};
 
 /// Which bytes of a 16-bit register a write touches. Every register's `write` takes one.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum ByteMask {
+pub(crate) enum ByteMask {
     Low,
     High,
     Both,
@@ -25,7 +25,7 @@ pub(super) enum ByteMask {
 
 impl ByteMask {
     /// The mask as bits: 1s over the bytes being written.
-    pub(super) const fn bits(self) -> u16 {
+    pub(crate) const fn bits(self) -> u16 {
         match self {
             ByteMask::Low => 0x00FF,
             ByteMask::High => 0xFF00,

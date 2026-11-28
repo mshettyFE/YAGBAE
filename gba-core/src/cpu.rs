@@ -85,6 +85,23 @@ impl CPU {
         self.pc().wrapping_sub(2 * self.instruction_size())
     }
 
+    /// The opcode the next `step` executes (`pipeline[0]`), raw.
+    pub fn next_opcode(&self) -> u32 {
+        self.pipeline[0]
+    }
+
+    /// The CPSR, raw.
+    pub fn cpsr(&self) -> u32 {
+        self.registers.cpsr()
+    }
+
+    /// Whether a `step` with the IRQ line at `irq` takes the interrupt instead of executing an
+    /// instruction: the line is asserted and the CPSR's I bit doesn't mask it. `step` decides
+    /// with this too, so callers (the trace) can't disagree with it.
+    pub fn takes_irq(&self, irq: bool) -> bool {
+        irq && !self.status_register().irq_disabled
+    }
+
     /// Execute exactly one instruction, or take a pending interrupt instead.
     ///
     /// Interrupts are only taken at instruction boundaries, as on hardware. Time advances
@@ -94,7 +111,7 @@ impl CPU {
     /// `irq` is the state of the nIRQ line (true = asserted)
     pub fn step<B: Bus>(&mut self, bus: &mut B, irq: bool) {
         let psr = self.status_register();
-        if irq && !psr.irq_disabled {
+        if self.takes_irq(irq) {
             // The instruction in pipeline[0] hasn't run yet; it's where the handler returns to.
             let next_instruction = self.pc().wrapping_sub(2 * self.instruction_size());
             self.take_exception(bus, Exception::Irq, next_instruction);

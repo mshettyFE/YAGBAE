@@ -11,7 +11,7 @@ use std::collections::BTreeSet;
 
 use crate::cpu::CPU;
 use crate::state::{CpuState, InterruptState, PpuState, SchedulerState, WaitState};
-use crate::trace::{TimelineCapacity, TimelineEntry};
+use crate::trace::{CpuStep, StepKind, TimelineCapacity, TimelineEntry};
 use crate::hardware::Hardware;
 
 /// Why `run` returned.
@@ -108,6 +108,11 @@ impl Gba {
     fn step(&mut self) {
         // TODO with DMA: if a channel is active, `self.hardware.dma_step()` instead.
         let irq = self.hardware.irq_line();
+        if self.hardware.timeline_enabled() {
+            let kind = if self.cpu.takes_irq(irq) { StepKind::Interrupt } else { StepKind::Instruction };
+            let address = self.cpu.next_instruction_address();
+            self.hardware.trace_step(CpuStep { kind, address, opcode: self.cpu.next_opcode(), cpsr: self.cpu.cpsr() });
+        }
         self.cpu.step(&mut self.hardware, irq);
         self.hardware.run_due_events();
     }
