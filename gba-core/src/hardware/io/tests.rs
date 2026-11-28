@@ -11,6 +11,7 @@ const IE: u32 = IO + 0x200;
 const IF: u32 = IO + 0x202;
 const WAITCNT: u32 = IO + 0x204;
 const IME: u32 = IO + 0x208;
+const DISPSTAT_ADDR: u32 = IO + 0x004;
 
 fn read16(hw: &mut Hardware, addr: u32) -> u16 {
     hw.read16(addr, NonSeq).value
@@ -115,4 +116,66 @@ fn io_accesses_cost_one_cycle() {
     let mut hw = Hardware::default();
     assert_eq!(hw.read16(IE, NonSeq).cycles, 1);
     assert_eq!(hw.write32(IE, 0, NonSeq).cycles, 1);
+}
+
+mod timeline {
+    use super::*;
+    use crate::bus::Size;
+    use crate::trace::{IoAccess, IoDirection, TimelineCapacity, TimelineKind};
+
+    /// The IO entries recorded, as `(time, access)`.
+    fn io_entries(hw: &Hardware) -> Vec<(u64, IoAccess)> {
+        hw.timeline()
+            .iter()
+            .filter_map(|e| match e.kind {
+                TimelineKind::Io(access) => Some((e.time, access)),
+                TimelineKind::Event(_) => None,
+            })
+            .collect()
+    }
+
+    /// One entry per access the program made, at its size, with the value read or written.
+    #[test]
+    fn records_each_bus_access_to_io() {
+        let mut hw = Hardware::default();
+        hw.enable_timeline(TimelineCapacity::all(100));
+        hw.write32(IE, 0x0001_2001, NonSeq); // IE and IF in one word: one entry
+        let start = hw.now();
+        let value = read16(&mut hw, IE);
+        hw.write8(IME, 1, NonSeq);
+        assert_eq!(
+            io_entries(&hw),
+            [
+                (0, IoAccess { direction: IoDirection::Write, offset: 0x200, size: Size::Word, value: 0x0001_2001 }),
+                (start, IoAccess { direction: IoDirection::Read, offset: 0x200, size: Size::Half, value: value as u32 }),
+                (start + 1, IoAccess { direction: IoDirection::Write, offset: 0x208, size: Size::Byte, value: 1 }),
+            ]
+        );
+    }
+
+    /// Only the IO block, and only real bus accesses: RAM traffic and debugger peeks/pokes
+    /// aren't the program's IO history.
+    #[test]
+    fn ignores_memory_and_debugger_access() {
+        let mut hw = Hardware::default();
+        hw.enable_timeline(TimelineCapacity::all(100));
+        hw.write32(0x0300_0000, 1, NonSeq);
+        hw.read32(0x0800_0000, NonSeq);
+        hw.peek::<u16>(DISPSTAT_ADDR);
+        hw.poke::<u16>(IE, 0x0001);
+        assert!(io_entries(&hw).is_empty());
+    }
+
+    /// A read runs due events first, so the timeline shows the event, then the read that saw
+    /// its effect.
+    #[test]
+    fn events_before_the_read_that_syncs_them() {
+        let mut hw = Hardware::default();
+        hw.enable_timeline(TimelineCapacity::all(100));
+        hw.internal_cycles(1000); // HBlankStart (dot 960) due, not yet run
+        let flags = read16(&mut hw, DISPSTAT_ADDR);
+        let kinds: Vec<TimelineKind> = hw.timeline().iter().map(|e| e.kind).collect();
+        assert!(matches!(kinds.as_slice(), [TimelineKind::Event(_), TimelineKind::Io(_)]), "{kinds:?}");
+        assert_eq!(flags & 0b10, 0b10, "and the read saw HBlank");
+    }
 }

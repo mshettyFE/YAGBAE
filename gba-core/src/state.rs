@@ -7,6 +7,7 @@
 //! See `design/debugging.md`.
 
 // The emulator's own value types, shared rather than mirrored: small, stable, plain data.
+pub use crate::bus::Size;
 pub use crate::cpu::psr::{Flags, Psr};
 pub use crate::cpu::registers::Mode;
 pub use crate::hardware::interrupts::Interrupt;

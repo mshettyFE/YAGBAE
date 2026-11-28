@@ -12,7 +12,7 @@ keeps internals from leaking out piecemeal.
 | 2 | Side-effect-free inspection (`peek` / `poke`, pure IO reads) | **done** |
 | 3 | Snapshots instead of leaked internals (`CpuState`, per-device views) | **done**: CPU, PPU, interrupts, wait states, scheduler |
 | 4 | Hot-path hooks that cost nothing when unused (watchpoints) | after 2 |
-| 5 | Tracing as a runtime feature (instruction ring, hardware timeline) | **timeline: events done**; IO accesses, instructions next |
+| 5 | Tracing as a runtime feature (instruction ring, hardware timeline) | **timeline done** (events, IO accesses); instructions next |
 | 6 | All state `Clone`, later serializable (save states, rewind) | mostly true already |
 | 7 | Disassembler (`Display` for instructions, checked against `objdump`) | any time |
 
@@ -181,8 +181,8 @@ ring would let the noisiest kind push everything else out, including the registe
 set things up. So each kind gets its own ring and capacity:
 
 - **Instructions** (`Gba`).
-- **Hardware timeline** (`Hardware`): **events** (done), **IO accesses** (next), later
-  **DMA** (as start / end records, not per unit; per-unit detail an opt-in if ever needed).
+- **Hardware timeline** (`Hardware`): **events** and **IO accesses** (done), later **DMA**
+  (as start / end records, not per unit; per-unit detail an opt-in if ever needed).
 
 The order *between* kinds is still the point ("wrote `DMA3CNT_H`, then `HBlankStart`, then the
 transfer"), but that needs a merged *view*, not shared storage:
@@ -204,7 +204,8 @@ struct Record<K> { seq: u64, time: u64, what: K }   // what every kind shares
 struct Timeline {
     next_seq: u64,                     // the shared counter
     events: Ring<Record<Event>>,
-    // next: io: Ring<Record<IoAccess>>; later dma: Ring<Record<DmaTransfer>>
+    io: Ring<Record<IoAccess>>,
+    // later: dma: Ring<Record<DmaTransfer>>
 }
 ```
 
@@ -215,7 +216,23 @@ implemented identically by every kind. One may appear later for per-kind *record
 (e.g. collapsing thousands of identical `DISPSTAT` reads into one entry with a count, or
 filtering IO by offset), which really does differ by kind.
 
-### Instruction entries (next after IO)
+### IO entries
+
+`IoAccess { direction, offset, size, value }`, as `TimelineKind::Io(IoAccess)` in the merged
+view (the payload type is public and shared by the ring and the view, like `Event`).
+
+- **One entry per bus access the program made**: a word store to `IE` is one entry, though
+  the dispatch splits it into two halfword registers. That's the program's view, which is
+  what a trace is for.
+- **Recorded in the bus path** (`Hardware::read` / `write`), not in the pure `io_read`:
+  `io_read` is shared with `peek`, and debugger peeks and pokes aren't the program's history.
+  RAM and ROM traffic isn't recorded.
+- **After due events run**, so a read that syncs an event appears *after* it: the merged
+  order shows the event, then the read that saw its effect.
+- `time` is when the access started (before its cycles are charged).
+- Text form: `        5000  io read  0x04000004 = 0x0012`, the value at the access's width.
+
+### Instruction entries (next)
 
 | Field | Why |
 |---|---|
@@ -232,7 +249,9 @@ with `CpuState` diffs answers "what did this change".
 ### Behavior
 
 - **Off by default, and off costs nothing**: no memory, one predictable `if` per record site.
-- **Enabling allocates** the rings (each with the given capacity); **disabling frees** them.
+- **Enabling allocates** the rings, each sized separately by `TimelineCapacity { events, io }`
+  (the kinds differ hugely in volume; `default()` is about 9 frames of events and 64K IO
+  accesses, `all(n)` one size for every ring); **disabling frees** them.
   Switchable between `run` calls at any time; recording starts from that point.
 - **Bounded**: when a ring is full, its oldest entry goes.
 - **Reading copies**: `Gba::timeline()` returns the merged entries, oldest first, as a `Vec`,

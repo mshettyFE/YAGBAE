@@ -8,6 +8,7 @@ use crate::bus::Bus;
 use crate::hardware::Hardware;
 use crate::hardware::clocked::Timing;
 use crate::hardware::interrupts::IF;
+use crate::trace::TimelineCapacity;
 use crate::test_rng::{seeded, RngExt};
 
 const LINE: u64 = DOTS_PER_LINE as u64;
@@ -93,7 +94,7 @@ fn both_modes_handle_the_same_events() {
     let mut scheduling = Hardware::new(Timing::Scheduling);
     let mut polling = Hardware::new(Timing::Polling);
     for hw in [&mut scheduling, &mut polling] {
-        hw.enable_timeline(1 << 16); // room for everything this test handles
+        hw.enable_timeline(TimelineCapacity::all(1 << 16)); // room for everything this test handles
     }
     for t in sync_times(0x5EED_E0E1, 10) {
         assert_eq!(state_at(&mut scheduling, t), state_at(&mut polling, t), "t = {t}");

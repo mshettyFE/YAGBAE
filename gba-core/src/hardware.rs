@@ -11,7 +11,7 @@ mod waitstates;
 
 use crate::bus::{Access, Bus, Size, Timed, Width};
 use crate::state::{InterruptState, PpuState, SchedulerState, WaitState};
-use crate::trace::{Timeline, TimelineEntry};
+use crate::trace::{IoAccess, IoDirection, Timeline, TimelineCapacity, TimelineEntry};
 use clocked::{Clocked, Signals, Timing, dispatch};
 use interrupts::Interrupts;
 use memory_map::{Mapping, Target, decode};
@@ -122,7 +122,10 @@ impl Hardware {
         if m.target == Target::Io {
             self.run_due_events();
         }
-        let value = self.load(m, addr);
+        let value: T = self.load(m, addr);
+        if m.target == Target::Io {
+            self.trace_io(IoDirection::Read, m, addr, T::SIZE, value.to_u32());
+        }
         let cycles = self.wait_states.cost(m, align::<T>(addr), T::SIZE, access);
         self.charge(value, cycles)
     }
@@ -175,6 +178,7 @@ impl Hardware {
         };
         if m.target == Target::Io {
             self.run_due_events();
+            self.trace_io(IoDirection::Write, m, addr, T::SIZE, data.to_u32());
         }
         self.store_at(m, addr, data);
         let cycles = self.wait_states.cost(m, align::<T>(addr), T::SIZE, access);
@@ -249,9 +253,9 @@ impl Hardware {
         self.ppu.take_frame_done()
     }
 
-    /// Start recording the hardware timeline, each kind's ring keeping its last `capacity`
-    /// entries. Replaces any timeline already recorded.
-    pub fn enable_timeline(&mut self, capacity: usize) {
+    /// Start recording the hardware timeline, each kind's ring sized as `capacity` says.
+    /// Replaces any timeline already recorded.
+    pub fn enable_timeline(&mut self, capacity: TimelineCapacity) {
         self.timeline = Some(Timeline::new(capacity));
     }
 
@@ -263,6 +267,15 @@ impl Hardware {
     /// The recorded timeline, merged, oldest first; empty when tracing is off.
     pub fn timeline(&self) -> Vec<TimelineEntry> {
         self.timeline.as_ref().map_or_else(Vec::new, Timeline::merged)
+    }
+
+    /// Record a bus access to the IO block in the timeline, if it's on. After due events have
+    /// run, so the merged order shows them first.
+    fn trace_io(&mut self, direction: IoDirection, m: &Mapping, addr: u32, size: Size, value: u32) {
+        if let Some(timeline) = &mut self.timeline {
+            let offset = m.offset(addr & !(size.bytes() - 1));
+            timeline.io(self.scheduler.now, IoAccess { direction, offset, size, value });
+        }
     }
 
     /// The CPU's IRQ input. Not inlined to keep Hardware interface intact

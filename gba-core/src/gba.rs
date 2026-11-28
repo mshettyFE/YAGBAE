@@ -11,7 +11,7 @@ use std::collections::BTreeSet;
 
 use crate::cpu::CPU;
 use crate::state::{CpuState, InterruptState, PpuState, SchedulerState, WaitState};
-use crate::trace::TimelineEntry;
+use crate::trace::{TimelineCapacity, TimelineEntry};
 use crate::hardware::Hardware;
 
 /// Why `run` returned.
@@ -138,9 +138,10 @@ impl Gba {
         self.hardware.scheduler_state()
     }
 
-    /// Start recording the hardware timeline (handled events; later IO accesses), each kind
-    /// keeping its last `capacity` entries. Off by default; switch on or off between runs.
-    pub fn enable_timeline(&mut self, capacity: usize) {
+    /// Start recording the hardware timeline (handled events and IO accesses), each kind's ring
+    /// sized as `capacity` says (`TimelineCapacity::default()` is a reasonable start). Off by
+    /// default; switch on or off between runs.
+    pub fn enable_timeline(&mut self, capacity: TimelineCapacity) {
         self.hardware.enable_timeline(capacity);
     }
 

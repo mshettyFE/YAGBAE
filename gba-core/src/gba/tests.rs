@@ -122,7 +122,7 @@ fn device_snapshots_at_power_on() {
 mod timeline {
     use super::*;
     use crate::state::{Event, PpuEvent};
-    use crate::trace::TimelineKind;
+    use crate::trace::{TimelineCapacity, TimelineKind};
 
     /// The timeline as `(time, kind)`, leaving out sequence numbers.
     fn recorded(gba: &Gba) -> Vec<(u64, TimelineKind)> {
@@ -145,7 +145,7 @@ mod timeline {
     fn records_from_when_enabled() {
         let mut gba = Gba::new(rom(&[B_SELF]));
         gba.run_frame(); // up to line 160, unrecorded
-        gba.enable_timeline(100);
+        gba.enable_timeline(TimelineCapacity::all(100));
         while gba.cycles() < 162 * LINE {
             gba.run(1);
         }
@@ -164,17 +164,34 @@ mod timeline {
     #[test]
     fn keeps_only_the_newest() {
         let mut gba = Gba::new(rom(&[B_SELF]));
-        gba.enable_timeline(3);
+        gba.enable_timeline(TimelineCapacity::all(3));
         gba.run_frame();
         let kept = recorded(&gba);
         assert_eq!(kept.len(), 3);
         assert_eq!(kept.last(), Some(&ppu(160 * LINE, PpuEvent::LineEnd)), "the event that ended the frame");
     }
 
+    /// A program's register accesses show up as IO entries, interleaved with the events.
+    #[test]
+    fn records_the_programs_io_accesses() {
+        use crate::state::Size;
+        use crate::trace::{IoAccess, IoDirection};
+        const MOV_R0_IO: u32 = 0xE3A0_0301; // mov r0, #0x04000000
+        const LDRH_R1_DISPSTAT: u32 = 0xE1D0_10B4; // ldrh r1, [r0, #4]
+        let mut gba = Gba::new(rom(&[MOV_R0_IO, LDRH_R1_DISPSTAT, B_SELF]));
+        gba.enable_timeline(TimelineCapacity::all(100));
+        gba.run(2);
+        let io: Vec<IoAccess> = gba.timeline().iter().filter_map(|e| match e.kind {
+            TimelineKind::Io(access) => Some(access),
+            TimelineKind::Event(_) => None,
+        }).collect();
+        assert_eq!(io, [IoAccess { direction: IoDirection::Read, offset: 0x004, size: Size::Half, value: gba.cpu_state().registers[1] }]);
+    }
+
     #[test]
     fn disabling_frees_it() {
         let mut gba = Gba::new(rom(&[B_SELF]));
-        gba.enable_timeline(100);
+        gba.enable_timeline(TimelineCapacity::all(100));
         gba.run_frame();
         assert!(!gba.timeline().is_empty());
         gba.disable_timeline();
