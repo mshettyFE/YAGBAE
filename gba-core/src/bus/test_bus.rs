@@ -207,6 +207,20 @@ impl<B: Bus> Bus for Recording<B> {
         self.transactions.push(Transaction::Internal { cycles });
         self.cycles += cycles as u64;
     }
+
+    // Fetches are forwarded as fetches (so a wrapped bus that treats them specially still
+    // does), and logged as reads: the log records what moved on the bus.
+    fn fetch16(&mut self, addr: u32, access: Access) -> Timed<u16> {
+        let t = self.inner.fetch16(addr, access);
+        let value = t.value as u32;
+        self.record(Transaction::Read { addr, size: Size::Half, access, value }, t)
+    }
+
+    fn fetch32(&mut self, addr: u32, access: Access) -> Timed<u32> {
+        let t = self.inner.fetch32(addr, access);
+        let value = t.value;
+        self.record(Transaction::Read { addr, size: Size::Word, access, value }, t)
+    }
 }
 
 /// Lets a recording bus be used as its inner bus for setup and inspection
@@ -219,6 +233,72 @@ impl<B: Bus> Deref for Recording<B> {
 }
 
 impl<B: Bus> DerefMut for Recording<B> {
+    fn deref_mut(&mut self) -> &mut B {
+        &mut self.inner
+    }
+}
+
+// ---------------------------------------------------------------------------------------------
+// FetchLog
+// ---------------------------------------------------------------------------------------------
+
+/// Wraps any bus and notes which reads were instruction fetches (`fetch16` / `fetch32`) and
+/// which were data reads (`read8` / `read16` / `read32`), by address.
+pub struct FetchLog<B: Bus> {
+    pub inner: B,
+    pub fetches: Vec<u32>,
+    pub data_reads: Vec<u32>,
+}
+
+impl<B: Bus> FetchLog<B> {
+    pub fn wrap(inner: B) -> FetchLog<B> {
+        FetchLog { inner, fetches: Vec::new(), data_reads: Vec::new() }
+    }
+}
+
+impl<B: Bus> Bus for FetchLog<B> {
+    fn read8(&mut self, addr: u32, access: Access) -> Timed<u8> {
+        self.data_reads.push(addr);
+        self.inner.read8(addr, access)
+    }
+    fn read16(&mut self, addr: u32, access: Access) -> Timed<u16> {
+        self.data_reads.push(addr);
+        self.inner.read16(addr, access)
+    }
+    fn read32(&mut self, addr: u32, access: Access) -> Timed<u32> {
+        self.data_reads.push(addr);
+        self.inner.read32(addr, access)
+    }
+    fn write8(&mut self, addr: u32, data: u8, access: Access) -> Timed<()> {
+        self.inner.write8(addr, data, access)
+    }
+    fn write16(&mut self, addr: u32, data: u16, access: Access) -> Timed<()> {
+        self.inner.write16(addr, data, access)
+    }
+    fn write32(&mut self, addr: u32, data: u32, access: Access) -> Timed<()> {
+        self.inner.write32(addr, data, access)
+    }
+    fn internal_cycles(&mut self, cycles: u32) {
+        self.inner.internal_cycles(cycles);
+    }
+    fn fetch16(&mut self, addr: u32, access: Access) -> Timed<u16> {
+        self.fetches.push(addr);
+        self.inner.fetch16(addr, access)
+    }
+    fn fetch32(&mut self, addr: u32, access: Access) -> Timed<u32> {
+        self.fetches.push(addr);
+        self.inner.fetch32(addr, access)
+    }
+}
+
+impl<B: Bus> Deref for FetchLog<B> {
+    type Target = B;
+    fn deref(&self) -> &B {
+        &self.inner
+    }
+}
+
+impl<B: Bus> DerefMut for FetchLog<B> {
     fn deref_mut(&mut self) -> &mut B {
         &mut self.inner
     }
@@ -304,5 +384,17 @@ mod tests {
         outer.read8(0x05, Access::NonSeq);
         assert_eq!(outer.transactions, outer.inner.transactions);
         assert_eq!(outer.transactions.len(), 1);
+    }
+
+    /// Recording forwards fetches as fetches, so a wrapped bus still sees them as such (and
+    /// logs them as reads, like any read on the bus).
+    #[test]
+    fn recording_forwards_fetches() {
+        let mut bus = Recording::wrap(FetchLog::wrap(FlatMemory::new(0x100)));
+        bus.fetch32(0x10, Access::NonSeq);
+        bus.fetch16(0x20, Access::Seq);
+        bus.read32(0x30, Access::NonSeq);
+        assert_eq!((bus.inner.fetches.clone(), bus.inner.data_reads.clone()), (vec![0x10, 0x20], vec![0x30]));
+        assert!(matches!(bus.transactions[0], Transaction::Read { addr: 0x10, size: Size::Word, .. }));
     }
 }

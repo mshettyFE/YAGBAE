@@ -218,9 +218,9 @@ impl CPU {
         let access = self.next_fetch;
         self.next_fetch = Access::Seq;
         if self.status_register().thumb {
-            bus.read16(addr, access).value as u32
+            bus.fetch16(addr, access).value as u32
         } else {
-            bus.read32(addr, access).value
+            bus.fetch32(addr, access).value
         }
     }
 
@@ -464,6 +464,38 @@ use crate::bus::Size;
                 fetch_read(12, Size::Word, Access::Seq, nop()),
             ]
         );
+    }
+
+    /// The CPU fetches instructions through `fetch*`, and nothing else does: an `ldr` is a fetch
+    /// (the prefetch at PC) plus a data read. In both states.
+    #[test]
+    fn fetches_go_through_fetch_and_data_through_read() {
+        use crate::bus::test_bus::{FetchLog, FlatMemory};
+        const LDR_R0_R1: u32 = 0xE591_0000; // ldr r0, [r1]
+        let mut bus = FetchLog::wrap(FlatMemory::new(0x1000));
+        bus.load_arm(0, &[LDR_R0_R1, nop(), nop()]);
+        let mut cpu = CPU::default();
+        cpu.reset(&mut bus); // refill: two fetches
+        cpu.write_reg(Reg::R1, 0x800);
+        cpu.step(&mut bus, false);
+        assert_eq!(bus.fetches, [0, 4, 8], "the refill, then the step's prefetch");
+        assert_eq!(bus.data_reads, [0x800], "only the load's data");
+
+        const T_LDR_R0_R1: u16 = 0x6808; // ldr r0, [r1]
+        let mut bus = FetchLog::wrap(FlatMemory::new(0x1000));
+        bus.load_thumb(0x100, &[T_LDR_R0_R1, t_nop(), t_nop()]);
+        let mut cpu = CPU::default();
+        cpu.reset(&mut bus);
+        let mut psr = cpu.status_register();
+        psr.thumb = true;
+        cpu.set_status_register(psr);
+        cpu.set_pc(0x100);
+        cpu.flush_pipeline(&mut bus);
+        bus.fetches.clear();
+        cpu.write_reg(Reg::R1, 0x800);
+        cpu.step(&mut bus, false);
+        assert_eq!(bus.fetches, [0x104], "THUMB: the prefetch, as a halfword fetch");
+        assert_eq!(bus.data_reads, [0x800]);
     }
 
     /// Condition NV is treated as "never": the instruction does nothing, and PC advances as for
