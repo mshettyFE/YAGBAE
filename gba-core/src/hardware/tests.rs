@@ -156,7 +156,7 @@ mod bios_protection {
         let mut hw = bios();
         assert_eq!(hw.read32(0x0000_0000, NonSeq).value, 0);
         hw.skip_bios();
-        assert_eq!(hw.read32(0x0000_0000, NonSeq).value, BIOS_LATCH_AFTER_BOOT);
+        assert_eq!(hw.read32(0x0000_0000, NonSeq).value, super::bus_latch::BIOS_LATCH_AFTER_BOOT);
     }
 
     /// Data reads in the BIOS don't change the latch, only fetches do; and a debugger's peek
