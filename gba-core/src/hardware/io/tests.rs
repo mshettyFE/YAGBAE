@@ -1,4 +1,4 @@
-//! IO dispatch through the real bus path: routing to `Interrupts` and `WaitStates`, byte /
+//! IO dispatch through the real bus path: routing to `Interrupts`, `WaitStates` and `Dma`, byte /
 //! halfword / word conversion, and the fallback storage.
 
 use crate::bus::Access::{NonSeq, Seq};
@@ -86,6 +86,20 @@ fn waitcnt_read_modify_write_by_byte() {
     let low = hw.read8(WAITCNT, NonSeq).value;
     hw.write8(WAITCNT, low | 0x17, NonSeq);
     assert_eq!(read16(&mut hw, WAITCNT), 0x4017, "the high byte survives a low-byte write");
+}
+
+/// The DMA block routes to `Dma`: only the control registers read back, so a word read of
+/// `CNT_L` / `CNT_H` sees the control in the high half. Reaching every channel's registers.
+#[test]
+fn dma_registers_route_to_dma() {
+    let mut hw = Hardware::default();
+    for n in 0..crate::hardware::dma::CHANNELS as u32 {
+        let channel = IO + 0x0B0 + 12 * n;
+        hw.write32(channel, 0x0300_0000, NonSeq); // SAD: write-only
+        hw.write32(channel + 8, 0x0400_0010, NonSeq); // CNT_L = 0x10, CNT_H = 0x0400 (word units)
+        assert_eq!(hw.read32(channel, NonSeq).value, 0, "DMA{n} SAD");
+        assert_eq!(hw.read32(channel + 8, NonSeq).value, 0x0400_0000, "DMA{n} CNT_L, CNT_H");
+    }
 }
 
 /// A write's new value: the masked bytes from the write, the rest kept; with a writable mask,

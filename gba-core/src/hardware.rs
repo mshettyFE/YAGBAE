@@ -3,6 +3,7 @@
 
 mod bus_latch;
 mod clocked;
+mod dma;
 pub(crate) mod interrupts;
 mod io;
 mod memory_map;
@@ -20,6 +21,7 @@ use interrupts::Interrupts;
 use memory_map::{Mapping, Target, decode};
 use ppu::Ppu;
 use bus_latch::BusLatches;
+use dma::Dma;
 use scheduler::{Event, Scheduler};
 use waitstates::WaitStates;
 use crate::bits::{align, bits, lane, repeat_byte};
@@ -60,6 +62,8 @@ pub(crate) struct Hardware {
     wait_states: WaitStates,
     /// Producer: scanline timing.
     ppu: Ppu,
+    /// The second bus master: four DMA channels (see `dma`).
+    dma: Dma,
     scheduler: Scheduler,
     /// How producers fill the scheduler
     timing: Timing,
@@ -96,6 +100,7 @@ impl Hardware {
             interrupts: Interrupts::default(),
             wait_states: WaitStates::default(),
             ppu: Ppu::default(),
+            dma: Dma::default(),
             scheduler: Scheduler::default(),
             timing,
             timeline: None,

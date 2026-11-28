@@ -16,7 +16,7 @@
 //!
 //! `WAITCNT` (IO offset `0x204`):
 //!
-//! | Bits  | Field                          | Values (wait states)  |
+//! | Bits  | Semantic                       | Values (wait states)  |
 //! |-------|--------------------------------|-----------------------|
 //! | 0–1   | save memory                    | 4, 3, 2, 8            |
 //! | 2–3   | ROM window 0, non-sequential   | 4, 3, 2, 8            |

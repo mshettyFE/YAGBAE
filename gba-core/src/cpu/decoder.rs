@@ -1,10 +1,6 @@
-//! Instruction decoding helpers: pattern matching and field decoding. The bit extraction they
-//! build on is in `crate::bits` (`bits`, `sign_extend`) and `crate::field` (`Field`).
+//! Instruction decoding helpers: pattern matching and field decoding.
 //!
 //! All helpers take the opcode as `u32`. THUMB opcodes (`u16`) are passed as `op as u32`;
-//!
-//! Bit ranges are written the way the ARM manual writes them: `bits(op, 19, 16)` is Rn,
-//! high bit first, both ends inclusive.
 //!
 //! Useful fact for decoding and for testing a decoder exhaustively: bits 27–20 plus bits 7–4
 //! (12 bits) fully determine an ARM instruction's class, and bits 15–6 (10 bits) fully

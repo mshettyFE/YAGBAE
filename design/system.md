@@ -89,6 +89,8 @@ and tests: `interrupts.md`.
 
 ## 6. DMA (design only; built after the ROM test)
 
+Detailed design, interfaces and tests: `dma.md`. This section is the summary.
+
 Hardware (GBATEK "DMA Transfers"):
 
 - Four channels; DMA0 highest priority, DMA3 lowest.
@@ -129,8 +131,8 @@ Design:
       between). The CPU can't know; `Hardware` can, and charges that access as
       non-sequential whatever the CPU asked for. Same trick as the 128 KB ROM rule, and it
       keeps the CPU unaware of DMA.
-- Open bus after DMA returns the last value DMA moved (the latching `meta.md` mentions); goes
-  with the open-bus TODO in `hardware.rs`.
+- Open bus after DMA returns the last value DMA moved (the latching `meta.md` mentions): DMA
+  updates `Hardware`'s open-bus latch, which CPU fetches update today (`bus.md`, "Open bus").
 
 ## Validation
 

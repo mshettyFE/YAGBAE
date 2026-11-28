@@ -10,6 +10,7 @@
 //! debugger's `peek`. Running due events first (the IO sync point) is the bus path's job, in
 //! `Hardware::read` / `write`.
 
+use super::dma::{DMA_FIRST, DMA_LAST};
 use super::interrupts::{IE, IF, IME};
 use super::ppu::{DISPSTAT, VCOUNT};
 use super::waitstates::WAITCNT;
@@ -51,6 +52,7 @@ impl ByteMask {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Owner {
     Ppu,
+    Dma,
     Interrupts,
     WaitStates,
 }
@@ -60,6 +62,7 @@ enum Owner {
 fn owner(offset: u32) -> Option<Owner> {
     match offset {
         DISPSTAT | VCOUNT => Some(Owner::Ppu),
+        DMA_FIRST..=DMA_LAST => Some(Owner::Dma),
         IE | IF | IME => Some(Owner::Interrupts),
         WAITCNT => Some(Owner::WaitStates),
         _ => None,
@@ -101,6 +104,7 @@ impl Hardware {
     fn io_read16(&self, offset: u32) -> u16 {
         match owner(offset) {
             Some(Owner::Ppu) => self.ppu.read(offset),
+            Some(Owner::Dma) => self.dma.read(offset),
             Some(Owner::Interrupts) => self.interrupts.read(offset),
             Some(Owner::WaitStates) => self.wait_states.read(),
             None => {
@@ -113,6 +117,7 @@ impl Hardware {
     fn io_write16(&mut self, offset: u32, value: u16, mask: ByteMask) {
         match owner(offset) {
             Some(Owner::Ppu) => self.ppu.write(offset, value, mask),
+            Some(Owner::Dma) => self.dma.write(offset, value, mask),
             Some(Owner::Interrupts) => self.interrupts.write(offset, value, mask),
             Some(Owner::WaitStates) => self.wait_states.write(value, mask),
             None => {

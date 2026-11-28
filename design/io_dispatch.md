@@ -77,6 +77,7 @@ Owned by `WaitStates`, which stores the raw register and prices accesses from it
 | `0x000` | `DISPCNT` | `Ppu` (stored; used by rendering later) |
 | `0x004` | `DISPSTAT` | `Ppu` |
 | `0x006` | `VCOUNT` (read-only) | `Ppu` |
+| `0x0B0`–`0x0DF` | DMA0–3 `SAD`, `DAD`, `CNT_L` (write-only), `CNT_H` | `Dma` |
 | `0x200` | `IE` | `Interrupts` |
 | `0x202` | `IF` (write 1 to acknowledge) | `Interrupts` |
 | `0x204` | `WAITCNT` | `WaitStates` |
