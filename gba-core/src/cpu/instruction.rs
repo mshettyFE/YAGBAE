@@ -183,6 +183,31 @@ pub enum AluOp {
     Mvn,
 }
 
+impl AluOp {
+    /// The assembly mnemonic, without suffixes: `and`, `eor`, ..., `mvn`.
+    pub const fn name(self) -> &'static str {
+        use AluOp::*;
+        match self {
+            And => "and",
+            Eor => "eor",
+            Sub => "sub",
+            Rsb => "rsb",
+            Add => "add",
+            Adc => "adc",
+            Sbc => "sbc",
+            Rsc => "rsc",
+            Tst => "tst",
+            Teq => "teq",
+            Cmp => "cmp",
+            Cmn => "cmn",
+            Orr => "orr",
+            Mov => "mov",
+            Bic => "bic",
+            Mvn => "mvn",
+        }
+    }
+}
+
 /// Offset of a word/byte load/store (LDR/STR/LDRB/STRB).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum TransferOffset {
@@ -402,6 +427,18 @@ pub enum ThumbImmediateOp {
     Sub,
 }
 
+impl ThumbImmediateOp {
+    /// The assembly mnemonic, without suffixes: `mov`, `cmp`, `add`, `sub`.
+    pub const fn name(self) -> &'static str {
+        match self {
+            ThumbImmediateOp::Mov => "mov",
+            ThumbImmediateOp::Cmp => "cmp",
+            ThumbImmediateOp::Add => "add",
+            ThumbImmediateOp::Sub => "sub",
+        }
+    }
+}
+
 /// Format 4 operations (bits 9–6). Different set from ARM's `AluOp`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ThumbAluOp {
@@ -421,6 +458,31 @@ pub enum ThumbAluOp {
     Mul,
     Bic,
     Mvn,
+}
+
+impl ThumbAluOp {
+    /// The assembly mnemonic, without suffixes: `and`, `eor`, ..., `mvn`.
+    pub const fn name(self) -> &'static str {
+        use ThumbAluOp::*;
+        match self {
+            And => "and",
+            Eor => "eor",
+            Lsl => "lsl",
+            Lsr => "lsr",
+            Asr => "asr",
+            Adc => "adc",
+            Sbc => "sbc",
+            Ror => "ror",
+            Tst => "tst",
+            Neg => "neg",
+            Cmp => "cmp",
+            Cmn => "cmn",
+            Orr => "orr",
+            Mul => "mul",
+            Bic => "bic",
+            Mvn => "mvn",
+        }
+    }
 }
 
 /// Format 5 operations.
@@ -451,6 +513,18 @@ pub enum ThumbSignedOp {
     LoadHalfword,
     /// LDSH
     LoadSignedHalfword,
+}
+
+impl ThumbSignedOp {
+    /// The assembly mnemonic: `strh`, `ldrsb`, `ldrh`, `ldrsh`.
+    pub const fn name(self) -> &'static str {
+        match self {
+            ThumbSignedOp::StoreHalfword => "strh",
+            ThumbSignedOp::LoadSignedByte => "ldrsb",
+            ThumbSignedOp::LoadHalfword => "ldrh",
+            ThumbSignedOp::LoadSignedHalfword => "ldrsh",
+        }
+    }
 }
 
 /// THUMB formats, numbered as in the ARM7TDMI manual.
