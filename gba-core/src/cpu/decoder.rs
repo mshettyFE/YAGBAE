@@ -1,4 +1,5 @@
-//! Instruction decoding helpers: bit extraction, pattern matching and field decoding.
+//! Instruction decoding helpers: pattern matching and field decoding. The bit extraction they
+//! build on (`bit`, `bits`, `sign_extend`, `Field`) is in `crate::bits`.
 //!
 //! All helpers take the opcode as `u32`. THUMB opcodes (`u16`) are passed as `op as u32`;
 //!
@@ -16,24 +17,7 @@ use super::instruction::{
     ThumbAluOp, ThumbHiRegisterOp, ThumbImmediateOp, ThumbInstruction, ThumbSignedOp, TransferOffset, Undefined,
 };
 use super::registers::Reg;
-
-/// Whether bit `n` (0 = least significant) is set.
-#[inline]
-pub const fn bit(op: u32, n: u32) -> bool {
-    debug_assert!(n < 32);
-    (op >> n) & 1 != 0
-}
-
-/// Bits `hi` down to `lo` (inclusive), shifted down to bit 0.
-///
-/// `bits(0b1101_0000, 7, 4) == 0b1101`
-#[inline]
-pub const fn bits(op: u32, hi: u32, lo: u32) -> u32 {
-    debug_assert!(hi < 32 && lo <= hi);
-    let width = hi - lo + 1;
-    let mask = if width == 32 { u32::MAX } else { (1 << width) - 1 };
-    (op >> lo) & mask
-}
+use crate::bits::{Field, bits, sign_extend};
 
 /// Whether the bits selected by `mask` equal `pattern`. 
 ///
@@ -42,17 +26,6 @@ pub const fn bits(op: u32, hi: u32, lo: u32) -> u32 {
 pub const fn matches(op: u32, mask: u32, pattern: u32) -> bool {
     debug_assert!(pattern & !mask == 0, "pattern has bits outside the mask");
     op & mask == pattern
-}
-
-/// Sign-extend the low `width` bits of `value` to a full `i32`.
-///
-/// Branch offsets and some immediates are stored as narrow two's-complement fields,
-/// e.g. the ARM `B`/`BL` offset is 24 bits: `sign_extend(bits(op, 23, 0), 24)`.
-#[inline]
-pub const fn sign_extend(value: u32, width: u32) -> i32 {
-    debug_assert!(width >= 1 && width <= 32);
-    let shift = 32 - width;
-    ((value << shift) as i32) >> shift
 }
 
 /// A 4-bit register field whose lowest bit is `lo` (ARM: Rn at 16, Rd at 12, Rs at 8, Rm at 0).
@@ -71,52 +44,6 @@ pub const fn low_reg(op: u32, lo: u32) -> Reg {
 #[inline]
 pub const fn condition(op: u32) -> u32 {
     bits(op, 31, 28)
-}
-
-/// A bit field of an opcode: `width` bits starting at bit `lo`.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct Field {
-    lo: u32,
-    width: u32,
-}
-
-impl Field {
-    pub const fn new(lo: u32, width: u32) -> Field {
-        assert!(width >= 1 && lo + width <= 32);
-        Field { lo, width }
-    }
-
-    /// A single-bit field.
-    pub const fn bit(n: u32) -> Field {
-        Field::new(n, 1)
-    }
-
-    /// The field's value, shifted down to bit 0.
-    #[inline]
-    pub const fn get(self, op: u32) -> u32 {
-        bits(op, self.lo + self.width - 1, self.lo)
-    }
-
-    /// A single-bit field's value as a `bool`.
-    #[inline]
-    pub const fn flag(self, op: u32) -> bool {
-        debug_assert!(self.width == 1);
-        bit(op, self.lo)
-    }
-
-    /// `value` moved into the field's position, ready to be OR-ed into an opcode.
-    #[inline]
-    pub const fn put(self, value: u32) -> u32 {
-        debug_assert!(self.width == 32 || value < (1 << self.width), "value does not fit the field");
-        value << self.lo
-    }
-
-    /// `put` for a single-bit field.
-    #[inline]
-    pub const fn put_flag(self, set: bool) -> u32 {
-        debug_assert!(self.width == 1);
-        (set as u32) << self.lo
-    }
 }
 
 // ---------------------------------------------------------------------------------------------

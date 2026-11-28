@@ -39,6 +39,7 @@ use super::io::ByteMask;
 use super::memory_map::{Mapping, RomWindow, Target};
 use crate::bus::{Access, Size};
 use crate::state::{RomWaits, WaitState};
+use crate::bits::Field;
 
 /// IO offset of `WAITCNT`.
 pub const WAITCNT: u32 = 0x204;
@@ -52,6 +53,9 @@ const PREFETCH_ENABLE: u16 = 1 << 14;
 
 /// Wait states for the 2-bit non-sequential fields.
 const NON_SEQUENTIAL: [u32; 4] = [4, 3, 2, 8];
+
+/// Bits 0–1: the save memory's wait states (a non-sequential field).
+const SRAM: Field = Field::new(0, 2);
 
 /// The access-cost configuration: the `WAITCNT` register as written. Kept raw (not decoded)
 /// because games read it back to modify it, so bits that don't affect timing must survive;
@@ -106,28 +110,25 @@ impl WaitStates {
             Target::Bios | Target::Iwram | Target::Io | Target::Palette | Target::Vram | Target::Oam => 0,
             Target::Ewram => 2,
             Target::Rom { window } => self.rom(window, access),
-            Target::Save => NON_SEQUENTIAL[self.field(0, 2)],
+            Target::Save => NON_SEQUENTIAL[SRAM.get(self.register as u32) as usize],
         }
     }
 
     /// Wait states for a ROM access through `window`.
     fn rom(&self, window: RomWindow, access: Access) -> u32 {
-        // (non-sequential field's low bit, sequential bit, sequential wait states if it's 0)
-        let (non_seq_lo, seq_bit, seq_slow) = match window {
-            RomWindow::Ws0 => (2, 4, 2),
-            RomWindow::Ws1 => (5, 7, 4),
-            RomWindow::Ws2 => (8, 10, 8),
+        // (non-sequential field, sequential bit, sequential wait states if it's 0)
+        let (non_seq, seq, seq_slow) = match window {
+            RomWindow::Ws0 => (Field::new(2, 2), Field::bit(4), 2),
+            RomWindow::Ws1 => (Field::new(5, 2), Field::bit(7), 4),
+            RomWindow::Ws2 => (Field::new(8, 2), Field::bit(10), 8),
         };
+        let register = self.register as u32;
         match access {
-            Access::NonSeq => NON_SEQUENTIAL[self.field(non_seq_lo, 2)],
+            Access::NonSeq => NON_SEQUENTIAL[non_seq.get(register) as usize],
             Access::Seq => {
-                if self.field(seq_bit, 1) == 0 { seq_slow } else { 1 }
+                if seq.flag(register) { 1 } else { seq_slow }
             }
         }
-    }
-
-    fn field(&self, lo: u32, width: u32) -> usize {
-        ((self.register >> lo) & ((1 << width) - 1)) as usize
     }
 }
 

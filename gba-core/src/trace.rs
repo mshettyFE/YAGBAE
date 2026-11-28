@@ -9,6 +9,7 @@
 use std::collections::VecDeque;
 use std::fmt;
 
+use crate::bits::bit;
 use crate::cpu::disassemble;
 use crate::state::{Event, Psr, Size};
 
@@ -232,7 +233,7 @@ impl fmt::Display for TimelineEntry {
                 write!(f, "{:>12}  io {verb} {:#010x} = {value:#0width$x}", self.time, 0x0400_0000 + offset, width = digits + 2)
             }
             TimelineKind::Cpu(CpuStep { kind, address, opcode, cpsr }) => {
-                let thumb = cpsr & (1 << 5) != 0;
+                let thumb = bit(cpsr, 5); // the T bit
                 let (state, hex) = if thumb { ("thumb", format!("    {:04x}", opcode & 0xFFFF)) } else { ("arm  ", format!("{opcode:08x}")) };
                 let text = disassemble(address, opcode, thumb);
                 let note = match kind {

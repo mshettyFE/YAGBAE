@@ -1,17 +1,7 @@
-//! Tests for the decoder/encoder: bit helpers and round trips.
+//! Tests for the decoder/encoder: pattern matching, register fields, and round trips.
 
 use super::*;
-
-#[test]
-fn bit_and_bits() {
-    assert!(bit(0b1000, 3));
-    assert!(!bit(0b1000, 2));
-    assert!(bit(0x8000_0000, 31));
-    assert_eq!(bits(0b1101_0000, 7, 4), 0b1101);
-    assert_eq!(bits(0xDEAD_BEEF, 31, 0), 0xDEAD_BEEF);
-    assert_eq!(bits(0xDEAD_BEEF, 31, 28), 0xD);
-    assert_eq!(bits(0xDEAD_BEEF, 0, 0), 1);
-}
+use crate::bits::bit;
 
 #[test]
 fn matches_bx() {
@@ -19,16 +9,6 @@ fn matches_bx() {
     assert!(matches(0xE12F_FF13, 0x0FFF_FFF0, 0x012F_FF10));
     // MOV R0, R1 is not BX
     assert!(!matches(0xE1A0_0001, 0x0FFF_FFF0, 0x012F_FF10));
-}
-
-#[test]
-fn sign_extension() {
-    assert_eq!(sign_extend(0x00_0001, 24), 1);
-    assert_eq!(sign_extend(0xFF_FFFF, 24), -1);
-    assert_eq!(sign_extend(0x80_0000, 24), -0x80_0000);
-    assert_eq!(sign_extend(0b0111, 4), 7);
-    assert_eq!(sign_extend(0b1000, 4), -8);
-    assert_eq!(sign_extend(0xFFFF_FFFF, 32), -1);
 }
 
 #[test]

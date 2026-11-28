@@ -1,0 +1,96 @@
+# Bit manipulation
+
+The bit-twiddling idioms in the core, and where each shows up. Candidates for `bits.rs`
+(crate level, shared by the CPU and the hardware), which so far holds `merge_bits`.
+
+Line numbers are as of writing; they drift.
+
+## Merge under a mask (done: `bits::merge_bits`)
+
+`value` over `old` in the selected bits, `old` elsewhere.
+
+- `io.rs`: `ByteMask::merge` / `merge_writable`, used by every IO register write (`IE`,
+  `DISPSTAT`, `WAITCNT`, DMA `CNT_L` / `CNT_H`, the fallback storage).
+- `dma.rs`: `merge_half`, a byte mask moved to one half of a 32-bit register.
+- `psr_transfer.rs`: `msr`'s field mask over the PSR.
+
+## Bit field extraction (done: `bits::{bit, bits, Field}`)
+
+Bits `hi..=lo` shifted down; a single bit as a bool; `Field` names a field once
+(`Field::new(lo, width)`, `.get`, `.flag`, and `.put` / `.put_flag` for the encoder). Moved out
+of the CPU decoder so the hardware can use them.
+
+- `decoder.rs`: every opcode field (`A_IMM24`, `T_RD`, ...), as before.
+- `waitstates.rs`: the ROM windows' fields are `Field`s, the save field is `SRAM`; the private
+  `field(lo, width)` is gone.
+- `dma.rs`: `START_TIMING`, bits 12–13 of `CNT_H`.
+- `hardware.rs`: the ROM's out-of-bounds value, `bits(offset, 16, 1)`.
+- `trace.rs`: the T bit, `bit(cpsr, 5)`.
+
+## Sign extension (done: `bits::sign_extend`)
+
+The low `width` bits as a two's-complement `i32`. Moved with the field helpers.
+
+- `decoder.rs`: branch offsets (THUMB conditional / unconditional / `BL`, ARM `B` / `BL`).
+- `transfer.rs:69–73`: `as i8 as i32 as u32` / `as i16 as i32 as u32` for signed loads.
+  Idiomatic casts; fine as they are.
+
+## Repeating a narrow value across a wider one
+
+A byte or halfword copied into every lane, written as a magic multiplier.
+
+- `bus_latch.rs:59`: `opcode * 0x0001_0001`, a THUMB fetch on a 16-bit bus (both halves).
+- `hardware.rs:214`: `* 0x0101_0101`, the save memory's 8-bit bus (the byte in every lane).
+- `hardware.rs:496`: `as u16 * 0x0101`, a byte write to palette / VRAM (both bytes).
+
+## Byte lanes
+
+The part of a wider value an address selects: shift right by `8 * (addr & (size - 1))`.
+
+- `bus_latch.rs:78`: `lanes`, generic over the read width (open bus, BIOS latch).
+- `io.rs:81`: a byte read out of a halfword register.
+- `hardware.rs:257`: the byte lane a wide write to save memory stores.
+- `hardware.rs:271`: a byte of the ROM's out-of-bounds halfword.
+- `hardware.rs:488`: the little-endian store loop, byte `i` of the value.
+
+## Alignment
+
+An address forced down to a multiple of the access size.
+
+- `hardware.rs:469`: `align<T>`, private to `hardware`.
+- `& !1` / `& !3` inline: `io.rs:74`, `io.rs:81`, `io.rs:94`, `hardware.rs:390`,
+  `hardware.rs:496`, `bus/test_bus.rs:83–102`, `cpu/thumb_arm_equivalence.rs:334`.
+- Not alignment, though it reads the same: `branch.rs:32`, `target & !1` clears the THUMB bit.
+
+## Iterating set bits
+
+Each set bit of a mask, in order.
+
+- `block_transfer.rs:49`: the registers in an `ldm` / `stm` list.
+- `disassembler.rs:335`: the same list, for printing.
+- `psr_transfer.rs:68`: `msr`'s field mask bits, turned into byte masks.
+- `disassembler.rs:212`: `msr_fields`, the same mask as suffix letters.
+- `block_transfer.rs:36`: `count_ones` for the list's length (std; fine).
+
+## A bool as a bit
+
+`if set { bit } else { 0 }`, as identical closures.
+
+- `psr.rs:91`: packing the CPSR's flags.
+- `ppu.rs:100`: packing `DISPSTAT`'s flags.
+
+## Rotation
+
+- `shifter.rs:44` and `disassembler.rs:217`: the rotated immediate,
+  `value.rotate_right(2 * rotate)`, computed twice (a `RotatedImmediate::value()` would do).
+- `transfer.rs:42`, `:67`, `:97`: a misaligned load's value, `rotate_right(8 * (addr & 3))`
+  (or `& 1` for halfwords).
+- `shifter.rs:77`: `ROR` by register.
+
+## The sign bit
+
+`value >> 31 != 0` for the N flag and carries; idiomatic, and if anything a `Flags` helper
+rather than a bit one.
+
+- `alu.rs:25`, `:34`, `:35`; `multiply.rs:45`; `shifter.rs:45`.
+- `condition.rs:58`: unpacking N, Z, C, V from a nibble.

@@ -22,6 +22,7 @@ use ppu::Ppu;
 use bus_latch::BusLatches;
 use scheduler::{Event, Scheduler};
 use waitstates::WaitStates;
+use crate::bits::bits;
 
 const KB: u32 = 1024;
 const MB: u32 = 1024 * KB;
@@ -260,7 +261,7 @@ impl Hardware {
         if (offset + T::SIZE.bytes()) as usize <= self.rom.len() {
             return load(&self.rom, offset);
         }
-        let half = |offset: u32| (offset >> 1) & 0xFFFF;
+        let half = |offset: u32| bits(offset, 16, 1);
         T::from_u32(match T::SIZE {
             Size::Word => half(offset) | half(offset + 2) << 16,
             Size::Half | Size::Byte => half(offset) >> (8 * (offset & 1)),
