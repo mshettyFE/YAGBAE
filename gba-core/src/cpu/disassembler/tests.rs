@@ -1,12 +1,26 @@
 //! Disassembly text: fixed examples per class and format, and (`--ignored`, needs the
 //! `arm-none-eabi` toolchain) a round trip through the assembler over all THUMB opcodes and a
 //! large sample of ARM ones.
+//!
+//! The ARM round trip is a fuzzer, scalable like `sanity_checks` (environment variables):
+//! - `DISASM_OPCODES=n`: how many random opcodes (default 50,000); `DISASM_SEED=s`: from which
+//!   seed.
+//! - `DISASM_BATCH=n`: opcodes per assembler run (default 10,000). Batch `b` draws its opcodes
+//!   from `rng_for(seed, b)`, so batches are independent: they run on all cores, and each is
+//!   reproducible on its own.
+//! - `DISASM_REPORT=path`: also write the final report to a file.
+//!
+//! Progress is printed every 10 seconds (pass `-- --nocapture` to see it), e.g.
+//! `DISASM_OPCODES=10000000 cargo test --release -p gba-core arm_reassembles -- --ignored --nocapture`
 
 use super::*;
-use crate::test_rng::{seeded, Rng};
+use crate::test_rng::{rng_for, Rng};
 use std::collections::BTreeMap;
 use std::path::PathBuf;
 use std::process::Command;
+use std::sync::Mutex;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::time::{Duration, Instant};
 
 fn arm(address: u32, opcode: u32) -> String {
     disassemble(address, opcode, false)
@@ -85,30 +99,101 @@ fn thumb_examples() {
 /// Where the round-trip programs are placed, so branch targets resolve as they do on the GBA.
 const BASE: u32 = 0x0800_0000;
 
-/// Every THUMB opcode, and a large random sample of ARM ones, disassembled, reassembled with
-/// GNU `as` (`.syntax unified`), linked at `BASE`, and compared with the original: the same
-/// bits, or bits that decode to the same instruction (e.g. a different rotation of the same
-/// immediate). Lines `as` refuses are listed by reason, for review: they should all be
-/// encodings with no valid syntax (unpredictable or unrepresentable ones).
+/// The round trip: opcodes disassembled, reassembled with GNU `as` (`.syntax unified`), linked
+/// at `BASE`, and compared with the originals: the same bits, or bits that decode to the same
+/// instruction (e.g. a different rotation of the same immediate). Lines `as` refuses are listed
+/// by reason, for review: they should all be encodings with no valid syntax (unpredictable or
+/// unrepresentable ones).
 ///
-/// `cargo test -p gba-core disassembler -- --ignored --nocapture`. Skipped (passes) if the
+/// `cargo test -p gba-core reassembles -- --ignored --nocapture`. Skipped (passes) if the
 /// `arm-none-eabi` toolchain isn't installed.
+fn check_round_trip(name: &str, report: &Report) {
+    let text = format!("{name}:\n{}", report.summary());
+    eprintln!("{text}");
+    if let Ok(path) = std::env::var("DISASM_REPORT") {
+        std::fs::write(&path, &text).unwrap();
+    }
+    assert!(report.mismatches.is_empty(), "{name}: mismatches above");
+}
+
+/// Whether the assembler is installed; the round trips are skipped (pass) without it.
+fn toolchain_available() -> bool {
+    let found = Command::new("arm-none-eabi-as").arg("--version").output().is_ok();
+    if !found {
+        eprintln!("arm-none-eabi-as not found: skipping");
+    }
+    found
+}
+
+fn env_or<T: std::str::FromStr>(name: &str, default: T) -> T {
+    std::env::var(name).ok().and_then(|v| v.parse().ok()).unwrap_or(default)
+}
+
+/// Every THUMB opcode.
 #[test]
 #[ignore]
-fn reassembles_to_the_same_instructions() {
-    if Command::new("arm-none-eabi-as").arg("--version").output().is_err() {
-        eprintln!("arm-none-eabi-as not found: skipping");
+fn thumb_reassembles_to_the_same_instructions() {
+    if !toolchain_available() {
         return;
     }
-    let thumb_opcodes: Vec<u32> = (0..=0xFFFF).collect();
-    let mut rng = seeded(0xD15A_55E3);
-    // Condition NV (0b1111) is reserved on ARMv4 and has no syntax: left out, so a "bad
-    // instruction" refusal means a syntax bug.
-    let arm_opcodes: Vec<u32> = std::iter::repeat_with(|| rng.next_u32()).filter(|op| op >> 28 != 0xF).take(50_000).collect();
-    let thumb_report = round_trip(&thumb_opcodes, true);
-    let arm_report = round_trip(&arm_opcodes, false);
-    eprintln!("THUMB:\n{}\nARM:\n{}", thumb_report.summary(), arm_report.summary());
-    assert!(thumb_report.mismatches.is_empty() && arm_report.mismatches.is_empty(), "mismatches above");
+    let opcodes: Vec<u32> = (0..=0xFFFF).collect();
+    check_round_trip("THUMB", &round_trip(&opcodes, true, "thumb"));
+}
+
+/// Random ARM opcodes, in independent batches across all cores (see the module docs).
+#[test]
+#[ignore]
+fn arm_reassembles_to_the_same_instructions() {
+    if !toolchain_available() {
+        return;
+    }
+    let seed = env_or("DISASM_SEED", 0xD15A_55E3u64);
+    let total = env_or("DISASM_OPCODES", 50_000u64);
+    let batch = env_or("DISASM_BATCH", 10_000u64).max(1);
+    let batches = total.div_ceil(batch);
+    let threads = std::thread::available_parallelism().map_or(1, |n| n.get()) as u64;
+    eprintln!("ARM round trip: DISASM_SEED={seed:#x}, {total} opcodes in {batches} batches of up to {batch}, on {threads} threads");
+
+    let next_batch = AtomicU64::new(0);
+    let done = AtomicU64::new(0);
+    let report = Mutex::new(Report { thumb: false, ..Report::default() });
+    let started = Instant::now();
+    std::thread::scope(|scope| {
+        for _ in 0..threads.min(batches) {
+            scope.spawn(|| loop {
+                let b = next_batch.fetch_add(1, Ordering::Relaxed);
+                if b >= batches {
+                    break;
+                }
+                let size = batch.min(total - b * batch) as usize;
+                let result = round_trip(&arm_batch(seed, b, size), false, &format!("arm-{b}"));
+                report.lock().unwrap().merge(result);
+                done.fetch_add(1, Ordering::Relaxed);
+            });
+        }
+        // Progress, until every batch is in.
+        scope.spawn(|| {
+            let mut last = Instant::now();
+            while done.load(Ordering::Relaxed) < batches {
+                std::thread::sleep(Duration::from_millis(100));
+                if last.elapsed() >= Duration::from_secs(10) {
+                    last = Instant::now();
+                    let (n, mismatches) = (done.load(Ordering::Relaxed), report.lock().unwrap().mismatches.len());
+                    eprintln!("  {n}/{batches} batches, {mismatches} mismatches so far, {:.0}s", started.elapsed().as_secs_f64());
+                }
+            }
+        });
+    });
+    eprintln!("finished in {:.0}s", started.elapsed().as_secs_f64());
+    check_round_trip("ARM", &report.into_inner().unwrap());
+}
+
+/// Batch `b`'s opcodes: `size` random ones from their own stream. Condition NV (0b1111) is
+/// reserved on ARMv4 and has no syntax, so it's left out: a "bad instruction" refusal then
+/// means a syntax bug.
+fn arm_batch(seed: u64, b: u64, size: usize) -> Vec<u32> {
+    let mut rng = rng_for(seed, b);
+    std::iter::repeat_with(|| rng.next_u32()).filter(|op| op >> 28 != 0xF).take(size).collect()
 }
 
 #[derive(Default)]
@@ -124,6 +209,17 @@ struct Report {
 }
 
 impl Report {
+    /// Add another batch's results into this one.
+    fn merge(&mut self, other: Report) {
+        self.total += other.total;
+        self.exact += other.exact;
+        self.equivalent += other.equivalent;
+        self.mismatches.extend(other.mismatches);
+        for (reason, (count, example, text)) in other.refused {
+            self.refused.entry(reason).or_insert((0, example, text)).0 += count;
+        }
+    }
+
     /// The decoded instruction's variant name, e.g. `HalfwordTransfer`.
     fn kind_of(&self, opcode: u32) -> String {
         let debug = if self.thumb { format!("{:?}", decode_thumb(opcode as u16)) } else { format!("{:?}", decode_arm(opcode)) };
@@ -157,11 +253,13 @@ impl Report {
     }
 }
 
-fn round_trip(opcodes: &[u32], thumb: bool) -> Report {
+/// Disassemble `opcodes`, reassemble them (in scratch directory `scratch`, unique per
+/// concurrent run), and compare.
+fn round_trip(opcodes: &[u32], thumb: bool, scratch: &str) -> Report {
     let size = if thumb { 2 } else { 4 };
     let mut lines: Vec<String> = opcodes.iter().enumerate().map(|(i, &op)| disassemble(BASE + (i * size) as u32, op, thumb)).collect();
     let texts = lines.clone();
-    let (bytes, refused) = assemble(&mut lines, thumb);
+    let (bytes, refused) = assemble(&mut lines, thumb, scratch);
     let mut report = Report { thumb, total: opcodes.len(), ..Report::default() };
     for (index, reason) in &refused {
         let entry = report.refused.entry(reason.clone()).or_insert((0, opcodes[*index], texts[*index].clone()));
@@ -252,8 +350,8 @@ const HEADER: usize = 2;
 
 /// Assemble and link `lines` at `BASE`; return the code, and the lines `as` refused (index ->
 /// error), which are replaced by same-size filler so every other line keeps its address.
-fn assemble(lines: &mut [String], thumb: bool) -> (Vec<u8>, BTreeMap<usize, String>) {
-    let dir = scratch_dir(if thumb { "thumb" } else { "arm" });
+fn assemble(lines: &mut [String], thumb: bool, scratch: &str) -> (Vec<u8>, BTreeMap<usize, String>) {
+    let dir = scratch_dir(scratch);
     let (source, object, elf, binary) = (dir.join("code.s"), dir.join("code.o"), dir.join("code.elf"), dir.join("code.bin"));
     let filler = if thumb { ".short 0" } else { ".word 0" };
     let mut refused = BTreeMap::new();
@@ -283,7 +381,10 @@ fn assemble(lines: &mut [String], thumb: bool) -> (Vec<u8>, BTreeMap<usize, Stri
     assert!(link.status.success(), "ld: {}", String::from_utf8_lossy(&link.stderr));
     let copy = Command::new("arm-none-eabi-objcopy").args(["-O", "binary", "-j", ".text"]).arg(&elf).arg(&binary).output().unwrap();
     assert!(copy.status.success(), "objcopy: {}", String::from_utf8_lossy(&copy.stderr));
-    (std::fs::read(&binary).unwrap(), refused)
+    let code = std::fs::read(&binary).unwrap();
+    // Many batches run per campaign: don't leave their files behind.
+    let _ = std::fs::remove_dir_all(&dir);
+    (code, refused)
 }
 
 fn scratch_dir(name: &str) -> PathBuf {
