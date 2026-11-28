@@ -35,13 +35,13 @@ The low `width` bits as a two's-complement `i32`. Moved with the field helpers.
 - `transfer.rs:69–73`: `as i8 as i32 as u32` / `as i16 as i32 as u32` for signed loads.
   Idiomatic casts; fine as they are.
 
-## Repeating a narrow value across a wider one
+## Repeating a narrow value across a wider one (done: `bits::{repeat_byte, repeat_half}`)
 
-A byte or halfword copied into every lane, written as a magic multiplier.
+A byte or halfword copied into every lane; was a magic multiplier at each site.
 
-- `bus_latch.rs:59`: `opcode * 0x0001_0001`, a THUMB fetch on a 16-bit bus (both halves).
-- `hardware.rs:214`: `* 0x0101_0101`, the save memory's 8-bit bus (the byte in every lane).
-- `hardware.rs:496`: `as u16 * 0x0101`, a byte write to palette / VRAM (both bytes).
+- `bus_latch.rs`: `repeat_half(opcode as u16)`, a THUMB fetch on a 16-bit bus (both halves).
+- `hardware.rs`: `repeat_byte(..)`, the save memory's 8-bit bus (the byte in every lane).
+- `hardware.rs`: `repeat_byte(..) as u16`, a byte write to palette / VRAM (both bytes).
 
 ## Byte lanes
 

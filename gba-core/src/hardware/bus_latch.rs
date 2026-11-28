@@ -10,6 +10,7 @@
 //! access is a fetch or a protected read; the rules for what's latched are here.
 
 use super::memory_map::{Mapping, Target};
+use crate::bits::repeat_half;
 use crate::bus::{Size, Width};
 
 /// The BIOS latch as the real BIOS leaves it when it jumps to the cartridge: the opcode at
@@ -59,7 +60,7 @@ impl BusLatches {
                 Target::Iwram if addr & 2 == 0 => (self.open_bus & 0xFFFF_0000) | opcode,
                 Target::Iwram => (self.open_bus & 0x0000_FFFF) | opcode << 16,
                 _ if m.bus_width == Size::Word => word(),
-                _ => opcode * 0x0001_0001,
+                _ => repeat_half(opcode as u16),
             },
         };
         BusLatches { open_bus, in_bios, bios: if in_bios { word() } else { self.bios } }

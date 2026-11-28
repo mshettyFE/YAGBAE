@@ -22,7 +22,7 @@ use ppu::Ppu;
 use bus_latch::BusLatches;
 use scheduler::{Event, Scheduler};
 use waitstates::WaitStates;
-use crate::bits::bits;
+use crate::bits::{bits, repeat_byte};
 
 const KB: u32 = 1024;
 const MB: u32 = 1024 * KB;
@@ -207,7 +207,7 @@ impl Hardware {
             Target::Oam => load(&self.oam, offset),
             Target::Rom { .. } => self.load_rom_value(offset),
             // 8-bit bus: wider reads see the addressed byte repeated across the value.
-            Target::Save => T::from_u32(self.save[m.offset(addr) as usize] as u32 * 0x0101_0101),
+            Target::Save => T::from_u32(repeat_byte(self.save[m.offset(addr) as usize])),
         }
     }
 
@@ -489,7 +489,7 @@ fn store<T: Width>(memory: &mut [u8], offset: u32, data: T) {
 /// lands in both bytes of its halfword.
 fn store_video<T: Width>(memory: &mut [u8], offset: u32, data: T) {
     match T::SIZE {
-        Size::Byte => store(memory, offset & !1, data.to_u32() as u16 * 0x0101),
+        Size::Byte => store(memory, offset & !1, repeat_byte(data.to_u32() as u8) as u16),
         Size::Half | Size::Word => store(memory, offset, data),
     }
 }

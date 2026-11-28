@@ -39,3 +39,10 @@ fn fields() {
     assert!(Field::bit(15).flag(0x8000));
     assert_eq!(Field::bit(15).put_flag(true), 0x8000);
 }
+
+#[test]
+fn repeats_narrow_values() {
+    assert_eq!(repeat_byte(0xAB), 0xABAB_ABAB);
+    assert_eq!(repeat_byte(0xAB) as u16, 0xABAB, "truncated: a halfword's worth");
+    assert_eq!(repeat_half(0x1234), 0x1234_1234);
+}

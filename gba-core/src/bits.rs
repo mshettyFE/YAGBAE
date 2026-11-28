@@ -91,5 +91,17 @@ impl Field {
     }
 }
 
+/// `byte` in every byte of a word (`0xAB` -> `0xABAB_ABAB`); truncate for a halfword. What an
+/// 8-bit bus shows on a wider read, or what a 16-bit bus does with a byte write.
+pub(crate) const fn repeat_byte(byte: u8) -> u32 {
+    byte as u32 * 0x0101_0101
+}
+
+/// `half` in both halves of a word (`0x1234` -> `0x1234_1234`): what a 16-bit bus carries on
+/// both halves.
+pub(crate) const fn repeat_half(half: u16) -> u32 {
+    half as u32 * 0x0001_0001
+}
+
 #[cfg(test)]
 mod tests;
