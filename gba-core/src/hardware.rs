@@ -12,6 +12,7 @@ mod waitstates;
 use crate::bus::{Access, Bus, Size, Timed, Width};
 use crate::state::{InterruptState, PpuState, SchedulerState, WaitState};
 use crate::profile::{AccessKey, AccessKind, Profile, ProfileCounts};
+use crate::watch::{Watches, Watchpoint};
 use crate::trace::{CpuStep, IoAccess, IoDirection, Timeline, TimelineCapacity, TimelineEntry};
 use clocked::{Clocked, Signals, Timing, dispatch};
 use interrupts::Interrupts;
@@ -67,6 +68,8 @@ pub(crate) struct Hardware {
     timeline: Option<Timeline>,
     /// Access counts per address, when profiling is on (see `profile`).
     profile: Option<ProfileCounts>,
+    /// The watchpoints, and the first access that hit one (see `watch`).
+    watches: Watches,
 }
 
 /// Scheduling mode.
@@ -96,6 +99,7 @@ impl Hardware {
             timing,
             timeline: None,
             profile: None,
+            watches: Watches::default(),
         };
         // Power-on: when scheduling, producers seed their first events. When polling, their
         // counters start at zero and `poll` finds the events.
@@ -128,6 +132,13 @@ impl Hardware {
     /// profile records; later the prefetch buffer and open bus will care too.
     fn read_as<T: Width>(&mut self, addr: u32, access: Access, kind: AccessKind) -> Timed<T> {
         self.profile_access::<T>(addr, kind);
+        let read: Timed<T> = self.read_mapped(addr, access);
+        self.watch_access::<T>(addr, kind, read.value.to_u32());
+        read
+    }
+
+    /// `read_as`, past the debugging hooks: the access itself.
+    fn read_mapped<T: Width>(&mut self, addr: u32, access: Access) -> Timed<T> {
         let Some(m) = decode(addr) else {
             return self.charge(T::from_u32(OPEN_BUS), 1);
         };
@@ -186,6 +197,7 @@ impl Hardware {
     /// effects, as for `read`.
     fn write<T: Width>(&mut self, addr: u32, data: T, access: Access) -> Timed<()> {
         self.profile_access::<T>(addr, AccessKind::Write);
+        self.watch_access::<T>(addr, AccessKind::Write, data.to_u32());
         let Some(m) = decode(addr) else {
             return self.charge((), 1);
         };
@@ -309,6 +321,26 @@ impl Hardware {
         if let Some(profile) = &mut self.profile {
             profile.record(AccessKey { address: align::<T>(addr), size: T::SIZE, kind });
         }
+    }
+
+    /// Check a bus access against the watchpoints, if there are any.
+    fn watch_access<T: Width>(&mut self, addr: u32, kind: AccessKind, value: u32) {
+        if !self.watches.is_empty() {
+            self.watches.check(AccessKey { address: align::<T>(addr), size: T::SIZE, kind }, value);
+        }
+    }
+
+    pub fn add_watchpoint(&mut self, watchpoint: Watchpoint) {
+        self.watches.add(watchpoint);
+    }
+
+    pub fn remove_watchpoint(&mut self, watchpoint: &Watchpoint) {
+        self.watches.remove(watchpoint);
+    }
+
+    /// The first access to hit a watchpoint since the last call, with the value it moved.
+    pub fn take_watch_hit(&mut self) -> Option<(AccessKey, u32)> {
+        self.watches.take_hit()
     }
 
     /// Start profiling, from empty. Replaces any profile already recorded.

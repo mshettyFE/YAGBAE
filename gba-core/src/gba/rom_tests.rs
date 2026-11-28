@@ -93,6 +93,7 @@ fn check(rom: &TestRom) -> Result<(), String> {
             Stop::FrameDone => frames += 1,
             Stop::Breakpoint(vector) => bios_call = Some(vector),
             Stop::StepLimit => unreachable!("no step limit given"),
+            Stop::Watchpoint(_) => unreachable!("no watchpoints set"),
         }
     }
     // The result register holds the failing test's number (it's set before the ROM calls the

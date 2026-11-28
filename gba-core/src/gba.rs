@@ -4,8 +4,8 @@
 //! events (a sync point). DMA would take priority over the CPU, which is stopped while a
 //! transfer runs; until DMA exists, the CPU always runs.
 //!
-//! Running is `run`, which says why it stopped (`Stop`): the end of a frame, a breakpoint, or
-//! the step limit it was given.
+//! Running is `run`, which says why it stopped (`Stop`): the end of a frame, a breakpoint, a
+//! watchpoint, or the step limit it was given.
 
 use std::collections::BTreeSet;
 
@@ -14,6 +14,7 @@ use crate::state::{CpuState, InterruptState, PpuState, SchedulerState, WaitState
 use crate::profile::Profile;
 use crate::trace::{CpuStep, StepKind, TimelineCapacity, TimelineEntry};
 use crate::hardware::Hardware;
+use crate::watch::{WatchHit, Watchpoint};
 
 /// Why `run` returned.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -23,6 +24,9 @@ pub enum Stop {
     /// The next instruction to execute is at a breakpoint. It hasn't run yet; running again
     /// executes it (a breakpoint doesn't stop the `run` that starts on it).
     Breakpoint(u32),
+    /// An instruction accessed a watched address. It has run (a watched write has landed); the
+    /// hit says which instruction, and what it accessed.
+    Watchpoint(WatchHit),
     /// `run` took the number of steps it was allowed.
     StepLimit,
 }
@@ -50,7 +54,9 @@ impl Gba {
         Gba { cpu, hardware, breakpoints: BTreeSet::new() }
     }
 
-    /// Run until something stops it: the end of a frame, a breakpoint, or `max_steps` steps.
+    /// Run until something stops it: the end of a frame, a breakpoint, a watchpoint, or
+    /// `max_steps` steps. A step that both hits a watchpoint and ends the frame stops for the
+    /// watchpoint; the next `run` stops for the frame after one step.
     pub fn run(&mut self, max_steps: u64) -> Stop {
         for steps in 0..max_steps {
             let next = self.cpu.next_instruction_address();
@@ -60,6 +66,9 @@ impl Gba {
                 return Stop::Breakpoint(next);
             }
             self.step();
+            if let Some((access, value)) = self.hardware.take_watch_hit() {
+                return Stop::Watchpoint(WatchHit { pc: next, access, value });
+            }
             if self.hardware.take_frame_done() {
                 return Stop::FrameDone;
             }
@@ -80,6 +89,16 @@ impl Gba {
 
     pub fn remove_breakpoint(&mut self, addr: u32) {
         self.breakpoints.remove(&addr);
+    }
+
+    /// Stop after an instruction that accesses `watchpoint`'s range as its kind says.
+    pub fn add_watchpoint(&mut self, watchpoint: Watchpoint) {
+        self.hardware.add_watchpoint(watchpoint);
+    }
+
+    /// Remove a watchpoint added before, as it was added.
+    pub fn remove_watchpoint(&mut self, watchpoint: &Watchpoint) {
+        self.hardware.remove_watchpoint(watchpoint);
     }
 
     /// Memory at `addr`, read without side effects (no time passes, no register reacts): for

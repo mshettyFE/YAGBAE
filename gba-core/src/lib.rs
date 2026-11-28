@@ -10,6 +10,7 @@ mod hardware;
 pub mod profile;
 pub mod state;
 pub mod trace;
+pub mod watch;
 
 pub use gba::{Gba, Stop};
 #[cfg(test)]

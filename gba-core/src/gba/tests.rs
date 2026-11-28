@@ -1,5 +1,5 @@
 //! The console: skip-BIOS start, running a ROM program, frame boundaries, and `run`'s stop
-//! reasons (step limit, frame done, breakpoints).
+//! reasons (step limit, frame done, breakpoints, watchpoints).
 
 use super::*;
 use crate::cpu::CARTRIDGE_ENTRY;
@@ -296,5 +296,81 @@ mod clone {
         fork.run(10_000);
         assert_eq!(observe(&original), before, "the original didn't move");
         assert_ne!(original.peek32(0x0300_0000), 0xDEAD_BEEF);
+    }
+}
+
+mod watchpoints {
+    use super::*;
+    use crate::profile::{AccessKey, AccessKind};
+    use crate::state::Size;
+    use crate::watch::{WatchHit, WatchKind, Watchpoint};
+
+    const IWRAM: u32 = 0x0300_0000;
+    const MOV_R0_IWRAM: u32 = 0xE3A0_0403; // mov r0, #0x03000000
+    const MOV_R1_5: u32 = 0xE3A0_1005; // mov r1, #5
+    const MOV_R2_7: u32 = 0xE3A0_2007; // mov r2, #7
+    const STR_R1_R0: u32 = 0xE580_1000; // str r1, [r0]
+    const LDR_R3_R0: u32 = 0xE590_3000; // ldr r3, [r0]
+    const STMIA_R0_R1_R2: u32 = 0xE880_0006; // stm r0, {r1, r2}
+
+    fn hit(pc: u32, address: u32, kind: AccessKind, value: u32) -> Stop {
+        Stop::Watchpoint(WatchHit { pc, access: AccessKey { address, size: Size::Word, kind }, value })
+    }
+
+    /// A watched write stops after its instruction, with the write landed; resuming carries on.
+    #[test]
+    fn stops_after_a_watched_write() {
+        let mut gba = Gba::new(rom(&[MOV_R0_IWRAM, MOV_R1_5, STR_R1_R0, MOV_R2_7, B_SELF]));
+        gba.add_watchpoint(Watchpoint { range: IWRAM..=IWRAM, kind: WatchKind::Write });
+        assert_eq!(gba.run(100), hit(CARTRIDGE_ENTRY + 8, IWRAM, AccessKind::Write, 5));
+        assert_eq!(gba.peek32(IWRAM), 5, "the write has landed");
+        assert_eq!(gba.cpu_state().registers[2], 0, "the next instruction hasn't run");
+        assert_eq!(gba.run(100), Stop::StepLimit, "nothing else writes there");
+    }
+
+    #[test]
+    fn a_removed_watchpoint_does_not_hit() {
+        let mut gba = Gba::new(rom(&[MOV_R0_IWRAM, MOV_R1_5, STR_R1_R0, B_SELF]));
+        let watchpoint = Watchpoint { range: IWRAM..=IWRAM, kind: WatchKind::Write };
+        gba.add_watchpoint(watchpoint.clone());
+        gba.remove_watchpoint(&watchpoint);
+        assert_eq!(gba.run(100), Stop::StepLimit);
+    }
+
+    /// A read watchpoint ignores writes, and reports the value read.
+    #[test]
+    fn a_read_watchpoint_ignores_writes() {
+        let mut gba = Gba::new(rom(&[MOV_R0_IWRAM, MOV_R1_5, STR_R1_R0, LDR_R3_R0, B_SELF]));
+        gba.add_watchpoint(Watchpoint { range: IWRAM..=IWRAM + 3, kind: WatchKind::Read });
+        assert_eq!(gba.run(100), hit(CARTRIDGE_ENTRY + 12, IWRAM, AccessKind::Read, 5));
+        assert_eq!(gba.cpu_state().registers[3], 5);
+    }
+
+    /// An instruction making several matching accesses reports the first; it runs to the end.
+    #[test]
+    fn a_multiple_store_reports_its_first_match() {
+        let mut gba = Gba::new(rom(&[MOV_R0_IWRAM, MOV_R1_5, MOV_R2_7, STMIA_R0_R1_R2, B_SELF]));
+        gba.add_watchpoint(Watchpoint { range: IWRAM..=IWRAM + 7, kind: WatchKind::Access });
+        assert_eq!(gba.run(100), hit(CARTRIDGE_ENTRY + 12, IWRAM, AccessKind::Write, 5));
+        assert_eq!(gba.peek32(IWRAM + 4), 7, "the whole instruction ran");
+        assert_eq!(gba.run(100), Stop::StepLimit, "and only one stop for it");
+    }
+
+    /// Fetching code isn't an access a watchpoint sees: that's what breakpoints are for.
+    #[test]
+    fn instruction_fetches_do_not_hit() {
+        let mut gba = Gba::new(rom(&[B_SELF]));
+        gba.add_watchpoint(Watchpoint { range: CARTRIDGE_ENTRY..=CARTRIDGE_ENTRY + 0xFF, kind: WatchKind::Access });
+        assert_eq!(gba.run(100), Stop::StepLimit);
+    }
+
+    /// Debugger peeks and pokes aren't program accesses.
+    #[test]
+    fn peeks_and_pokes_do_not_hit() {
+        let mut gba = Gba::new(rom(&[B_SELF]));
+        gba.add_watchpoint(Watchpoint { range: IWRAM..=IWRAM, kind: WatchKind::Access });
+        gba.poke32(IWRAM, 1);
+        gba.peek32(IWRAM);
+        assert_eq!(gba.run(100), Stop::StepLimit);
     }
 }

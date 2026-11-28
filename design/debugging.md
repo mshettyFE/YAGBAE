@@ -8,10 +8,10 @@ keeps internals from leaking out piecemeal.
 
 | # | Design consequence | State |
 |---|---|---|
-| 1 | `run` returns why it stopped (`Stop`) | `FrameDone`, `Breakpoint(addr)`, `StepLimit` |
+| 1 | `run` returns why it stopped (`Stop`) | `FrameDone`, `Breakpoint(addr)`, `Watchpoint(hit)`, `StepLimit` |
 | 2 | Side-effect-free inspection (`peek` / `poke`, pure IO reads) | **done** |
 | 3 | Snapshots instead of leaked internals (`CpuState`, per-device views) | **done**: CPU, PPU, interrupts, wait states, scheduler |
-| 4 | Hot-path hooks that cost nothing when unused (watchpoints) | after 2 |
+| 4 | Hot-path hooks that cost nothing when unused (watchpoints) | **done**: one check per access when none are set |
 | 5 | Tracing as a runtime feature (CPU steps, events, IO accesses, one merged timeline) | **done**; ROM harness dumps it on failure |
 | 6 | All state `Clone`, later serializable (save states, rewind) | **`Clone` done**, with a fork test; serialization later |
 | 7 | Disassembler (checked by reassembling with `as`) | **done**: in every CPU step of the timeline |
@@ -133,7 +133,42 @@ impl Gba {
   A debugger calls `run` and handles each `Stop`.
 - `step` is private: one step is `run(1)`.
 - Not yet: a breakpoint on an instruction that an IRQ pre-empts stops there anyway (the IRQ
-  is taken when resuming); breakpoints on IRQ entry itself; watchpoints (consequence 4).
+  is taken when resuming); breakpoints on IRQ entry itself. Watchpoints: see below.
+
+## Watchpoints (implemented: stop after the access)
+
+```rust
+gba.add_watchpoint(Watchpoint { range: 0x0400_0004..=0x0400_0005, kind: WatchKind::Write });
+match gba.run(u64::MAX) {
+    Stop::Watchpoint(WatchHit { pc, access, value }) => { /* which instruction, what, which value */ }
+    _ => {}
+}
+```
+
+Breakpoints decide from the next PC alone; a watchpoint needs the access's effect (address,
+size, read or write, value). The CPU doesn't need to expose that: every access already goes
+through `Hardware::read_as` / `write`, the profiler's choke point, where all of it is known.
+`Hardware` keeps the watchpoints (`watch::Watches`) and notes the first matching access;
+`Gba::run` takes it after each step and stops with the instruction's address.
+
+- **Stops after the instruction.** The CPU runs whole instructions, so a watched write has
+  landed by the time `run` returns, and an `ldm` / `stm` has finished all its transfers. For
+  the state before, rerun from a clone and break at the hit's `pc`. Stopping *before* an
+  access would need an instruction that can pause midway and resume, a CPU interface change
+  not worth making for this. (GDB's hardware watchpoints also report after the instruction.)
+- **Kinds as GDB's**: `Read` (`rwatch`), `Write` (`watch`), `Access` (`awatch`). Instruction
+  fetches never match: that's what breakpoints are for. Debugger peeks and pokes never match.
+- **Ranges match bytes**: an access hits if any byte it covers (from its aligned address) is
+  in the range, so a word access at `0x0400_0004` hits a watchpoint on `0x0400_0006`.
+- **One hit per step**: the first matching access; later ones in the same instruction are
+  dropped. A step that both hits and ends the frame stops for the watchpoint; the next `run`
+  stops for the frame after one more step.
+- The value is the one read, or the one written as the CPU sent it (before byte-write quirks
+  of the target, e.g. VRAM's duplicated bytes).
+- Cost when none are set: one emptiness check per access.
+- Later, with DMA: its accesses go through the same path and will hit too, but the stop comes
+  at the next step boundary and there's no instruction to blame; the hit should then say a
+  DMA channel made the access instead of giving a `pc`.
 
 ## 2. Inspection (implemented)
 
