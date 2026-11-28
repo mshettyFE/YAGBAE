@@ -11,6 +11,7 @@
 use super::decoder::{decode_arm, decode_thumb};
 use super::instruction::*;
 use super::registers::Reg;
+use crate::bits::one_positions;
 
 /// The instruction `opcode`, at `address`, in ARM or THUMB state, as one line of assembly.
 pub(crate) fn disassemble(address: u32, opcode: u32, thumb: bool) -> String {
@@ -332,7 +333,7 @@ fn thumb_offset(rb: Reg, offset: u32) -> String {
 
 /// `{r0, r4, lr}`: bit n set = Rn listed.
 fn register_list(registers: u16) -> String {
-    let names: Vec<&str> = (0..16).filter(|&n| registers & (1 << n) != 0).map(|n| Reg::from_index(n).name()).collect();
+    let names: Vec<&str> = one_positions(registers as u32).map(|n| Reg::from_index(n).name()).collect();
     ["{", &names.join(", "), "}"].concat()
 }
 

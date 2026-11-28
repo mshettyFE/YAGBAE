@@ -11,7 +11,7 @@
 //! Neither instruction touches memory; both take just the fetch (1S).
 
 use super::instruction::{Mrs, Msr, MsrOperand, PsrKind};
-use crate::bits::merge_bits;
+use crate::bits::{merge_bits, one_positions};
 use super::psr::Psr;
 use super::registers::{Mode, RegisterAccess};
 use super::shifter::rotated_immediate;
@@ -65,7 +65,7 @@ impl CPU {
 
 /// The 4-bit field mask (f, s, x, c from high to low) as a mask over the PSR's bytes.
 fn byte_mask(field_mask: u8) -> u32 {
-    (0..4).filter(|&byte| field_mask & (1 << byte) != 0).map(|byte| 0xFF << (8 * byte)).fold(0, |a, b| a | b)
+    one_positions(field_mask as u32).map(|byte| 0xFF << (8 * byte)).fold(0, |a, b| a | b)
 }
 
 #[cfg(test)]

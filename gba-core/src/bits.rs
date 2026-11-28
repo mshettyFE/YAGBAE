@@ -146,5 +146,21 @@ pub(crate) const fn align(addr: u32, size: Size) -> u32 {
     addr & !(size.bytes() - 1)
 }
 
+/// The positions of `mask`'s one bits, lowest first: `one_positions(0b1010_0001)` yields
+/// 0, 5, 7.
+/// For register lists (bit n set = Rn listed) and other masks where each bit stands for
+/// something. Visits only the set bits, not all 32.
+pub(crate) fn one_positions(mask: u32) -> impl Iterator<Item = u32> {
+    let mut rest = mask;
+    std::iter::from_fn(move || {
+        if rest == 0 {
+            return None;
+        }
+        let n = rest.trailing_zeros();
+        rest &= rest - 1; // clear the lowest set bit
+        Some(n)
+    })
+}
+
 #[cfg(test)]
 mod tests;

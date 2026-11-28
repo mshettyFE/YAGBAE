@@ -79,3 +79,11 @@ fn aligns_down_to_the_size() {
     assert_eq!([Size::Byte, Size::Half, Size::Word].map(|s| align(0x0300_0007, s)), [0x0300_0007, 0x0300_0006, 0x0300_0004]);
     assert_eq!(align(0x0300_0004, Size::Word), 0x0300_0004, "already aligned");
 }
+
+#[test]
+fn one_positions_lowest_first() {
+    assert_eq!(one_positions(0b1010_0001).collect::<Vec<_>>(), [0, 5, 7]);
+    assert_eq!(one_positions(0).count(), 0);
+    assert_eq!(one_positions(0x8000_0001).collect::<Vec<_>>(), [0, 31]);
+    assert_eq!(one_positions(u32::MAX).collect::<Vec<_>>(), (0..32).collect::<Vec<_>>());
+}

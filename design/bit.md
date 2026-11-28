@@ -69,15 +69,17 @@ that.
 - Tests: `bus/test_bus.rs`'s peeks and pokes; `cpu/thumb_arm_equivalence.rs`'s code check.
 - Not alignment, though it reads the same: `branch.rs:32`, `target & !1` clears the THUMB bit.
 
-## Iterating set bits
+## Iterating set bits (done: `bits::one_positions`)
 
-Each set bit of a mask, in order.
+The positions of a mask's set bits, lowest first; visits only the set bits
+(`trailing_zeros`, then clear the lowest).
 
-- `block_transfer.rs:49`: the registers in an `ldm` / `stm` list.
-- `disassembler.rs:335`: the same list, for printing.
-- `psr_transfer.rs:68`: `msr`'s field mask bits, turned into byte masks.
-- `disassembler.rs:212`: `msr_fields`, the same mask as suffix letters.
-- `block_transfer.rs:36`: `count_ones` for the list's length (std; fine).
+- `block_transfer.rs`: the registers in an `ldm` / `stm` list, in transfer order.
+- `disassembler.rs`: the same list, for printing (`register_list`).
+- `psr_transfer.rs`: `msr`'s field mask bits, turned into byte masks (`byte_mask`).
+- Left as is: `disassembler.rs`'s `msr_fields`, which filters a table of `(bit, letter)` in
+  `fsxc` order (highest first), so it isn't a walk over the set bits.
+- `block_transfer.rs`: `count_ones` for the list's length (std; fine).
 
 ## A bool as a bit
 

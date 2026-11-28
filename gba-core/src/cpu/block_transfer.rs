@@ -27,6 +27,7 @@ use super::instruction::BlockTransfer;
 use super::psr::Psr;
 use super::registers::{Mode, Reg, RegisterAccess};
 use super::CPU;
+use crate::bits::one_positions;
 use crate::bus::{Access, Bus};
 
 impl CPU {
@@ -46,7 +47,7 @@ impl CPU {
         let pc_in_list = list & (1 << 15) != 0;
         let restore_cpsr = psr_or_user && load && pc_in_list;
         let bank = if psr_or_user && !restore_cpsr { Mode::User } else { self.mode() };
-        let in_list = (0..16).filter(|&r| list & (1 << r) != 0).map(Reg::from_index);
+        let in_list = one_positions(list as u32).map(Reg::from_index);
 
         let mut addr = start;
         let mut access = Access::NonSeq;
