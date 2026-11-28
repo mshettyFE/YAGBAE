@@ -16,6 +16,7 @@ fn write32(dma: &mut Dma, offset: u32, value: u32) {
 
 const IMMEDIATE: u16 = 0;
 const VBLANK: u16 = 1 << 12;
+const HBLANK_TIMING: u16 = 2 << 12;
 
 const REGISTERS: [Register; 6] =
     [Source(Half::Low), Source(Half::High), Destination(Half::Low), Destination(Half::High), Count, Control];
@@ -127,4 +128,180 @@ fn immediate_channels_are_active_when_enabled() {
     assert!(dma.active());
     dma.write(at(1, Control), 0, ByteMask::Both);
     assert!(!dma.active(), "disabled");
+}
+
+/// Moving units: `next` / `done`, without memory. Triggers come later (step 4), so triggered
+/// channels are made active by hand here.
+mod transfers {
+    use super::*;
+    use crate::hardware::interrupts::IF;
+    use Access::{NonSeq, Seq};
+
+    const WORDS: u16 = 1 << 10;
+    const REPEATS: u16 = 1 << 9;
+    const IRQ: u16 = 1 << 14;
+    /// `CNT_H` destination / source address control fields.
+    const fn destination(control: u16) -> u16 {
+        control << 5
+    }
+    const fn source(control: u16) -> u16 {
+        control << 7
+    }
+    const INCREMENT: u16 = 0;
+    const DECREMENT: u16 = 1;
+    const FIXED: u16 = 2;
+    const RELOAD: u16 = 3;
+
+    /// Write channel `n`'s registers and enable it with `control` (enable bit added).
+    fn start(dma: &mut Dma, n: u32, from: u32, to: u32, count: u16, control: u16) {
+        write32(dma, at(n, Source(Half::Low)), from);
+        write32(dma, at(n, Destination(Half::Low)), to);
+        dma.write(at(n, Count), count, ByteMask::Both);
+        dma.write(at(n, Control), ENABLE.mask() | control, ByteMask::Both);
+    }
+
+    /// Move units until no channel wants the bus; the units moved.
+    fn run(dma: &mut Dma, interrupts: &mut Interrupts) -> Vec<Transfer> {
+        let mut moved = Vec::new();
+        while let Some(transfer) = dma.next() {
+            dma.done(&transfer, interrupts);
+            moved.push(transfer);
+        }
+        moved
+    }
+
+    fn addresses(moved: &[Transfer]) -> Vec<(u32, u32)> {
+        moved.iter().map(|t| (t.source, t.destination)).collect()
+    }
+
+    #[test]
+    fn nothing_to_move_when_idle() {
+        assert_eq!(Dma::default().next(), None);
+    }
+
+    /// An immediate halfword transfer: `count` units, incrementing, the first non-sequential;
+    /// then the channel stops and its enable bit reads back clear.
+    #[test]
+    fn an_immediate_transfer_moves_its_count_then_disables() {
+        let (mut dma, mut interrupts) = (Dma::default(), Interrupts::default());
+        start(&mut dma, 0, 0x0300_0000, 0x0200_0000, 3, IMMEDIATE);
+        let moved = run(&mut dma, &mut interrupts);
+        assert_eq!(addresses(&moved), [(0x0300_0000, 0x0200_0000), (0x0300_0002, 0x0200_0002), (0x0300_0004, 0x0200_0004)]);
+        assert!(moved.iter().all(|t| t.size == Size::Half && t.channel == 0));
+        assert_eq!(moved.iter().map(|t| t.access).collect::<Vec<_>>(), [NonSeq, Seq, Seq]);
+        assert!(!dma.active());
+        assert!(!ENABLE.flag(dma.read(at(0, Control))), "enable cleared at the end");
+    }
+
+    /// Word units step by 4, and addresses are forced down to word alignment.
+    #[test]
+    fn word_units_are_aligned() {
+        let (mut dma, mut interrupts) = (Dma::default(), Interrupts::default());
+        start(&mut dma, 3, 0x0300_0003, 0x0200_0006, 2, IMMEDIATE | WORDS);
+        let moved = run(&mut dma, &mut interrupts);
+        assert_eq!(addresses(&moved), [(0x0300_0000, 0x0200_0004), (0x0300_0004, 0x0200_0008)]);
+        assert!(moved.iter().all(|t| t.size == Size::Word));
+    }
+
+    /// Each address control: decrement, fixed, and "increment and reload" (an increment within
+    /// a transfer).
+    #[test]
+    fn address_controls_step_each_address() {
+        let (mut dma, mut interrupts) = (Dma::default(), Interrupts::default());
+        start(&mut dma, 1, 0x0300_0010, 0x0200_0010, 3, IMMEDIATE | source(FIXED) | destination(DECREMENT));
+        assert_eq!(addresses(&run(&mut dma, &mut interrupts)), [(0x0300_0010, 0x0200_0010), (0x0300_0010, 0x0200_000E), (0x0300_0010, 0x0200_000C)]);
+        start(&mut dma, 1, 0x0300_0010, 0x0200_0010, 2, IMMEDIATE | source(DECREMENT) | destination(RELOAD));
+        assert_eq!(addresses(&run(&mut dma, &mut interrupts)), [(0x0300_0010, 0x0200_0010), (0x0300_000E, 0x0200_0012)]);
+        start(&mut dma, 1, 0x0300_0010, 0x0200_0010, 2, IMMEDIATE | source(INCREMENT) | destination(FIXED));
+        assert_eq!(addresses(&run(&mut dma, &mut interrupts)), [(0x0300_0010, 0x0200_0010), (0x0300_0012, 0x0200_0010)]);
+    }
+
+    /// A count of 0 moves the channel's maximum.
+    #[test]
+    fn a_zero_count_moves_the_maximum() {
+        let (mut dma, mut interrupts) = (Dma::default(), Interrupts::default());
+        start(&mut dma, 0, 0x0300_0000, 0x0200_0000, 0, IMMEDIATE | destination(FIXED));
+        assert_eq!(run(&mut dma, &mut interrupts).len(), 0x4000);
+    }
+
+    /// Addresses wrap within the channel's width: DMA0's 27 bits.
+    #[test]
+    fn addresses_wrap_within_the_channels_width() {
+        let (mut dma, mut interrupts) = (Dma::default(), Interrupts::default());
+        start(&mut dma, 0, 0x07FF_FFFE, 0x0200_0000, 2, IMMEDIATE);
+        assert_eq!(addresses(&run(&mut dma, &mut interrupts)), [(0x07FF_FFFE, 0x0200_0000), (0x0000_0000, 0x0200_0002)]);
+    }
+
+    /// The end-of-transfer interrupt is requested only when `CNT_H` bit 14 asks.
+    #[test]
+    fn the_interrupt_is_requested_only_if_asked() {
+        let (mut dma, mut interrupts) = (Dma::default(), Interrupts::default());
+        start(&mut dma, 2, 0x0300_0000, 0x0200_0000, 1, IMMEDIATE);
+        run(&mut dma, &mut interrupts);
+        assert_eq!(interrupts.read(IF), 0);
+        start(&mut dma, 2, 0x0300_0000, 0x0200_0000, 1, IMMEDIATE | IRQ);
+        run(&mut dma, &mut interrupts);
+        assert_eq!(interrupts.read(IF), Interrupt::Dma2.bit());
+    }
+
+    /// A repeating triggered channel stays enabled and waits: the count reloads, the
+    /// destination reloads only with control 3, the source carries on. The next trigger starts
+    /// it again, non-sequentially.
+    #[test]
+    fn a_repeating_channel_reloads_and_waits() {
+        let (mut dma, mut interrupts) = (Dma::default(), Interrupts::default());
+        start(&mut dma, 0, 0x0300_0000, 0x0200_0000, 2, VBLANK | REPEATS | destination(RELOAD));
+        dma.channels[0].active = true; // the VBlank trigger (step 4)
+        run(&mut dma, &mut interrupts);
+        assert!(ENABLE.flag(dma.read(at(0, Control))), "still enabled");
+        assert!(!dma.active(), "waiting for the next trigger");
+        dma.channels[0].active = true;
+        let again = run(&mut dma, &mut interrupts);
+        assert_eq!(addresses(&again), [(0x0300_0004, 0x0200_0000), (0x0300_0006, 0x0200_0002)], "source carried on, destination reloaded");
+        assert_eq!(again[0].access, NonSeq);
+
+        start(&mut dma, 1, 0x0300_0000, 0x0200_0000, 1, VBLANK | REPEATS); // destination increments
+        dma.channels[1].active = true;
+        run(&mut dma, &mut interrupts);
+        dma.channels[1].active = true;
+        assert_eq!(addresses(&run(&mut dma, &mut interrupts)), [(0x0300_0002, 0x0200_0002)], "both carried on");
+    }
+
+    /// Repeat means nothing for an immediate channel: it ends disabled.
+    #[test]
+    fn an_immediate_channel_does_not_repeat() {
+        let (mut dma, mut interrupts) = (Dma::default(), Interrupts::default());
+        start(&mut dma, 0, 0x0300_0000, 0x0200_0000, 1, IMMEDIATE | REPEATS);
+        run(&mut dma, &mut interrupts);
+        assert!(!ENABLE.flag(dma.read(at(0, Control))));
+    }
+
+    /// A higher-priority channel that becomes active mid-transfer takes over after the current
+    /// unit; the lower one resumes where it stopped, non-sequentially.
+    #[test]
+    fn a_higher_channel_preempts_and_the_lower_resumes() {
+        let (mut dma, mut interrupts) = (Dma::default(), Interrupts::default());
+        start(&mut dma, 3, 0x0300_0000, 0x0200_0000, 4, IMMEDIATE);
+        start(&mut dma, 0, 0x0300_1000, 0x0200_1000, 2, HBLANK_TIMING);
+        let mut moved = Vec::new();
+        for _ in 0..2 {
+            let t = dma.next().unwrap();
+            dma.done(&t, &mut interrupts);
+            moved.push(t);
+        }
+        dma.channels[0].active = true; // HBlank arrives mid-copy (step 4)
+        moved.extend(run(&mut dma, &mut interrupts));
+        let order: Vec<(usize, u32, Access)> = moved.iter().map(|t| (t.channel, t.source, t.access)).collect();
+        assert_eq!(
+            order,
+            [
+                (3, 0x0300_0000, NonSeq),
+                (3, 0x0300_0002, Seq),
+                (0, 0x0300_1000, NonSeq),
+                (0, 0x0300_1002, Seq),
+                (3, 0x0300_0004, NonSeq),
+                (3, 0x0300_0006, Seq),
+            ]
+        );
+    }
 }

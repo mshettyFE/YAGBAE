@@ -7,7 +7,10 @@
 //! (destination, word), `CNT_L` (unit count, half) and `CNT_H` (control, half). Only `CNT_H`
 //! reads back.
 
+use super::interrupts::{Interrupt, Interrupts};
 use super::io::ByteMask;
+use crate::bits::align;
+use crate::bus::{Access, Size};
 use crate::field::Field;
 
 /// The number of DMA channels, DMA0 (highest priority) to DMA3.
@@ -138,9 +141,51 @@ struct Channel {
     /// Started and not yet finished: the channel wants the bus. Immediate channels are active
     /// as soon as they're enabled; the others once triggered.
     active: bool,
+    /// Whether the bus's last access was this channel's previous unit, so the next one is
+    /// sequential. Cleared when the channel (re)starts and when another channel moves a unit.
+    sequential: bool,
+}
+
+/// The interrupt each channel requests at the end of a transfer (`CNT_H` bit 14).
+const END_INTERRUPTS: [Interrupt; CHANNELS] = [Interrupt::Dma0, Interrupt::Dma1, Interrupt::Dma2, Interrupt::Dma3];
+
+/// One unit to move: the read at `source` and the write at `destination` of a fixed size 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Transfer {
+    pub channel: usize,
+    /// Aligned to `size`.
+    pub source: u32,
+    /// Aligned to `size`.
+    pub destination: u32,
+    pub size: Size,
+    pub access: Access,
+}
+
+/// A written count as the internal count: 0 means the most the channel can do.
+fn initial_count(written: u16, widths: &Widths) -> u32 {
+    match written {
+        0 => widths.count.mask() as u32 + 1,
+        count => count as u32,
+    }
+}
+
+/// `addr` after one unit of `size`: 0 increment, 1 decrement, 2 fixed, 3 increment (the
+/// destination's "increment and reload"; for the source it's "prohibited", and stepping like
+/// increment is a choice, *verify*).
+fn step(addr: u32, control: u16, size: Size) -> u32 {
+    match control {
+        0 | 3 => addr.wrapping_add(size.bytes()),
+        1 => addr.wrapping_sub(size.bytes()),
+        _ => addr,
+    }
 }
 
 impl Channel {
+    /// The unit size, from `CNT_H` bit 10.
+    fn unit(&self) -> Size {
+        if WORD_UNITS.flag(self.control) { Size::Word } else { Size::Half }
+    }
+
     /// When the channel starts, from `CNT_H` bits 12–13 (GBATEK's "DMA Start Timing").
     fn start_timing(&self) -> StartTiming {
         match START_TIMING.get(self.control) {
@@ -222,12 +267,10 @@ impl Dma {
                 channel.control = mask.merge_writable(channel.control, value, bits);
                 match (was_enabled, ENABLE.flag(channel.control)) {
                     (false, true) => {
-                        let count = match channel.count {
-                            0 => widths.count.mask() as u32 + 1,
-                            count => count as u32,
-                        };
+                        let count = initial_count(channel.count, widths);
                         channel.internal = Internal { source: channel.source, destination: channel.destination, count };
                         channel.active = channel.start_timing() == StartTiming::Immediate;
+                        channel.sequential = false;
                     }
                     (true, false) => channel.active = false,
                     _ => {}
@@ -239,6 +282,57 @@ impl Dma {
     /// Whether any channel wants the bus.
     pub fn active(&self) -> bool {
         self.channels.iter().any(|c| c.active)
+    }
+
+    /// The transfer the highest-priority active channel moves next, or `None` if no channel wants the bus. 
+    /// Asked again before every unit, so a channel that becomes active mid-transfer takes over after the current unit
+    /// and the lower one resumes when it's done.
+    pub fn next(&self) -> Option<Transfer> {
+        let (n, channel) = self.channels.iter().enumerate().find(|(_, c)| c.active)?;
+        let size = channel.unit();
+        Some(Transfer {
+            channel: n,
+            source: align(channel.internal.source, size),
+            destination: align(channel.internal.destination, size),
+            size,
+            access: if channel.sequential { Access::Seq } else { Access::NonSeq },
+        })
+    }
+
+    /// `transfer` (from `next`) has moved: step its channel's addresses and count. 
+    pub fn done(&mut self, transfer: &Transfer, interrupts: &mut Interrupts) {
+        let n = transfer.channel;
+        for (i, channel) in self.channels.iter_mut().enumerate() {
+            channel.sequential = i == n;
+        }
+        let widths = &WIDTHS[n];
+        let channel = &mut self.channels[n];
+        debug_assert!(channel.active, "DMA{n} moved a unit without being active");
+        let control = channel.control;
+        let internal = &mut channel.internal;
+        // Addresses wrap within the channel's width (*verify*).
+        internal.source = step(internal.source, SOURCE_CONTROL.get(control), transfer.size) & widths.source.mask();
+        internal.destination = step(internal.destination, DESTINATION_CONTROL.get(control), transfer.size) & widths.destination.mask();
+        internal.count -= 1;
+        if internal.count > 0 {
+            return;
+        }
+
+        if IRQ_AT_END.flag(control) {
+            interrupts.request(END_INTERRUPTS[n]);
+        }
+        channel.active = false;
+        // Whatever starts it next (a trigger, a new enable), the bus will have been used in
+        // between, so its next unit isn't sequential.
+        channel.sequential = false;
+        if REPEAT.flag(control) && channel.start_timing() != StartTiming::Immediate {
+            channel.internal.count = initial_count(channel.count, widths);
+            if DESTINATION_CONTROL.get(control) == 3 {
+                channel.internal.destination = channel.destination;
+            }
+        } else {
+            ENABLE.set_flag(&mut channel.control, false);
+        }
     }
 }
 

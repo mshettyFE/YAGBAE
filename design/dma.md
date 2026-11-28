@@ -149,8 +149,14 @@ impl Dma {
 }
 ```
 
-- `access` is `NonSeq` for a channel's first unit (and the first after it was preempted:
-  *verify*), `Seq` after.
+- `access` is `NonSeq` for a channel's first unit, and for the first after another channel
+  preempted it (*verify*); `Seq` after. Each channel keeps a `sequential` flag: set by its own
+  unit, cleared when another channel moves one, and cleared at the end of a transfer (whatever
+  starts it next, the CPU will have used the bus in between).
+- Implemented choices GBATEK doesn't settle (*verify*): source control 3 ("prohibited") steps
+  like increment; addresses wrap within the channel's width (27 or 28 bits); an immediate
+  channel with repeat set ends disabled. `Transfer`'s addresses are aligned to its size; the
+  internal registers keep the written (possibly misaligned) bits.
 - Startup cost: charged by `Hardware` when a channel starts (first unit), as internal cycles.
 
 `Hardware::dma_step()`: take `dma.next()`, `read::<T>` the source, `write::<T>` the
@@ -249,7 +255,7 @@ for the PPU.
 ## Order of work
 
 1. `Dma` registers and dispatch (`Owner::Dma`), internal registers, read-back; tests. **Done.**
-2. `next` / `done`: stepping, counts, end-of-transfer, priority; tests.
+2. `next` / `done`: stepping, counts, end-of-transfer, priority; tests. **Done.**
 3. `Hardware::dma_step`, the loop, the post-DMA non-sequential access; immediate DMA tests.
    Plus the unpredictable case: a DMA write into the DMA registers (`0x0400_00B0`–`0DF`)
    calls an unpredictable-case function, which panics under `strict` and otherwise lets the
