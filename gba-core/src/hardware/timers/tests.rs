@@ -188,23 +188,24 @@ mod overflow {
     use crate::test_rng::{seeded, RngExt};
     use crate::trace::{TimelineCapacity, TimelineKind};
 
-    const IRQ: u16 = 1 << 6;
+    const COUNT_UP_BIT: u16 = 1 << 2;
+    pub(super) const IRQ: u16 = 1 << 6;
 
     /// A machine with the timeline on, to see the events.
-    fn traced(timing: Timing) -> Hardware {
+    pub(super) fn traced(timing: Timing) -> Hardware {
         let mut hw = Hardware::new(timing);
         hw.enable_timeline(TimelineCapacity::all(1 << 16));
         hw
     }
 
     /// Move time on to `t`, then run what's due, as at a sync point.
-    fn sync_at(hw: &mut Hardware, t: u64) {
+    pub(super) fn sync_at(hw: &mut Hardware, t: u64) {
         wait(hw, (t - hw.now()) as u32);
         hw.run_due_events();
     }
 
     /// When each of timer `n`'s overflows happened, from the timeline.
-    fn overflows(hw: &Hardware, n: usize) -> Vec<u64> {
+    pub(super) fn overflows(hw: &Hardware, n: usize) -> Vec<u64> {
         hw.timeline().iter().filter(|e| e.kind == TimelineKind::Event(Event::Timer(TimerEvent::Overflow(n)))).map(|e| e.time).collect()
     }
 
@@ -313,16 +314,16 @@ mod overflow {
     }
 
     /// The scheduler equivalence check with timers: all four running (different reloads and
-    /// prescalers, IRQs on), read through the bus at random times. The two modes' timelines
+    /// prescalers, two counting up, IRQs on), read through the bus at random times. The two modes' timelines
     /// match: every overflow at the same time, every read with the same value.
     #[test]
     fn both_modes_agree() {
         let run = |timing| {
             let mut hw = traced(timing);
-            start(&mut hw, 0, 0xFFC0, IRQ);
-            start(&mut hw, 1, 0xF000, 1 | IRQ);
-            start(&mut hw, 2, 0x0000, 2 | IRQ);
-            start(&mut hw, 3, 0xFFFE, IRQ);
+            start(&mut hw, 0, 0xFFC0, IRQ); // every 64 cycles
+            start(&mut hw, 1, 0xFFF0, COUNT_UP_BIT | IRQ); // every 16 of timer 0's
+            start(&mut hw, 2, 0xF000, 1 | IRQ); // every 4096 * 64 cycles
+            start(&mut hw, 3, 0xFFFE, COUNT_UP_BIT | IRQ); // every 2 of timer 2's
             for t in sync_times(0x7133_0002, 1_000_000, 50_000) {
                 let gap = (t - hw.now()) as u32;
                 wait(&mut hw, gap);
@@ -339,5 +340,76 @@ mod overflow {
         assert_eq!(irqs, polled_irqs);
         let overflows = scheduling.iter().filter(|e| matches!(e.kind, TimelineKind::Event(Event::Timer(_)))).count();
         assert!(overflows > 1000, "covers many overflows: {overflows}");
+    }
+}
+
+/// Count-up timers, counting the overflows of the timer below, in both timing modes.
+mod cascade {
+    use super::counting::{counter, start, MODES};
+    use super::overflow::{overflows, sync_at, traced, IRQ};
+    use super::*;
+    use crate::state::Interrupt;
+
+    const COUNT_UP_BIT: u16 = 1 << 2;
+
+    /// Timer 1 counts timer 0's overflows (one every 16 cycles), its own prescaler ignored.
+    #[test]
+    fn counts_the_overflows_of_the_timer_below() {
+        for timing in MODES {
+            let mut hw = traced(timing);
+            start(&mut hw, 0, 0xFFF0, 0);
+            start(&mut hw, 1, 100, COUNT_UP_BIT | 3); // prescaler F/1024, ignored
+            sync_at(&mut hw, 16 * 5 + 3);
+            assert_eq!(counter(&hw, 1), 105, "{timing:?}");
+        }
+    }
+
+    /// A chain up to timer 3: timer 0 overflows every cycle; timers 1–3 count up with a reload
+    /// of 0xFFFE, so each overflows on every second overflow below. At cycle 7 all three are at
+    /// 0xFFFF, so timer 0's overflow at 8 carries all the way up in one handler: all three
+    /// reload, and timer 3's IRQ arrives. Timer 0's overflows are the only events.
+    #[test]
+    fn overflows_carry_up_a_chain() {
+        for timing in MODES {
+            let mut hw = traced(timing);
+            start(&mut hw, 0, 0xFFFF, 0);
+            start(&mut hw, 1, 0xFFFE, COUNT_UP_BIT);
+            start(&mut hw, 2, 0xFFFE, COUNT_UP_BIT);
+            start(&mut hw, 3, 0xFFFE, COUNT_UP_BIT | IRQ);
+            sync_at(&mut hw, 7);
+            assert_eq!([1, 2, 3].map(|n| counter(&hw, n)), [0xFFFF; 3], "{timing:?}");
+            assert_eq!(hw.interrupt_state().requested, 0, "{timing:?}: not yet");
+            sync_at(&mut hw, 8);
+            assert_eq!([1, 2, 3].map(|n| counter(&hw, n)), [0xFFFE; 3], "{timing:?}: all reloaded");
+            assert_eq!(hw.interrupt_state().requested, Interrupt::Timer3.bit(), "{timing:?}");
+            assert_eq!(overflows(&hw, 0).len(), 8, "{timing:?}");
+            assert!((1..TIMERS).all(|n| overflows(&hw, n).is_empty()), "{timing:?}: no events above");
+        }
+    }
+
+    /// A count-up timer counts only while started, and only if the timer below runs.
+    #[test]
+    fn counts_only_while_started_and_fed() {
+        for timing in MODES {
+            let mut hw = traced(timing);
+            start(&mut hw, 0, 0xFFF0, 0);
+            hw.poke(0x0400_0104, 50_u16); // timer 1: reload, count-up, not started
+            hw.poke(0x0400_0106, COUNT_UP_BIT);
+            start(&mut hw, 3, 50, COUNT_UP_BIT); // started, but timer 2 is stopped
+            sync_at(&mut hw, 100);
+            assert_eq!((counter(&hw, 1), counter(&hw, 3)), (0, 50), "{timing:?}");
+        }
+    }
+
+    /// Without count-up, the timer above ignores the overflows below (it counts cycles).
+    #[test]
+    fn only_count_up_timers_count_overflows() {
+        for timing in MODES {
+            let mut hw = traced(timing);
+            start(&mut hw, 0, 0xFFFF, 0);
+            start(&mut hw, 1, 0, 3); // F/1024
+            sync_at(&mut hw, 100);
+            assert_eq!(counter(&hw, 1), 0, "{timing:?}: not a cycle-1024 yet, overflows ignored");
+        }
     }
 }

@@ -4,8 +4,9 @@
 //! Each timer has two registers: `CNT_L` (writes set the reload value, reads give the counter)
 //! and `CNT_H` (control). Values from GBATEK ("GBA Timers").
 //!
-//! So far: the registers, counting cycles, and the overflow (an event: the reload, the IRQ).
-//! Not yet: cascade, rebasing when the prescaler changes.
+//! So far: the registers, counting cycles, the overflow (an event: the reload, the IRQ), and
+//! cascade (a count-up timer counting the overflows of the timer below).
+//! Not yet: rebasing when the prescaler changes.
 //!
 //! An overflow is a `TimerEvent::Overflow`. Scheduling mode predicts it.
 //! Polling mode pushes it when the counted counter wraps (`poll`).
@@ -124,9 +125,13 @@ pub struct Timers {
 }
 
 /// Whether timer `n` should be counting cycles. 
-/// If checking for lower order counter rollover instead, don't count cycles 
 fn counts_cycles(n: usize, timer: &Timer) -> bool {
-    START.flag(timer.control) && !(n > 0 && COUNT_UP.flag(timer.control))
+    START.flag(timer.control) && !counts_up(n, timer)
+}
+
+/// Whether timer `n` is in count-up mode. Timer 0 has no lower counter
+fn counts_up(n: usize, timer: &Timer) -> bool {
+    n > 0 && COUNT_UP.flag(timer.control)
 }
 
 /// The timer and register an IO offset (halfword-aligned, as the dispatch delivers) names.
@@ -217,11 +222,28 @@ impl Clocked for Timers {
     /// Power-on: every timer is stopped, so there's nothing to predict.
     fn start(&mut self, _scheduler: &mut Scheduler) {}
 
-    /// The overflow's effects: the IRQ, if enabled. 
+    /// The overflow's effects: the IRQ, if enabled, and the cascade. 
+    /// (Count-up timers have no events of their own: their
+    /// overflows only ever happen inside the one below's.)
     fn on_event(&mut self, event: TimerEvent, signals: &mut Signals) {
-        let TimerEvent::Overflow(n) = event;
-        if IRQ_ON_OVERFLOW.flag(self.timers[n].control) {
-            signals.interrupts.request(OVERFLOW_INTERRUPTS[n]);
+        let TimerEvent::Overflow(mut n) = event;
+        // loop catches the cases of multiple timerss cascading into each other
+        loop {
+            if IRQ_ON_OVERFLOW.flag(self.timers[n].control) {
+                signals.interrupts.request(OVERFLOW_INTERRUPTS[n]);
+            }
+            let above = n + 1;
+            // bounds the loop b/c only 4 timers
+            let Some(timer) = self.timers.get_mut(above) else { return };
+            if !(START.flag(timer.control) && counts_up(above, timer)) {
+                return;
+            }
+            if timer.base < u16::MAX {
+                timer.base += 1;
+                return;
+            }
+            timer.base = timer.reload;
+            n = above;
         }
     }
 
