@@ -116,7 +116,7 @@ fn io_entries_print_address_and_value_at_their_size() {
 /// Each ring is sized on its own.
 #[test]
 fn capacities_are_per_ring() {
-    let mut timeline = Timeline::new(TimelineCapacity { events: 1, io: 3, steps: 2 });
+    let mut timeline = Timeline::new(TimelineCapacity { events: 1, io: 3, steps: 2, dma: 1 });
     for time in 0..5 {
         timeline.event(time, LINE_END);
         timeline.io(time, io(IoDirection::Read, 0x006, Size::Half, time as u32));
@@ -139,4 +139,14 @@ fn cpu_steps_print_state_address_opcode_and_disassembly() {
     assert!(entry(irq).ends_with("cpsr nzcv ift sys  IRQ taken instead"), "{}", entry(irq));
     let garbage = CpuStep { cpsr: 0x0000_0005, ..arm }; // mode bits aren't a mode
     assert!(entry(garbage).ends_with("cpsr 00000005"), "raw when it can't be decoded: {}", entry(garbage));
+}
+
+/// DMA units print the channel, the unit size, and where from and to.
+#[test]
+fn dma_steps_print_channel_size_and_addresses() {
+    let step = DmaStep { channel: 3, source: 0x0300_0000, destination: 0x0600_0000, size: Size::Word };
+    let entry = TimelineEntry { seq: 0, time: 64, kind: TimelineKind::Dma(step) }.to_string();
+    assert_eq!(entry, "          64  dma3 word 0x03000000 -> 0x06000000");
+    let half = TimelineEntry { seq: 0, time: 64, kind: TimelineKind::Dma(DmaStep { size: Size::Half, ..step }) }.to_string();
+    assert_eq!(half, "          64  dma3 half 0x03000000 -> 0x06000000");
 }

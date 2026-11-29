@@ -417,4 +417,17 @@ mod dma {
         let visible: Vec<u16> = (0..160).collect();
         assert_eq!(copied, [visible.clone(), visible].concat(), "the DMA ran on every visible line");
     }
+
+    /// A unit is recorded in the timeline before its accesses, like a CPU step: here its read
+    /// of `VCOUNT`. (Pokes aren't recorded, so setting up the channel adds nothing.)
+    #[test]
+    fn a_unit_is_recorded_before_its_accesses() {
+        use crate::trace::TimelineKind;
+        let mut hw = Hardware::default();
+        hw.enable_timeline(TimelineCapacity::all(10));
+        start_dma3(&mut hw, 0x0400_0006, 0x0300_0000, 1, 0);
+        hw.dma_step();
+        let kinds: Vec<TimelineKind> = hw.timeline().iter().map(|e| e.kind).collect();
+        assert!(matches!(kinds.as_slice(), [TimelineKind::Dma(_), TimelineKind::Io(_)]), "{kinds:?}");
+    }
 }

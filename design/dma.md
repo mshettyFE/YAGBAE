@@ -190,11 +190,13 @@ The debugging interfaces each need a rule for DMA steps:
 - **Breakpoints are checked only before a CPU step.** Today `run` checks the next PC before
   every step. During a DMA, PC doesn't move, so a breakpoint on the instruction after the
   enabling `str` would stop on every unit, and resuming would never get past it. Rule: check
-  breakpoints when the CPU is about to run, and skip the check on the first CPU step of a
-  `run` (as now).
-- **Trace**: a DMA unit is recorded as its own step kind, `TimelineKind::Dma { channel,
-  source, destination, size, value }`, in the shared sequence. The CPU step ring stays CPU
-  only.
+  breakpoints when the CPU is about to run, and skip the check on the first step of a `run`
+  (as before). So a `run` that starts mid-DMA (the last one hit its step limit there) does
+  stop at a breakpoint after the DMA: it didn't start on that instruction.
+- **Trace**: a DMA unit is recorded as its own step kind, `TimelineKind::Dma(DmaStep {
+  channel, source, destination, size })`, in its own ring (`TimelineCapacity::dma`) on the
+  shared sequence. Recorded before the unit moves, like a CPU step, so its IO accesses follow
+  it. No value: it's only known mid-unit (an IO entry shows it when either end is a register).
 - **Watchpoints**: DMA accesses hit them (same path). `WatchHit` gains who made the access:
   `by: Master::{Cpu { pc }, Dma { channel }}` replacing `pc`. The stop comes after the unit.
 - **Profile**: DMA reads and writes count as `Read` / `Write`; no change. (A `master` in the
@@ -262,12 +264,10 @@ for the PPU.
    write happen as now. `strict_violation!` is private to `cpu/unpredictable.rs`, so it
    moves to the crate root, shared by the CPU's cases and a new `hardware/unpredictable.rs`
    for the hardware's. **Done.** A unit that disables its own channel: `done` leaves the
-   channel stopped, no IRQ even with bit 14 still set. Until step 5, a breakpoint on the
-   instruction after the enabling write stops again after every DMA unit, and a watchpoint
-   hit by DMA reports the CPU's next PC.
+   channel stopped, no IRQ even with bit 14 still set.
 4. Triggers through `Signals`; HBlank/VBlank tests, preemption, equivalence. **Done.** A
    trigger reaching a channel still running from the previous one changes nothing (it carries
    on with the count it has). The trigger is handled at the sync point after the event's
    time, so the first unit runs on the next step: up to one CPU instruction late.
-5. Debugging rules: breakpoint check, `TimelineKind::Dma`, `WatchHit` master; tests.
+5. Debugging rules: breakpoint check, `TimelineKind::Dma`, `WatchHit` master; tests. **Done.**
 6. Timing (startup cost) and its test.

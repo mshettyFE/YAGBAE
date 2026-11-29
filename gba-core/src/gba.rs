@@ -14,7 +14,7 @@ use crate::state::{CpuState, InterruptState, PpuState, SchedulerState, WaitState
 use crate::profile::Profile;
 use crate::trace::{CpuStep, StepKind, TimelineCapacity, TimelineEntry};
 use crate::hardware::Hardware;
-use crate::watch::{WatchHit, Watchpoint};
+use crate::watch::{Master, WatchHit, Watchpoint};
 
 /// Why `run` returned.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -24,8 +24,8 @@ pub enum Stop {
     /// The next instruction to execute is at a breakpoint. It hasn't run yet; running again
     /// executes it (a breakpoint doesn't stop the `run` that starts on it).
     Breakpoint(u32),
-    /// An instruction accessed a watched address. It has run (a watched write has landed); the
-    /// hit says which instruction, and what it accessed.
+    /// A step (an instruction or a DMA unit) accessed a watched address. It has run (a watched
+    /// write has landed); the hit says who made the access (`Master`), and what it accessed.
     Watchpoint(WatchHit),
     /// `run` took the number of steps it was allowed.
     StepLimit,
@@ -58,17 +58,23 @@ impl Gba {
     /// Run until something stops it: the end of a frame, a breakpoint, a watchpoint, or
     /// `max_steps` steps. A step that both hits a watchpoint and ends the frame stops for the
     /// watchpoint; the next `run` stops for the frame after one step.
+    /// A step is one unit of work by either bus master: a CPU instruction or a DMA unit.
     pub fn run(&mut self, max_steps: u64) -> Stop {
         for steps in 0..max_steps {
-            let next = self.cpu.next_instruction_address();
-            // A breakpoint on the instruction `run` starts at doesn't stop it, so running again after
-            // a `Stop::Breakpoint` continues past it (step > 0 logic).
-            if steps > 0 && self.breakpoints.contains(&next) {
-                return Stop::Breakpoint(next);
+            // Breakpoints are checked only when the CPU is about to run. During a DMA the PC
+            // doesn't move, so checking before each unit would stop on every one.
+            // A breakpoint on the instruction `run` starts at doesn't stop it, so running again
+            // after a `Stop::Breakpoint` continues past it (step > 0 logic). A `run` that starts
+            // mid-DMA has taken steps by the time the CPU runs, so it does stop there.
+            if steps > 0 && !self.hardware.dma_active() {
+                let next = self.cpu.next_instruction_address();
+                if self.breakpoints.contains(&next) {
+                    return Stop::Breakpoint(next);
+                }
             }
-            self.step();
+            let by = self.step();
             if let Some((access, value)) = self.hardware.take_watch_hit() {
-                return Stop::Watchpoint(WatchHit { pc: next, access, value });
+                return Stop::Watchpoint(WatchHit { by, access, value });
             }
             if self.hardware.take_frame_done() {
                 return Stop::FrameDone;
@@ -130,22 +136,24 @@ impl Gba {
         self.hardware.poke(addr, data);
     }
 
-    /// One unit of work for whichever bus master runs next, then the events that came due:
-    /// a DMA unit if a channel is active (the CPU is stopped meanwhile; an IRQ requested now is
-    /// taken once the DMA is over), otherwise a CPU instruction.
-    fn step(&mut self) {
-        if self.hardware.dma_active() {
-            self.hardware.dma_step();
-        } else {
-            let irq = self.hardware.irq_line();
-            if self.hardware.timeline_enabled() {
-                let kind = if self.cpu.takes_irq(irq) { StepKind::Interrupt } else { StepKind::Instruction };
-                let address = self.cpu.next_instruction_address();
-                self.hardware.trace_step(CpuStep { kind, address, opcode: self.cpu.next_opcode(), cpsr: self.cpu.cpsr() });
+    /// One unit of work for whichever bus master runs next, then the events that came due
+    /// Says which master ran.
+    fn step(&mut self) -> Master {
+        let by = match self.hardware.dma_step() {
+            Some(channel) => Master::Dma { channel },
+            None => {
+                let irq = self.hardware.irq_line();
+                let pc = self.cpu.next_instruction_address();
+                if self.hardware.timeline_enabled() {
+                    let kind = if self.cpu.takes_irq(irq) { StepKind::Interrupt } else { StepKind::Instruction };
+                    self.hardware.trace_step(CpuStep { kind, address: pc, opcode: self.cpu.next_opcode(), cpsr: self.cpu.cpsr() });
+                }
+                self.cpu.step(&mut self.hardware, irq);
+                Master::Cpu { pc }
             }
-            self.cpu.step(&mut self.hardware, irq);
-        }
+        };
         self.hardware.run_due_events();
+        by
     }
 
     /// The CPU as it is now: registers (current view and every bank), status registers,

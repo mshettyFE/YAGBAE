@@ -330,7 +330,7 @@ mod watchpoints {
     use super::*;
     use crate::profile::{AccessKey, AccessKind};
     use crate::state::Size;
-    use crate::watch::{WatchHit, WatchKind, Watchpoint};
+    use crate::watch::{Master, WatchHit, WatchKind, Watchpoint};
 
     const IWRAM: u32 = 0x0300_0000;
     const MOV_R0_IWRAM: u32 = 0xE3A0_0403; // mov r0, #0x03000000
@@ -341,7 +341,7 @@ mod watchpoints {
     const STMIA_R0_R1_R2: u32 = 0xE880_0006; // stm r0, {r1, r2}
 
     fn hit(pc: u32, address: u32, kind: AccessKind, value: u32) -> Stop {
-        Stop::Watchpoint(WatchHit { pc, access: AccessKey { address, size: Size::Word, kind }, value })
+        Stop::Watchpoint(WatchHit { by: Master::Cpu { pc }, access: AccessKey { address, size: Size::Word, kind }, value })
     }
 
     /// A watched write stops after its instruction, with the write landed; resuming carries on.
@@ -413,24 +413,35 @@ mod dma {
     const STRH_R1_CONTROL: u32 = 0xE1C0_10B2; // strh r1, [r0, #2]: DMA3 CNT_H
     const ADD_R2_R2_1: u32 = 0xE282_2001; // add r2, r2, #1
 
-    /// The program enables an immediate DMA3 of 4 halfwords (set up beforehand with pokes),
-    /// then counts in r2. The 4 steps after the `strh` are the DMA's units, with the CPU
-    /// stopped: the copy finishes before the counting starts.
-    #[test]
-    fn the_cpu_is_stopped_while_a_dma_runs() {
+    /// The `add` after the enabling `strh`: the first instruction once the DMA is over.
+    const AFTER_ENABLE: u32 = CARTRIDGE_ENTRY + 16;
+    /// Where the DMA copies to.
+    const COPY: u32 = IWRAM + 0x100;
+
+    /// A program that enables an immediate DMA3 of 4 halfwords, `IWRAM` to `COPY` (set up
+    /// beforehand with pokes), with its 4th instruction (`strh`), then counts in r2.
+    fn enabling_program() -> Gba {
         let program = [MOV_R0_IO, ADD_R0_DMA3_COUNT, MOV_R1_ENABLE, STRH_R1_CONTROL, ADD_R2_R2_1, B_SELF];
         let mut gba = Gba::new(rom(&program));
         for i in 0..4 {
             gba.poke16(IWRAM + 2 * i, 0xA0 + i as u16);
         }
         gba.poke32(0x0400_00D4, IWRAM); // SAD
-        gba.poke32(0x0400_00D8, IWRAM + 0x100); // DAD
+        gba.poke32(0x0400_00D8, COPY); // DAD
         gba.poke16(0x0400_00DC, 4); // CNT_L
+        gba
+    }
+
+    /// The 4 steps after the `strh` are the DMA's units, with the CPU stopped: the copy
+    /// finishes before the counting starts.
+    #[test]
+    fn the_cpu_is_stopped_while_a_dma_runs() {
+        let mut gba = enabling_program();
         gba.run(4); // up to and including the strh
         for unit in 1..=4 {
             gba.run(1);
             assert_eq!(gba.cpu_state().registers[2], 0, "unit {unit}: the CPU hasn't run");
-            assert_eq!(gba.peek16(IWRAM + 0x100 + 2 * (unit - 1)), 0x9F + unit as u16, "unit {unit} copied");
+            assert_eq!(gba.peek16(COPY + 2 * (unit - 1)), 0x9F + unit as u16, "unit {unit} copied");
         }
         gba.run(1);
         assert_eq!(gba.cpu_state().registers[2], 1, "the CPU runs again once the DMA is over");
@@ -513,5 +524,63 @@ mod dma {
         let expected: Vec<u16> = [UNWRITTEN].into_iter().chain(0..runs.len() as u16 - 1).collect();
         assert_eq!(runs, expected);
         assert_eq!(gba.peek16(EWRAM + 2 * UNITS), 0, "exactly the count");
+    }
+
+    /// A breakpoint on the instruction after the enabling write stops once, when the DMA is
+    /// over: not before each unit (the PC doesn't move during a DMA, so it would stop on every
+    /// one, and resuming would never get past it).
+    #[test]
+    fn a_breakpoint_after_the_enabling_write_stops_once() {
+        let mut gba = enabling_program();
+        gba.add_breakpoint(AFTER_ENABLE);
+        assert_eq!(gba.run(100), Stop::Breakpoint(AFTER_ENABLE));
+        assert_eq!(gba.peek16(COPY + 6), 0xA3, "after the whole copy");
+        assert_eq!(gba.cpu_state().registers[2], 0, "before the add");
+        assert_eq!(gba.run(100), Stop::StepLimit, "resuming gets past it");
+        assert_eq!(gba.cpu_state().registers[2], 1);
+    }
+
+    /// A `run` that starts mid-DMA (the last one hit its step limit there) still stops at the
+    /// breakpoint: the instruction after the DMA isn't where it started.
+    #[test]
+    fn a_run_resumed_mid_dma_stops_at_the_breakpoint() {
+        let mut gba = enabling_program();
+        gba.add_breakpoint(AFTER_ENABLE);
+        assert_eq!(gba.run(5), Stop::StepLimit, "the strh, then one unit");
+        assert_eq!(gba.run(100), Stop::Breakpoint(AFTER_ENABLE));
+        assert_eq!(gba.cpu_state().registers[2], 0);
+    }
+
+    /// A DMA write to a watched address stops after its unit, reporting the channel; the next
+    /// unit hasn't moved.
+    #[test]
+    fn a_watchpoint_hit_by_dma_reports_the_channel() {
+        use crate::profile::{AccessKey, AccessKind};
+        use crate::state::Size;
+        use crate::watch::{Master, WatchHit, WatchKind, Watchpoint};
+        let mut gba = enabling_program();
+        gba.add_watchpoint(Watchpoint { range: COPY + 2..=COPY + 3, kind: WatchKind::Write });
+        let access = AccessKey { address: COPY + 2, size: Size::Half, kind: AccessKind::Write };
+        assert_eq!(gba.run(100), Stop::Watchpoint(WatchHit { by: Master::Dma { channel: 3 }, access, value: 0xA1 }));
+        assert_eq!((gba.peek16(COPY + 2), gba.peek16(COPY + 4)), (0xA1, 0), "that unit, not the next");
+    }
+
+    /// DMA units are recorded as their own entries, each before its accesses: the `strh` and
+    /// its IO write, the four units, then the CPU again.
+    #[test]
+    fn the_timeline_records_each_unit() {
+        use crate::trace::{DmaStep, TimelineCapacity, TimelineKind};
+        let mut gba = enabling_program();
+        gba.enable_timeline(TimelineCapacity::all(100));
+        gba.run(9);
+        let summary: Vec<String> = gba.timeline().iter().filter_map(|e| match e.kind {
+            TimelineKind::Cpu(step) => Some(format!("cpu {:#x}", step.address)),
+            TimelineKind::Io(access) => Some(format!("io {:#x}", access.offset)),
+            TimelineKind::Dma(DmaStep { channel, source, destination, .. }) => Some(format!("dma{channel} {source:#x} -> {destination:#x}")),
+            TimelineKind::Event(_) => None,
+        }).collect();
+        let cpu = |offset: u32| format!("cpu {:#x}", CARTRIDGE_ENTRY + offset);
+        let unit = |n: u32| format!("dma3 {:#x} -> {:#x}", IWRAM + 2 * n, COPY + 2 * n);
+        assert_eq!(summary, [cpu(0), cpu(4), cpu(8), cpu(12), "io 0xde".into(), unit(0), unit(1), unit(2), unit(3), cpu(16)]);
     }
 }

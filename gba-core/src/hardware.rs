@@ -16,7 +16,7 @@ use crate::bus::{Access, Bus, Size, Timed, Width};
 use crate::state::{InterruptState, PpuState, SchedulerState, WaitState};
 use crate::profile::{AccessKey, AccessKind, Profile, ProfileCounts};
 use crate::watch::{Watches, Watchpoint};
-use crate::trace::{CpuStep, IoAccess, IoDirection, Timeline, TimelineCapacity, TimelineEntry};
+use crate::trace::{CpuStep, DmaStep, IoAccess, IoDirection, Timeline, TimelineCapacity, TimelineEntry};
 use clocked::{Clocked, Signals, Timing, dispatch};
 use interrupts::Interrupts;
 use memory_map::{Mapping, Target, decode};
@@ -425,10 +425,15 @@ impl Hardware {
     }
 
     /// One DMA unit: the highest-priority active channel's read then write, through the same
-    /// access path as the CPU's (wait states, IO dispatch, profile, watchpoints). Does nothing
-    /// if no channel is active.
-    pub fn dma_step(&mut self) {
-        let Some(transfer) = self.dma.next() else { return };
+    /// access path as the CPU's (wait states, IO dispatch, profile, watchpoints). Recorded in
+    /// the timeline before it moves. The channel that moved it, or `None` (and nothing done) if
+    /// no channel is active.
+    pub fn dma_step(&mut self) -> Option<usize> {
+        let transfer = self.dma.next()?;
+        if let Some(timeline) = &mut self.timeline {
+            let Transfer { channel, source, destination, size, .. } = transfer;
+            timeline.dma(self.scheduler.now, DmaStep { channel, source, destination, size });
+        }
         match transfer.size {
             Size::Half => self.dma_move::<u16>(&transfer),
             Size::Word => self.dma_move::<u32>(&transfer),
@@ -436,6 +441,7 @@ impl Hardware {
         }
         self.dma.done(&transfer, &mut self.interrupts);
         self.dma_used_bus = true;
+        Some(transfer.channel)
     }
 
     /// `transfer`'s read and write, as `T`. Both take the transfer's access type.

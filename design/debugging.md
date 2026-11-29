@@ -140,7 +140,7 @@ impl Gba {
 ```rust
 gba.add_watchpoint(Watchpoint { range: 0x0400_0004..=0x0400_0005, kind: WatchKind::Write });
 match gba.run(u64::MAX) {
-    Stop::Watchpoint(WatchHit { pc, access, value }) => { /* which instruction, what, which value */ }
+    Stop::Watchpoint(WatchHit { by, access, value }) => { /* who (Master::Cpu { pc } or Master::Dma { channel }), what, which value */ }
     _ => {}
 }
 ```
@@ -149,11 +149,11 @@ Breakpoints decide from the next PC alone; a watchpoint needs the access's effec
 size, read or write, value). The CPU doesn't need to expose that: every access already goes
 through `Hardware::read_as` / `write`, the profiler's choke point, where all of it is known.
 `Hardware` keeps the watchpoints (`watch::Watches`) and notes the first matching access;
-`Gba::run` takes it after each step and stops with the instruction's address.
+`Gba::run` takes it after each step and stops with who made the access.
 
 - **Stops after the instruction.** The CPU runs whole instructions, so a watched write has
   landed by the time `run` returns, and an `ldm` / `stm` has finished all its transfers. For
-  the state before, rerun from a clone and break at the hit's `pc`. Stopping *before* an
+  the state before, rerun from a clone and break at the hit's `pc` (`Master::Cpu`). Stopping *before* an
   access would need an instruction that can pause midway and resume, a CPU interface change
   not worth making for this. (GDB's hardware watchpoints also report after the instruction.)
 - **Kinds as GDB's**: `Read` (`rwatch`), `Write` (`watch`), `Access` (`awatch`). Instruction
@@ -166,9 +166,8 @@ through `Hardware::read_as` / `write`, the profiler's choke point, where all of 
 - The value is the one read, or the one written as the CPU sent it (before byte-write quirks
   of the target, e.g. VRAM's duplicated bytes).
 - Cost when none are set: one emptiness check per access.
-- Later, with DMA: its accesses go through the same path and will hit too, but the stop comes
-  at the next step boundary and there's no instruction to blame; the hit should then say a
-  DMA channel made the access instead of giving a `pc`.
+- DMA's accesses go through the same path and hit too. The stop comes after the unit, and the
+  hit says which channel made the access (`Master::Dma { channel }`) instead of giving a `pc`.
 
 ## 2. Inspection (implemented)
 
@@ -331,9 +330,9 @@ with `CpuState` diffs answers "what did this change".
 
 - **Off by default, and off costs nothing**: no memory, one predictable `if` per record site.
 - **Enabling allocates** the rings, each sized separately by
-  `TimelineCapacity { events, io, steps }` (the kinds differ hugely in volume; `default()` is
-  about 9 frames of events, 64K IO accesses and 64K CPU steps; `all(n)` one size for every
-  ring); **disabling frees** them.
+  `TimelineCapacity { events, io, steps, dma }` (the kinds differ hugely in volume;
+  `default()` is about 9 frames of events, 64K IO accesses, 64K CPU steps and 64K DMA units;
+  `all(n)` one size for every ring); **disabling frees** them.
   Switchable between `run` calls at any time; recording starts from that point.
 - **Bounded**: when a ring is full, its oldest entry goes.
 - **Reading copies**: `Gba::timeline()` returns the merged entries, oldest first, as a `Vec`,

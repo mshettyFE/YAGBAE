@@ -2,8 +2,9 @@
 //! `design/debugging.md`, "Watchpoints".
 //!
 //! Checked on the bus path, where each access's address, size, kind and value are all known
-//! (`Hardware::read_as` / `write`). The CPU runs whole instructions, so a watchpoint stops
-//! `Gba::run` *after* the instruction that made the access.
+//! (`Hardware::read_as` / `write`). Both bus masters go through it. The CPU runs whole
+//! instructions and DMA whole units, so a watchpoint stops `Gba::run` *after* the instruction
+//! or unit that made the access.
 //!
 //! Instruction fetches never match: stopping on code is what breakpoints are for. Debugger
 //! peeks and pokes never match either.
@@ -48,12 +49,21 @@ impl Watchpoint {
     }
 }
 
-/// The access that stopped `run` (`Stop::Watchpoint`). An instruction that makes several
-/// matching accesses (`ldm`, `stm`) reports the first.
+/// Who made an access: one of the two bus masters.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Master {
+    /// The CPU, running the instruction at `pc`.
+    Cpu { pc: u32 },
+    /// A DMA channel (0–3), moving a unit.
+    Dma { channel: usize },
+}
+
+/// The access that stopped `run` (`Stop::Watchpoint`). A step that makes several matching
+/// accesses (`ldm`, `stm`, a DMA unit's read and write) reports the first.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct WatchHit {
-    /// The address of the instruction that made the access.
-    pub pc: u32,
+    /// Who made the access.
+    pub by: Master,
     /// What was accessed, and how: the aligned address the bus reached, the size, and whether
     /// it was a read or a write.
     pub access: AccessKey,

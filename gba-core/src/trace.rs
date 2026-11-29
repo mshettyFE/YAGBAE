@@ -59,9 +59,10 @@ pub(crate) struct Timeline {
     next_seq: u64,
     events: Ring<Record<Event>>,
     io: Ring<Record<IoAccess>>,
-    /// What the CPU did each step. Kept here, not apart, so it shares the sequence counter and
-    /// merges exactly with the device side.
+    /// What the CPU did each step.
     steps: Ring<Record<CpuStep>>,
+    /// Each DMA unit. 
+    dma: Ring<Record<DmaStep>>,
 }
 
 impl Timeline {
@@ -72,6 +73,7 @@ impl Timeline {
             events: Ring::new(capacity.events),
             io: Ring::new(capacity.io),
             steps: Ring::new(capacity.steps),
+            dma: Ring::new(capacity.dma),
         }
     }
 
@@ -91,9 +93,15 @@ impl Timeline {
         record(&mut self.next_seq, &mut self.steps, time, step);
     }
 
+    /// A DMA unit is about to move. Recorded before it, like a CPU step, so its IO accesses
+    /// follow it.
+    pub fn dma(&mut self, time: u64, step: DmaStep) {
+        record(&mut self.next_seq, &mut self.dma, time, step);
+    }
+
     /// Every ring's entries, merged into the order they happened in, oldest first.
     pub fn merged(&self) -> Vec<TimelineEntry> {
-        let mut entries: Vec<TimelineEntry> = public(&self.events).chain(public(&self.io)).chain(public(&self.steps)).collect();
+        let mut entries: Vec<TimelineEntry> = public(&self.events).chain(public(&self.io)).chain(public(&self.steps)).chain(public(&self.dma)).collect();
         entries.sort_by_key(|entry| entry.seq);
         entries
     }
@@ -101,27 +109,29 @@ impl Timeline {
 
 /// How many entries each of the timeline's rings keeps. Separate because the kinds differ so
 /// much in volume: events are ~2 per scanline, a game polling `DISPSTAT` makes an IO access
-/// every ~10 cycles, and the CPU steps every few cycles. Each must be at least 1.
+/// every ~10 cycles, the CPU steps every few cycles, and a DMA moves a unit every few cycles
+/// while it runs (up to 64K units in one transfer). Each must be at least 1.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct TimelineCapacity {
     pub events: usize,
     pub io: usize,
     pub steps: usize,
+    pub dma: usize,
 }
 
 impl TimelineCapacity {
     /// The same capacity for every ring.
     pub const fn all(capacity: usize) -> TimelineCapacity {
-        TimelineCapacity { events: capacity, io: capacity, steps: capacity }
+        TimelineCapacity { events: capacity, io: capacity, steps: capacity, dma: capacity }
     }
 }
 
 /// About 9 frames of events (456 per frame), 64K IO accesses (a couple of frames of a polling
-/// loop, much longer for most code), and 64K CPU steps (a fraction of a frame: the last
-/// stretch of code, which is what "how did it get here?" needs).
+/// loop, much longer for most code), 64K CPU steps (a fraction of a frame: the last stretch of
+/// code, which is what "how did it get here?" needs), and 64K DMA units (the largest transfer).
 impl Default for TimelineCapacity {
     fn default() -> TimelineCapacity {
-        TimelineCapacity { events: 4096, io: 65536, steps: 65536 }
+        TimelineCapacity { events: 4096, io: 65536, steps: 65536, dma: 65536 }
     }
 }
 
@@ -159,6 +169,8 @@ pub enum TimelineKind {
     Io(IoAccess),
     /// The CPU ran one step.
     Cpu(CpuStep),
+    /// A DMA channel moved one unit.
+    Dma(DmaStep),
 }
 
 impl From<Event> for TimelineKind {
@@ -176,6 +188,12 @@ impl From<IoAccess> for TimelineKind {
 impl From<CpuStep> for TimelineKind {
     fn from(step: CpuStep) -> TimelineKind {
         TimelineKind::Cpu(step)
+    }
+}
+
+impl From<DmaStep> for TimelineKind {
+    fn from(step: DmaStep) -> TimelineKind {
+        TimelineKind::Dma(step)
     }
 }
 
@@ -199,6 +217,20 @@ pub enum StepKind {
     /// The step took an IRQ instead: the instruction at `address` didn't run; it's where the
     /// handler returns to.
     Interrupt,
+}
+
+/// One DMA unit, as it began: a read at `source`, then a write at `destination`. The value moved
+/// isn't kept (it's only known mid-unit); an IO entry shows it when either end is a register.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct DmaStep {
+    /// 0–3.
+    pub channel: usize,
+    /// Aligned to `size`, as the bus is reached.
+    pub source: u32,
+    /// Aligned to `size`.
+    pub destination: u32,
+    /// Halfword or word.
+    pub size: Size,
 }
 
 /// One access to the IO block, as the program made it: one entry per byte, halfword or word
@@ -243,6 +275,13 @@ impl fmt::Display for TimelineEntry {
                 // Decoded (`nZCv Ift sys`); raw if the mode bits aren't a mode.
                 let psr = Psr::try_from_bits(cpsr).map_or_else(|| format!("{cpsr:08x}"), |psr| psr.to_string());
                 write!(f, "{:>12}  cpu {state} {address:#010x}  {hex}  {text:<40} cpsr {psr}{note}", self.time)
+            }
+            TimelineKind::Dma(DmaStep { channel, source, destination, size }) => {
+                let unit = match size {
+                    Size::Word => "word",
+                    _ => "half",
+                };
+                write!(f, "{:>12}  dma{channel} {unit} {source:#010x} -> {destination:#010x}", self.time)
             }
         }
     }
