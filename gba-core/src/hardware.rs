@@ -5,6 +5,7 @@ mod bus_latch;
 mod clocked;
 mod dma;
 pub(crate) mod interrupts;
+pub(crate) mod keypad;
 mod io;
 mod memory_map;
 pub(crate) mod ppu;
@@ -22,6 +23,7 @@ use crate::trace::{CpuStep, DmaStep, IoAccess, IoDirection, Timeline, TimelineCa
 use clocked::{Clocked, Signals, dispatch};
 pub(crate) use clocked::Timing;
 use interrupts::Interrupts;
+use keypad::{Keypad, Keys};
 use memory_map::{Mapping, Target, decode};
 use ppu::Ppu;
 use bus_latch::BusLatches;
@@ -91,6 +93,8 @@ pub(crate) struct Hardware {
     timers: Timers,
     /// `POSTFLG`, and `HALTCNT`'s power-down (see `system_control`).
     system_control: SystemControl,
+    /// The buttons, as the host last set them (see `keypad`).
+    keypad: Keypad,
     scheduler: Scheduler,
     /// How producers fill the scheduler
     timing: Timing,
@@ -133,6 +137,7 @@ impl Hardware {
             dma: Dma::default(),
             timers: Timers::new(timing),
             system_control: SystemControl::default(),
+            keypad: Keypad::default(),
             scheduler: Scheduler::default(),
             timing,
             timeline: None,
@@ -505,6 +510,11 @@ impl Hardware {
     /// DMA unit it's non-sequential, since the bus was used in between.
     fn cpu_access(&mut self, access: Access) -> Access {
         if std::mem::take(&mut self.dma_used_bus) { Access::NonSeq } else { access }
+    }
+
+    /// The keys held down from now on, as the host says (between `Gba::run`s).
+    pub fn set_keys(&mut self, keys: Keys) {
+        self.keypad.set_pressed(keys);
     }
 
     /// Whether the CPU is halted. `IME` and the CPSR's I bit don't matter: a request

@@ -11,6 +11,7 @@ pub use crate::bus::Size;
 pub use crate::cpu::psr::{Flags, Psr};
 pub use crate::cpu::registers::Mode;
 pub use crate::hardware::interrupts::Interrupt;
+pub use crate::hardware::keypad::{Key, Keys};
 pub use crate::hardware::ppu::PpuEvent;
 pub use crate::hardware::scheduler::Event;
 pub use crate::hardware::timers::{TimerEvent, TIMERS};

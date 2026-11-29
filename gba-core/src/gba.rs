@@ -1,16 +1,13 @@
 //! The whole console: the CPU, the hardware it drives, and the loop that runs them.
 //!
 //! Each iteration picks which bus master runs next, lets it do one unit of work, then runs due
-//! events (a sync point). DMA takes priority over the CPU, which is stopped while a transfer
-//! runs: a step is then one DMA unit (see `design/dma.md`).
-//!
-//! Running is `run`, which says why it stopped (`Stop`): the end of a frame, a breakpoint, a
-//! watchpoint, or the step limit it was given.
+//! events (a sync point). DMA takes priority over the CPU.
+//! CPU is stopped while a transfer runs: a step is then one DMA unit (see `design/dma.md`).
 
 use std::collections::BTreeSet;
 
 use crate::cpu::CPU;
-use crate::state::{CpuState, InterruptState, PpuState, SchedulerState, TimerState, WaitState, TIMERS};
+use crate::state::{CpuState, InterruptState, Keys, PpuState, SchedulerState, TimerState, WaitState, TIMERS};
 use crate::profile::Profile;
 use crate::trace::{CpuStep, StepKind, TimelineCapacity, TimelineEntry};
 use crate::hardware::Hardware;
@@ -31,10 +28,7 @@ pub enum Stop {
     StepLimit,
 }
 
-/// Cloning gives an independent copy of the whole machine (memory, devices, pending events,
-/// and the debugging state: breakpoints, timeline). Run either and the other is unaffected;
-/// run both the same way and they stay identical (see the fork test). The basis for save states
-/// and rewind later.
+/// Clone trait forms the basis for save states and rewind later.
 #[derive(Clone)]
 pub struct Gba {
     cpu: CPU,
@@ -201,6 +195,12 @@ impl Gba {
             let address = self.cpu.next_instruction_address();
             self.hardware.trace_step(CpuStep { kind, address, opcode: self.cpu.next_opcode(), cpsr: self.cpu.cpsr() });
         }
+    }
+
+    /// The keys held down from now on, until the next call: the player's input. Call between
+    /// `run`s (a frontend: once a frame, before `run_frame`).
+    pub fn set_keys(&mut self, keys: Keys) {
+        self.hardware.set_keys(keys);
     }
 
     /// Whether the CPU is halted (`HALTCNT`), waiting for an enabled interrupt.

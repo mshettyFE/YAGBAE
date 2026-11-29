@@ -785,3 +785,22 @@ mod halt {
         assert_eq!(scheduling, polling);
     }
 }
+
+/// The keypad from the console's side: the host sets keys, a program reads them.
+mod keypad {
+    use super::*;
+    use crate::state::{Key, Keys};
+
+    const MOV_R0_IO: u32 = 0xE3A0_0301; // mov r0, #0x04000000
+    const ADD_R0_KEYINPUT: u32 = 0xE280_0E13; // add r0, r0, #0x130
+    const LDRH_R1_R0: u32 = 0xE1D0_10B0; // ldrh r1, [r0]
+
+    /// Keys set between runs are what the program's next `KEYINPUT` read sees: held keys 0.
+    #[test]
+    fn a_program_reads_the_keys_the_host_set() {
+        let mut gba = Gba::new(rom(&[MOV_R0_IO, ADD_R0_KEYINPUT, LDRH_R1_R0, B_SELF]));
+        gba.set_keys([Key::Up, Key::B].into_iter().collect::<Keys>());
+        gba.run(3);
+        assert_eq!(gba.cpu_state().registers[1], 0x03FF & !(1 << 6 | 1 << 1));
+    }
+}
