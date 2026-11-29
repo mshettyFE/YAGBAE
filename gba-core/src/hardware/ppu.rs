@@ -22,6 +22,7 @@ use crate::field::Field;
 use crate::state::PpuState;
 use registers::LcdRegisters;
 
+mod frame;
 mod registers;
 pub use registers::{LCD_FIRST, LCD_LAST};
 
