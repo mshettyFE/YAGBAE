@@ -1,7 +1,8 @@
 //! System control: `POSTFLG` and `HALTCNT`. See `design/halt.md`.
 //!
-//! Writing `HALTCNT` powers the CPU down (halt): the loop lets time pass instead of running
-//! instructions until an enabled interrupt is requested. Values from GBATEK ("GBA System
+//! Writing `HALTCNT` powers the CPU down. Halt: the loop lets time pass instead of running
+//! instructions until an enabled interrupt is requested. Stop: nothing runs and no time passes
+//! until the host's input requests one (the keypad interrupt). Values from GBATEK ("GBA System
 //! Control").
 
 use super::io::ByteMask;
@@ -20,8 +21,9 @@ const STOP: Field<u16> = Field::bit(15);
 pub enum PowerDown {
     /// The CPU waits for an interrupt; everything else runs.
     Halt,
-    /// Should also pause the PPU, sound and timers, and wake only on keypad (or Game Pak /
-    /// serial) interrupts. None of those exist yet, so for now it behaves like `Halt`.
+    /// The clock is off: nothing runs, not even the PPU, timers or DMA, so only something from
+    /// outside can request an interrupt to wake it: the keypad (Game Pak and serial wake-ups
+    /// aren't modelled).
     Stop,
 }
 
@@ -50,9 +52,9 @@ impl SystemControl {
         }
     }
 
-    /// Whether a `HALTCNT` write has powered the CPU down, and it hasn't run since.
-    pub fn powered_down(&self) -> bool {
-        self.power_down.is_some()
+    /// The state a `HALTCNT` write powered the CPU down to, if it hasn't run since.
+    pub fn power_down(&self) -> Option<PowerDown> {
+        self.power_down
     }
 
     /// The CPU runs again.

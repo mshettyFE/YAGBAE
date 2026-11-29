@@ -92,8 +92,8 @@ event, and `run` still stops at each frame's end.
 
 ## Not yet
 
-- **Stop** behaves like Halt for now: it should also pause the PPU, sound and timers, and wake
-  only on keypad (or Game Pak / serial) interrupts, none of which exist yet. With the keypad.
+- ~~**Stop** behaves like Halt for now.~~ Done with the keypad (`keypad.md`, "Stop,
+  properly"): nothing runs, `run` returns `Stop::Stopped`, `set_keys` wakes it.
 - **BIOS calls.** Most games halt through the BIOS (`VBlankIntrWait`, `IntrWait`, `Halt`).
   With a BIOS loaded (`Gba::with_bios`, `bios.md`) those run the BIOS's code, which halts
   through `HALTCNT`; tested with the open-source BIOS's `swi 2`. With `Gba::new` (no BIOS) an

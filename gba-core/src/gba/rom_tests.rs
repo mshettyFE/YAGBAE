@@ -94,6 +94,8 @@ fn check(rom: &TestRom) -> Result<(), String> {
             Stop::Breakpoint(vector) => bios_call = Some(vector),
             Stop::StepLimit => unreachable!("no step limit given"),
             Stop::Watchpoint(_) => unreachable!("no watchpoints set"),
+            // Nothing sends input here, so it would never wake.
+            Stop::Stopped => return fail(rom, &gba, "entered Stop mode (HALTCNT bit 7): no input to wake it".to_string()),
         }
     }
     // The result register holds the failing test's number (it's set before the ROM calls the

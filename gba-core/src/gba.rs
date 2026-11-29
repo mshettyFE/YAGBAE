@@ -26,6 +26,10 @@ pub enum Stop {
     Watchpoint(WatchHit),
     /// `run` took the number of steps it was allowed.
     StepLimit,
+    /// The CPU is in Stop mode (`HALTCNT` bit 7): the clock is off, so nothing runs and no time
+    /// passes. Only the host can wake it, by pressing keys that request an enabled keypad
+    /// interrupt (`set_keys`); until then every `run` returns this at once.
+    Stopped,
 }
 
 /// Clone trait forms the basis for save states and rewind later.
@@ -85,9 +89,13 @@ impl Gba {
     /// `max_steps` steps. A step that both hits a watchpoint and ends the frame stops for the
     /// watchpoint; the next `run` stops for the frame after one step.
     /// A step is one unit of work: a CPU instruction, a DMA unit, or, while the CPU is halted,
-    /// time passing to the next event.
+    /// time passing to the next event. While the CPU is stopped there are no steps at all:
+    /// `run` returns `Stop::Stopped` without doing anything.
     pub fn run(&mut self, max_steps: u64) -> Stop {
         for steps in 0..max_steps {
+            if self.hardware.stopped() {
+                return Stop::Stopped;
+            }
             // Breakpoints are checked only when the CPU is about to run. During a DMA, or while
             // halted, the PC doesn't move, so checking before each step would stop on every one.
             // A breakpoint on the instruction `run` starts at doesn't stop it, so running again
@@ -112,9 +120,15 @@ impl Gba {
     }
 
     /// Run to the end of the current frame, ignoring breakpoints' stops along the way. What a
-    /// frontend calls once per displayed frame.
+    /// frontend calls once per displayed frame. Returns early if the CPU is (or goes into)
+    /// Stop mode: that frame would never end. The next call after a waking `set_keys` carries on.
     pub fn run_frame(&mut self) {
-        while self.run(u64::MAX) != Stop::FrameDone {}
+        loop {
+            match self.run(u64::MAX) {
+                Stop::FrameDone | Stop::Stopped => return,
+                Stop::Breakpoint(_) | Stop::Watchpoint(_) | Stop::StepLimit => {}
+            }
+        }
     }
 
     /// Stop before executing the instruction at `addr`.
@@ -207,6 +221,12 @@ impl Gba {
     /// Whether the CPU is halted (`HALTCNT`), waiting for an enabled interrupt.
     pub fn halted(&self) -> bool {
         self.hardware.halted()
+    }
+
+    /// Whether the CPU is stopped (`HALTCNT` bit 7): nothing runs until `set_keys` requests an
+    /// enabled keypad interrupt (see `Stop::Stopped`).
+    pub fn stopped(&self) -> bool {
+        self.hardware.stopped()
     }
 
     /// The CPU as it is now: registers (current view and every bank), status registers,

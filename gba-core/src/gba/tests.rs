@@ -823,3 +823,85 @@ mod keypad {
         assert_eq!(gba.cpu_state().registers[2], 1, "the instruction after the write ran");
     }
 }
+
+/// Stop mode (`HALTCNT` bit 7, `design/keypad.md`): the clock is off until a keypad interrupt.
+/// The program: `HALTCNT = 0x80`, then count in r2.
+mod stop {
+    use super::*;
+    use crate::state::{Key, Keys, Mode};
+
+    const MOV_R0_IO: u32 = 0xE3A0_0301; // mov r0, #0x04000000
+    const ADD_R0_SYSTEM_CONTROL: u32 = 0xE280_0C03; // add r0, r0, #0x300
+    const MOV_R1_STOP: u32 = 0xE3A0_1080; // mov r1, #0x80
+    const STRB_R1_HALTCNT: u32 = 0xE5C0_1001; // strb r1, [r0, #1]: HALTCNT = 0x80, stop
+    const ADD_R2_R2_1: u32 = 0xE282_2001; // add r2, r2, #1
+    const IE: u32 = 0x0400_0200;
+    const IME: u32 = 0x0400_0208;
+    const KEYCNT: u32 = 0x0400_0132;
+    const TIMER0: u32 = 0x0400_0100;
+
+    /// The stopping program, with the keypad IRQ set up for Start (`IE` too, `IME` as `master`
+    /// says) and timer 0 running, run up to the `strb`: `run` returns as the CPU stops.
+    fn stopped(master: bool) -> Gba {
+        let mut gba = Gba::new(rom(&[MOV_R0_IO, ADD_R0_SYSTEM_CONTROL, MOV_R1_STOP, STRB_R1_HALTCNT, ADD_R2_R2_1, B_SELF]));
+        gba.poke16(IE, 1 << 12);
+        gba.poke16(IME, master as u16);
+        gba.poke16(KEYCNT, 1 << 14 | 1 << Key::Start as u16);
+        gba.poke16(TIMER0 + 2, 1 << 7); // start, F/1
+        assert_eq!(gba.run(100), Stop::Stopped, "returned as the strb stopped it");
+        gba
+    }
+
+    fn keys(keys: &[Key]) -> Keys {
+        keys.iter().copied().collect()
+    }
+
+    /// While stopped nothing runs and no time passes: `run` and `run_frame` return at once, the
+    /// cycle count, the PPU and the timer stay where they were.
+    #[test]
+    fn nothing_runs_while_stopped() {
+        let mut gba = stopped(false);
+        assert!(gba.stopped() && !gba.halted());
+        let (cycles, ppu, timer) = (gba.cycles(), gba.ppu_state(), gba.peek16(TIMER0));
+        assert_eq!(gba.run(100), Stop::Stopped);
+        gba.run_frame();
+        assert_eq!((gba.cycles(), gba.ppu_state(), gba.peek16(TIMER0)), (cycles, ppu, timer));
+        assert_eq!(gba.cpu_state().registers[2], 0, "no instruction ran");
+    }
+
+    /// A key the keypad interrupt doesn't watch leaves it stopped; Start wakes it, and with
+    /// `IME` off the program carries on after the write.
+    #[test]
+    fn a_watched_key_wakes_it() {
+        let mut gba = stopped(false);
+        gba.set_keys(keys(&[Key::A]));
+        assert_eq!(gba.run(100), Stop::Stopped, "A isn't watched");
+        gba.set_keys(keys(&[Key::A, Key::Start]));
+        assert!(!gba.stopped());
+        assert_eq!(gba.run(1), Stop::StepLimit);
+        assert_eq!(gba.cpu_state().registers[2], 1, "the instruction after the write");
+        assert_eq!(gba.cpu_state().cpsr.mode, Mode::System, "no IRQ taken");
+    }
+
+    /// With `IME` on, waking takes the keypad IRQ.
+    #[test]
+    fn waking_takes_the_irq_when_enabled() {
+        let mut gba = stopped(true);
+        gba.set_keys(keys(&[Key::Start]));
+        gba.run(1);
+        assert_eq!(gba.cpu_state().cpsr.mode, Mode::Irq);
+        assert_eq!(gba.cpu_state().registers[2], 0, "the IRQ came first");
+    }
+
+    /// Once woken, time runs again: the frame ends, and the timer counts.
+    #[test]
+    fn time_runs_again_after_waking() {
+        let mut gba = stopped(false);
+        let (cycles, timer) = (gba.cycles(), gba.peek16(TIMER0));
+        gba.set_keys(keys(&[Key::Start]));
+        gba.run_frame();
+        assert!(gba.cycles() > cycles);
+        assert_ne!(gba.peek16(TIMER0), timer);
+        assert!(!gba.stopped());
+    }
+}

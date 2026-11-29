@@ -29,7 +29,7 @@ use ppu::Ppu;
 use bus_latch::BusLatches;
 use dma::{DMA_FIRST, DMA_LAST, Dma, Transfer};
 use scheduler::{Event, Scheduler};
-use system_control::SystemControl;
+use system_control::{PowerDown, SystemControl};
 use timers::Timers;
 use waitstates::WaitStates;
 use crate::bits::{align, bits, lane, repeat_byte};
@@ -522,10 +522,21 @@ impl Hardware {
     /// wakes the CPU either way, and then the CPU decides whether to take it. See
     /// `design/halt.md`.
     pub fn halted(&self) -> bool {
-        self.system_control.powered_down() && !self.interrupts.pending()
+        self.asleep_in(PowerDown::Halt)
     }
 
-    /// The CPU is about to run: a halt it was woken from is over.
+    /// Whether the CPU is stopped: the clock is off, and nothing runs until an enabled
+    /// interrupt is requested, which only the host's input can do (`set_keys`).
+    pub fn stopped(&self) -> bool {
+        self.asleep_in(PowerDown::Stop)
+    }
+
+    /// Powered down to `state` by `HALTCNT`, and not woken yet: no enabled interrupt requested.
+    fn asleep_in(&self, state: PowerDown) -> bool {
+        self.system_control.power_down() == Some(state) && !self.interrupts.pending()
+    }
+
+    /// The CPU is about to run: a halt or stop it was woken from is over.
     pub fn end_halt(&mut self) {
         self.system_control.wake();
     }
