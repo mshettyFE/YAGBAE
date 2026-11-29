@@ -13,6 +13,7 @@ pub use crate::cpu::registers::Mode;
 pub use crate::hardware::interrupts::Interrupt;
 pub use crate::hardware::ppu::PpuEvent;
 pub use crate::hardware::scheduler::Event;
+pub use crate::hardware::timers::TimerEvent;
 
 /// Every mode's own copy of the banked registers. User and System mode share theirs.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

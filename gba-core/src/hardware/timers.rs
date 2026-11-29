@@ -4,11 +4,17 @@
 //! Each timer has two registers: `CNT_L` (writes set the reload value, reads give the counter)
 //! and `CNT_H` (control). Values from GBATEK ("GBA Timers").
 //!
-//! So far: the registers, and counting cycles (wrapping through the reload at an overflow).
-//! Not yet: the overflow event (IRQ), cascade, rebasing when the prescaler changes.
+//! So far: the registers, counting cycles, and the overflow (an event: the reload, the IRQ).
+//! Not yet: cascade, rebasing when the prescaler changes.
+//!
+//! An overflow is a `TimerEvent::Overflow`. Scheduling mode predicts it.
+//! Polling mode pushes it when the counted counter wraps (`poll`).
+//! Both handle it the same way (`on_event`).
 
-use super::clocked::Timing;
+use super::clocked::{Clocked, Signals, Timing};
+use super::interrupts::Interrupt;
 use super::io::ByteMask;
+use super::scheduler::Scheduler;
 use crate::field::Field;
 
 /// The number of timers, 0 to 3.
@@ -59,6 +65,16 @@ const PRESCALER_SHIFTS: [u32; 4] = [0, 6, 8, 10];
 /// Where the 16-bit counter overflows: one past its largest value (0x10000).
 const OVERFLOW: u64 = 1 << u16::BITS;
 
+/// The interrupt each timer requests on overflow (`CNT_H` bit 6).
+const OVERFLOW_INTERRUPTS: [Interrupt; TIMERS] = [Interrupt::Timer0, Interrupt::Timer1, Interrupt::Timer2, Interrupt::Timer3];
+
+/// The timers' events.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum TimerEvent {
+    /// Timer `n`'s counter goes past 0xFFFF: it reloads.
+    Overflow(usize),
+}
+
 /// Suppose that the counter was initially at 'base'. `count_on(base: u16, reload: u16, ticks: u64)`
 /// returns the counter value after N `ticks` have passed since base.
 fn count_on(base: u16, reload: u16, ticks: u64) -> u16 {
@@ -92,6 +108,11 @@ impl Timer {
     /// Cycles per count, as a power of two.
     fn shift(&self) -> u32 {
         PRESCALER_SHIFTS[PRESCALER.get(self.control) as usize]
+    }
+
+    /// Scheduling mode, counting cycles: when the counter next overflows.
+    fn next_overflow(&self) -> u64 {
+        self.since + ((OVERFLOW - self.base as u64) << self.shift())
     }
 }
 
@@ -145,10 +166,13 @@ impl Timers {
         }
     }
 
-    /// Write the register at IO `offset` at time `now`. `CNT_L` sets the reload only; the
+    /// Write the register at IO `offset`, at `scheduler.now`. `CNT_L` sets the reload only; the
     /// counter takes it when the timer starts (start 0 -> 1) or overflows.
     /// Stopping freezes the counter at its value now.
-    pub fn write(&mut self, offset: u32, value: u16, mask: ByteMask, now: u64) {
+    /// A `CNT_H` write changes when the timer next overflows, so in scheduling mode it replaces
+    /// (or cancels) the pending overflow. Polling mode predicts nothing.
+    pub fn write(&mut self, offset: u32, value: u16, mask: ByteMask, scheduler: &mut Scheduler) {
+        let now = scheduler.now;
         let (n, register) = locate(offset);
         let counter = self.counter(n, now);
         let timer = &mut self.timers[n];
@@ -166,13 +190,52 @@ impl Timers {
                     (true, false) => timer.base = counter,
                     _ => {}
                 }
+                self.reschedule(n, scheduler);
             }
         }
     }
 
+    /// Scheduling mode: replace timer `n`'s pending overflow with its next one,
+    /// or cancel the overflow if the timer isn't counting cycles.
+    fn reschedule(&self, n: usize, scheduler: &mut Scheduler) {
+        if self.timing != Timing::Scheduling {
+            return;
+        }
+        let event = TimerEvent::Overflow(n).into();
+        let timer = &self.timers[n];
+        if counts_cycles(n, timer) {
+            scheduler.schedule(event, timer.next_overflow());
+        } else {
+            scheduler.cancel(event);
+        }
+    }
+}
+
+impl Clocked for Timers {
+    type Event = TimerEvent;
+
+    /// Power-on: every timer is stopped, so there's nothing to predict.
+    fn start(&mut self, _scheduler: &mut Scheduler) {}
+
+    /// The overflow's effects: the IRQ, if enabled. 
+    fn on_event(&mut self, event: TimerEvent, signals: &mut Signals) {
+        let TimerEvent::Overflow(n) = event;
+        if IRQ_ON_OVERFLOW.flag(self.timers[n].control) {
+            signals.interrupts.request(OVERFLOW_INTERRUPTS[n]);
+        }
+    }
+
+    fn schedule_next(&mut self, event: TimerEvent, at: u64, scheduler: &mut Scheduler) {
+        let TimerEvent::Overflow(n) = event;
+        let timer = &mut self.timers[n];
+        timer.base = timer.reload;
+        timer.since = at;
+        scheduler.schedule(event.into(), timer.next_overflow());
+    }
+
     /// Polling mode, once per cycle: every timer counting cycles counts one, and counts on
-    /// when its prescaler is reached; at an overflow it loads its reload.
-    pub fn poll(&mut self) {
+    /// when its prescaler is reached; at an overflow it loads its reload and pushes the event.
+    fn poll(&mut self, scheduler: &mut Scheduler) {
         for (n, timer) in self.timers.iter_mut().enumerate() {
             if !counts_cycles(n, timer) {
                 continue;
@@ -180,7 +243,12 @@ impl Timers {
             timer.prescaler_count += 1;
             if timer.prescaler_count == 1 << timer.shift() {
                 timer.prescaler_count = 0;
-                timer.base = if timer.base == u16::MAX { timer.reload } else { timer.base + 1 };
+                if timer.base == u16::MAX {
+                    timer.base = timer.reload;
+                    scheduler.push(TimerEvent::Overflow(n).into(), scheduler.now);
+                } else {
+                    timer.base += 1;
+                }
             }
         }
     }

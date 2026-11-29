@@ -9,7 +9,7 @@ mod io;
 mod memory_map;
 pub(crate) mod ppu;
 pub(crate) mod scheduler;
-mod timers;
+pub(crate) mod timers;
 mod unpredictable;
 mod waitstates;
 
@@ -67,7 +67,7 @@ pub(crate) struct Hardware {
     ppu: Ppu,
     /// The second bus master: four DMA channels (see `dma`).
     dma: Dma,
-    /// Producer (overflow events, later): the four timers (see `timers`).
+    /// Producer: the four timers' overflows (see `timers`).
     timers: Timers,
     scheduler: Scheduler,
     /// How producers fill the scheduler
@@ -122,6 +122,7 @@ impl Hardware {
         // counters start at zero and `poll` finds the events.
         if timing == Timing::Scheduling {
             hardware.ppu.start(&mut hardware.scheduler);
+            hardware.timers.start(&mut hardware.scheduler);
         }
         hardware
     }
@@ -416,10 +417,11 @@ impl Hardware {
                 timeline.event(at, event);
             }
             // Split the borrows: the producer, the consumers it may signal, and the queue.
-            let Hardware { ppu, interrupts, dma, scheduler, timing, .. } = self;
+            let Hardware { ppu, timers, interrupts, dma, scheduler, timing, .. } = self;
             let mut signals = Signals { interrupts, dma };
             match event {
                 Event::Ppu(event) => dispatch(ppu, event, at, &mut signals, scheduler, *timing),
+                Event::Timer(event) => dispatch(timers, event, at, &mut signals, scheduler, *timing),
             }
         }
     }
@@ -475,7 +477,7 @@ impl Hardware {
                 for _ in 0..cycles {
                     self.scheduler.tick(1);
                     self.ppu.poll(&mut self.scheduler);
-                    self.timers.poll();
+                    self.timers.poll(&mut self.scheduler);
                 }
             }
         }

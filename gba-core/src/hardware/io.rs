@@ -122,7 +122,7 @@ impl Hardware {
         match owner(offset) {
             Some(Owner::Ppu) => self.ppu.write(offset, value, mask),
             Some(Owner::Dma) => self.dma.write(offset, value, mask),
-            Some(Owner::Timers) => self.timers.write(offset, value, mask, self.scheduler.now),
+            Some(Owner::Timers) => self.timers.write(offset, value, mask, &mut self.scheduler),
             Some(Owner::Interrupts) => self.interrupts.write(offset, value, mask),
             Some(Owner::WaitStates) => self.wait_states.write(value, mask),
             None => {

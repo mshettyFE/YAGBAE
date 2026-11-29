@@ -6,6 +6,7 @@
 //! the sync points and hands them to the owning device. See `design/scheduler.md`.
 
 pub use super::ppu::PpuEvent;
+pub use super::timers::TimerEvent;
 use crate::state;
 
 /// Work a device has to do at a given time: one variant per producing device (see
@@ -17,11 +18,18 @@ use crate::state;
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Event {
     Ppu(PpuEvent),
+    Timer(TimerEvent),
 }
 
 impl From<PpuEvent> for Event {
     fn from(event: PpuEvent) -> Event {
         Event::Ppu(event)
+    }
+}
+
+impl From<TimerEvent> for Event {
+    fn from(event: TimerEvent) -> Event {
+        Event::Timer(event)
     }
 }
 

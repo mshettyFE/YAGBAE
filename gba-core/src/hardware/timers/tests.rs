@@ -29,7 +29,7 @@ fn offsets_and_registers_round_trip() {
 fn control_reads_back_the_bits_that_exist() {
     let mut timers = Timers::new(Timing::Scheduling);
     for n in 0..TIMERS as u32 {
-        timers.write(at(n, Control), 0xFFFF & !STARTED, ByteMask::Both, 0);
+        timers.write(at(n, Control), 0xFFFF & !STARTED, ByteMask::Both, &mut Scheduler::default());
         assert_eq!(timers.read(at(n, Control), 0), 0x0047, "timer {n}");
     }
 }
@@ -39,9 +39,9 @@ fn control_reads_back_the_bits_that_exist() {
 #[test]
 fn the_reload_reaches_the_counter_when_started() {
     let mut timers = Timers::new(Timing::Scheduling);
-    timers.write(at(2, Counter), 0x1234, ByteMask::Both, 0);
+    timers.write(at(2, Counter), 0x1234, ByteMask::Both, &mut Scheduler::default());
     assert_eq!(timers.read(at(2, Counter), 0), 0, "the counter, not the reload");
-    timers.write(at(2, Control), STARTED, ByteMask::Both, 0);
+    timers.write(at(2, Control), STARTED, ByteMask::Both, &mut Scheduler::default());
     assert_eq!(timers.read(at(2, Counter), 0), 0x1234);
 }
 
@@ -50,14 +50,14 @@ fn the_reload_reaches_the_counter_when_started() {
 #[test]
 fn only_starting_loads_the_reload() {
     let mut timers = Timers::new(Timing::Scheduling);
-    timers.write(at(0, Counter), 0x1000, ByteMask::Both, 0);
-    timers.write(at(0, Control), STARTED, ByteMask::Both, 0);
-    timers.write(at(0, Counter), 0x2000, ByteMask::Both, 0);
-    timers.write(at(0, Control), STARTED | 1, ByteMask::Both, 0); // still started: no reload
+    timers.write(at(0, Counter), 0x1000, ByteMask::Both, &mut Scheduler::default());
+    timers.write(at(0, Control), STARTED, ByteMask::Both, &mut Scheduler::default());
+    timers.write(at(0, Counter), 0x2000, ByteMask::Both, &mut Scheduler::default());
+    timers.write(at(0, Control), STARTED | 1, ByteMask::Both, &mut Scheduler::default()); // still started: no reload
     assert_eq!(timers.read(at(0, Counter), 0), 0x1000);
-    timers.write(at(0, Control), 0, ByteMask::Both, 0);
+    timers.write(at(0, Control), 0, ByteMask::Both, &mut Scheduler::default());
     assert_eq!(timers.read(at(0, Counter), 0), 0x1000, "stopping keeps the counter");
-    timers.write(at(0, Control), STARTED, ByteMask::Both, 0);
+    timers.write(at(0, Control), STARTED, ByteMask::Both, &mut Scheduler::default());
     assert_eq!(timers.read(at(0, Counter), 0), 0x2000, "restarting reloads");
 }
 
@@ -65,9 +65,9 @@ fn only_starting_loads_the_reload() {
 #[test]
 fn byte_writes_change_one_byte() {
     let mut timers = Timers::new(Timing::Scheduling);
-    timers.write(at(1, Counter), 0x1234, ByteMask::Both, 0);
-    timers.write(at(1, Counter), 0xAB00, ByteMask::High, 0);
-    timers.write(at(1, Control), STARTED, ByteMask::Low, 0);
+    timers.write(at(1, Counter), 0x1234, ByteMask::Both, &mut Scheduler::default());
+    timers.write(at(1, Counter), 0xAB00, ByteMask::High, &mut Scheduler::default());
+    timers.write(at(1, Control), STARTED, ByteMask::Low, &mut Scheduler::default());
     assert_eq!(timers.read(at(1, Counter), 0), 0xAB34);
 }
 
@@ -79,25 +79,25 @@ mod counting {
     use crate::bus::{Access, Bus};
     use crate::hardware::Hardware;
 
-    const MODES: [Timing; 2] = [Timing::Scheduling, Timing::Polling];
+    pub(super) const MODES: [Timing; 2] = [Timing::Scheduling, Timing::Polling];
 
     /// Timer `n`'s `CNT_L` on the bus.
-    fn address(n: u32) -> u32 {
+    pub(super) fn address(n: u32) -> u32 {
         0x0400_0000 + at(n, Counter)
     }
 
     /// Set timer `n`'s reload, then start it with `control` (start bit added).
-    fn start(hw: &mut Hardware, n: u32, reload: u16, control: u16) {
+    pub(super) fn start(hw: &mut Hardware, n: u32, reload: u16, control: u16) {
         hw.poke(address(n), reload);
         hw.poke(address(n) + 2, control | STARTED);
     }
 
-    fn counter(hw: &Hardware, n: u32) -> u16 {
+    pub(super) fn counter(hw: &Hardware, n: u32) -> u16 {
         hw.peek(address(n))
     }
 
     /// Let `cycles` pass, as internal cycles (no bus access).
-    fn wait(hw: &mut Hardware, cycles: u32) {
+    pub(super) fn wait(hw: &mut Hardware, cycles: u32) {
         hw.internal_cycles(cycles);
     }
 
@@ -173,5 +173,171 @@ mod counting {
             let reads: Vec<u16> = (0..3).map(|_| hw.read16(address(3), Access::NonSeq).value).collect();
             assert_eq!(reads, [0, 1, 2], "{timing:?}: IO accesses take 1 cycle");
         }
+    }
+}
+
+/// Overflows, as events: when they happen (from the timeline), the IRQ, and a reload or a stop
+/// changing the next one. Both timing modes; then the two checks on the whole: the counter
+/// against a formula at random times, and the two modes against each other.
+mod overflow {
+    use super::counting::{address, counter, start, wait, MODES};
+    use super::*;
+    use crate::bus::{Access, Bus};
+    use crate::hardware::Hardware;
+    use crate::state::{Event, Interrupt};
+    use crate::test_rng::{seeded, RngExt};
+    use crate::trace::{TimelineCapacity, TimelineKind};
+
+    const IRQ: u16 = 1 << 6;
+
+    /// A machine with the timeline on, to see the events.
+    fn traced(timing: Timing) -> Hardware {
+        let mut hw = Hardware::new(timing);
+        hw.enable_timeline(TimelineCapacity::all(1 << 16));
+        hw
+    }
+
+    /// Move time on to `t`, then run what's due, as at a sync point.
+    fn sync_at(hw: &mut Hardware, t: u64) {
+        wait(hw, (t - hw.now()) as u32);
+        hw.run_due_events();
+    }
+
+    /// When each of timer `n`'s overflows happened, from the timeline.
+    fn overflows(hw: &Hardware, n: usize) -> Vec<u64> {
+        hw.timeline().iter().filter(|e| e.kind == TimelineKind::Event(Event::Timer(TimerEvent::Overflow(n)))).map(|e| e.time).collect()
+    }
+
+    /// The first overflow `OVERFLOW - reload` counts after the start, then one every period.
+    /// A reload of 0xFFF0 is 16 counts.
+    #[test]
+    fn overflows_once_a_period() {
+        for timing in MODES {
+            for (prescaler, cycles_per_count) in [(0, 1), (1, 64), (3, 1024)] {
+                let mut hw = traced(timing);
+                start(&mut hw, 0, 0xFFF0, prescaler);
+                let period = 16 * cycles_per_count;
+                sync_at(&mut hw, 3 * period + 5);
+                assert_eq!(overflows(&hw, 0), [period, 2 * period, 3 * period], "{timing:?}, prescaler {prescaler}");
+            }
+        }
+    }
+
+    /// A reload of 0xFFFF at F/1: an overflow every cycle, the counter always 0xFFFF.
+    #[test]
+    fn a_reload_of_ffff_overflows_every_cycle() {
+        for timing in MODES {
+            let mut hw = traced(timing);
+            start(&mut hw, 1, 0xFFFF, 0);
+            sync_at(&mut hw, 10);
+            assert_eq!(overflows(&hw, 1), (1..=10).collect::<Vec<u64>>(), "{timing:?}");
+            assert_eq!(counter(&hw, 1), 0xFFFF, "{timing:?}");
+        }
+    }
+
+    /// An overflow requests its timer's interrupt only with `CNT_H` bit 6.
+    #[test]
+    fn the_irq_is_requested_only_if_enabled() {
+        for timing in MODES {
+            let mut hw = Hardware::new(timing);
+            start(&mut hw, 0, 0xFFF0, 0);
+            start(&mut hw, 2, 0xFFF0, IRQ);
+            sync_at(&mut hw, 15);
+            assert_eq!(hw.interrupt_state().requested, 0, "{timing:?}: not yet");
+            sync_at(&mut hw, 16);
+            assert_eq!(hw.interrupt_state().requested, Interrupt::Timer2.bit(), "{timing:?}: timer 2 only");
+        }
+    }
+
+    /// A reload written while the timer runs leaves the current period alone; the overflow
+    /// loads it, and the periods after it are its length.
+    #[test]
+    fn a_reload_written_mid_period_applies_from_the_next_overflow() {
+        for timing in MODES {
+            let mut hw = traced(timing);
+            start(&mut hw, 0, 0xFF00, 0); // 256 counts
+            sync_at(&mut hw, 100);
+            hw.poke(address(0), 0xFFF0_u16); // 16 counts
+            sync_at(&mut hw, 200);
+            assert_eq!(counter(&hw, 0), 0xFF00 + 200, "{timing:?}: the current period carries on");
+            sync_at(&mut hw, 256 + 2 * 16 + 1);
+            assert_eq!(overflows(&hw, 0), [256, 256 + 16, 256 + 32], "{timing:?}");
+            assert_eq!(counter(&hw, 0), 0xFFF1, "{timing:?}");
+        }
+    }
+
+    /// Stopping cancels the pending overflow; starting again schedules a whole period from then.
+    #[test]
+    fn stopping_cancels_the_overflow() {
+        for timing in MODES {
+            let mut hw = traced(timing);
+            start(&mut hw, 3, 0xFFF0, 0);
+            sync_at(&mut hw, 8);
+            hw.poke(address(3) + 2, 0_u16);
+            sync_at(&mut hw, 100);
+            assert_eq!(overflows(&hw, 3), [], "{timing:?}: none while stopped");
+            hw.poke(address(3) + 2, STARTED);
+            sync_at(&mut hw, 200);
+            assert_eq!(overflows(&hw, 3), [116, 132, 148, 164, 180, 196], "{timing:?}");
+        }
+    }
+
+    /// Random times over `cycles`: mostly short gaps, sometimes long ones (up to `long`).
+    fn sync_times(seed: u64, cycles: u64, long: u64) -> Vec<u64> {
+        let mut rng = seeded(seed);
+        let mut times = Vec::new();
+        let mut t = 0;
+        while t < cycles {
+            t += if rng.random_range(0..10) == 0 { rng.random_range(1..long) } else { rng.random_range(1..2000) };
+            times.push(t);
+        }
+        times
+    }
+
+    /// A free-running timer read through the bus at random times matches the formula:
+    /// `reload + (elapsed counts % period)`. Long gaps cross many overflows between reads, so
+    /// an overflow predicted from the wrong time would drift and fail.
+    #[test]
+    fn the_counter_matches_the_closed_form() {
+        const RELOAD: u16 = 0xFF00; // 256 counts, at F/64: an overflow every 16384 cycles
+        for timing in MODES {
+            let mut hw = Hardware::new(timing);
+            start(&mut hw, 0, RELOAD, 1);
+            for t in sync_times(0x7133_0001, 2_000_000, 100_000) {
+                let gap = (t - hw.now()) as u32;
+                wait(&mut hw, gap);
+                let expected = RELOAD + ((t >> 6) % 256) as u16;
+                assert_eq!(hw.read16(address(0), Access::NonSeq).value, expected, "{timing:?}, t = {t}");
+            }
+        }
+    }
+
+    /// The scheduler equivalence check with timers: all four running (different reloads and
+    /// prescalers, IRQs on), read through the bus at random times. The two modes' timelines
+    /// match: every overflow at the same time, every read with the same value.
+    #[test]
+    fn both_modes_agree() {
+        let run = |timing| {
+            let mut hw = traced(timing);
+            start(&mut hw, 0, 0xFFC0, IRQ);
+            start(&mut hw, 1, 0xF000, 1 | IRQ);
+            start(&mut hw, 2, 0x0000, 2 | IRQ);
+            start(&mut hw, 3, 0xFFFE, IRQ);
+            for t in sync_times(0x7133_0002, 1_000_000, 50_000) {
+                let gap = (t - hw.now()) as u32;
+                wait(&mut hw, gap);
+                for n in 0..TIMERS as u32 {
+                    hw.read16(address(n), Access::NonSeq);
+                }
+            }
+            (hw.timeline(), hw.interrupt_state())
+        };
+        let ((scheduling, irqs), (polling, polled_irqs)) = (run(Timing::Scheduling), run(Timing::Polling));
+        let first_difference = scheduling.iter().zip(&polling).position(|(a, b)| a != b);
+        assert_eq!(first_difference, None, "first differing entry");
+        assert_eq!(scheduling.len(), polling.len());
+        assert_eq!(irqs, polled_irqs);
+        let overflows = scheduling.iter().filter(|e| matches!(e.kind, TimelineKind::Event(Event::Timer(_)))).count();
+        assert!(overflows > 1000, "covers many overflows: {overflows}");
     }
 }
