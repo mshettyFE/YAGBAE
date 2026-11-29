@@ -4,8 +4,10 @@
 //! A consumer: it only changes when the host presses or releases keys (`set_pressed`) or the
 //! program writes `KEYCNT`. Values from GBATEK ("GBA Keypad Input").
 //!
-//! So far the registers; the interrupt comes next.
+//! The interrupt is requested when its condition becomes true: checked on both kinds of change,
+//! never with time. See `design/keypad.md`.
 
+use super::interrupts::{Interrupt, Interrupts};
 use super::io::ByteMask;
 use crate::bitset::{BitSet, Member};
 use crate::field::Field;
@@ -74,18 +76,37 @@ impl Keypad {
         }
     }
 
-    /// Write the register at IO `offset`. `KEYINPUT` is read-only: writes are ignored.
-    pub fn write(&mut self, offset: u32, value: u16, mask: ByteMask) {
+    /// Write the register at IO `offset`. `KEYINPUT` is read-only: writes are ignored. A
+    /// `KEYCNT` write can make the interrupt's condition true (the keys already held).
+    pub fn write(&mut self, offset: u32, value: u16, mask: ByteMask, interrupts: &mut Interrupts) {
         match offset {
             KEYINPUT => {}
-            KEYCNT => self.control = mask.merge_writable(self.control, value, CONTROL_BITS),
+            KEYCNT => self.change(interrupts, |keypad| keypad.control = mask.merge_writable(keypad.control, value, CONTROL_BITS)),
             _ => unreachable!("no keypad register at IO offset {offset:#x}"),
         }
     }
 
     /// The keys held down from now on (the host's input). Bits that aren't keys are dropped.
-    pub fn set_pressed(&mut self, keys: Keys) {
-        self.pressed = Keys::from_bits(keys.bits() & KEYS.mask());
+    pub fn set_pressed(&mut self, keys: Keys, interrupts: &mut Interrupts) {
+        self.change(interrupts, |keypad| keypad.pressed = Keys::from_bits(keys.bits() & KEYS.mask()));
+    }
+
+    /// Whether the interrupt's condition holds: enabled, and the watched keys pressed.
+    /// Watching no keys never holds, AND included.
+    pub fn condition(&self) -> bool {
+        let watched = Keys::from_bits(self.control & KEYS.mask());
+        let held = watched.intersection(self.pressed);
+        let met = if ALL_KEYS.flag(self.control) { held == watched } else { !held.is_empty() };
+        IRQ_ENABLE.flag(self.control) && !watched.is_empty() && met
+    }
+
+    /// Apply `update`, and request the interrupt if that made its condition true.
+    fn change(&mut self, interrupts: &mut Interrupts, update: impl FnOnce(&mut Keypad)) {
+        let before = self.condition();
+        update(self);
+        if !before && self.condition() {
+            interrupts.request(Interrupt::Keypad);
+        }
     }
 }
 

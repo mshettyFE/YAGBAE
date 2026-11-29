@@ -132,7 +132,7 @@ impl Hardware {
             Some(Owner::Dma) => self.dma.write(offset, value, mask),
             Some(Owner::Timers) => self.timers.write(offset, value, mask, &mut self.scheduler),
             Some(Owner::SystemControl) => self.system_control.write(value, mask),
-            Some(Owner::Keypad) => self.keypad.write(offset, value, mask),
+            Some(Owner::Keypad) => self.keypad.write(offset, value, mask, &mut self.interrupts),
             Some(Owner::Interrupts) => self.interrupts.write(offset, value, mask),
             Some(Owner::WaitStates) => self.wait_states.write(value, mask),
             None => {

@@ -643,7 +643,7 @@ mod halt {
     const POSTFLG: u32 = 0x0400_0300;
 
     /// The halting program, run up to and including the `strb`.
-    fn halted(timing: Timing) -> Gba {
+    pub(super) fn halted(timing: Timing) -> Gba {
         let mut gba = Gba::with_timing(rom(&[MOV_R0_IO, ADD_R0_SYSTEM_CONTROL, MOV_R1_0, STRB_R1_HALTCNT, ADD_R2_R2_1, B_SELF]), timing);
         gba.run(4);
         gba
@@ -786,10 +786,13 @@ mod halt {
     }
 }
 
-/// The keypad from the console's side: the host sets keys, a program reads them.
+/// The keypad from the console's side: the host sets keys, a program reads them, and a held
+/// key wakes a halted program.
 mod keypad {
     use super::*;
     use crate::state::{Key, Keys};
+    use super::halt::halted;
+    use crate::hardware::Timing;
 
     const MOV_R0_IO: u32 = 0xE3A0_0301; // mov r0, #0x04000000
     const ADD_R0_KEYINPUT: u32 = 0xE280_0E13; // add r0, r0, #0x130
@@ -802,5 +805,21 @@ mod keypad {
         gba.set_keys([Key::Up, Key::B].into_iter().collect::<Keys>());
         gba.run(3);
         assert_eq!(gba.cpu_state().registers[1], 0x03FF & !(1 << 6 | 1 << 1));
+    }
+
+    /// A program halted with the keypad IRQ enabled for Start stays halted when A is pressed,
+    /// and wakes when Start is (`IME` off: it carries on after the halting write).
+    #[test]
+    fn a_watched_key_wakes_a_halted_program() {
+        let mut gba = halted(Timing::Scheduling);
+        gba.poke16(0x0400_0200, 1 << 12); // IE: keypad
+        gba.poke16(0x0400_0132, 1 << 14 | 1 << Key::Start as u16); // KEYCNT: IRQ, OR, Start
+        gba.set_keys([Key::A].into_iter().collect::<Keys>());
+        gba.run_frame();
+        assert!(gba.halted(), "A isn't watched");
+        gba.set_keys([Key::A, Key::Start].into_iter().collect::<Keys>());
+        assert!(!gba.halted(), "Start is");
+        gba.run(1);
+        assert_eq!(gba.cpu_state().registers[2], 1, "the instruction after the write ran");
     }
 }

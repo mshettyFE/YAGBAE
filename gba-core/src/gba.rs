@@ -198,7 +198,8 @@ impl Gba {
     }
 
     /// The keys held down from now on, until the next call: the player's input. Call between
-    /// `run`s (a frontend: once a frame, before `run_frame`).
+    /// `run`s (a frontend: once a frame, before `run_frame`). Pressing the keys `KEYCNT`
+    /// watches requests the keypad interrupt, seen by the next step.
     pub fn set_keys(&mut self, keys: Keys) {
         self.hardware.set_keys(keys);
     }

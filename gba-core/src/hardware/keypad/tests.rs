@@ -1,4 +1,5 @@
-//! The registers: `KEYINPUT` (inverted, read-only) and `KEYCNT` (read-back), through the bus.
+//! The registers, `KEYINPUT` (inverted, read-only) and `KEYCNT` (read-back), through the bus;
+//! then the interrupt.
 
 use super::*;
 use crate::bus::{Access, Bus};
@@ -50,4 +51,105 @@ fn keycnt_reads_back_the_bits_that_exist() {
     assert_eq!(read16(&mut hw, KEYCNT_ADDR), 0xC3FF);
     hw.write8(KEYCNT_ADDR, 0x05, Access::NonSeq);
     assert_eq!(read16(&mut hw, KEYCNT_ADDR), 0xC305);
+}
+
+/// The keypad interrupt: when it's requested, from the console's side (`IF` bit 12).
+mod interrupt {
+    use super::*;
+
+    const IF_ADDR: u32 = 0x0400_0202;
+    const KEYPAD_IRQ: u16 = 1 << 12;
+    const IRQ_ENABLE: u16 = 1 << 14;
+    const AND: u16 = 1 << 15;
+
+    fn keys(keys: &[Key]) -> Keys {
+        keys.iter().copied().collect()
+    }
+
+    /// A console with `KEYCNT` set to `control`.
+    fn watching(control: u16) -> Hardware {
+        let mut hw = Hardware::default();
+        hw.write16(KEYCNT_ADDR, control, Access::NonSeq);
+        hw
+    }
+
+    fn requested(hw: &mut Hardware) -> bool {
+        read16(hw, IF_ADDR) & KEYPAD_IRQ != 0
+    }
+
+    /// Acknowledge it, as a handler would (write 1 to the `IF` bit).
+    fn acknowledge(hw: &mut Hardware) {
+        hw.write16(IF_ADDR, KEYPAD_IRQ, Access::NonSeq);
+    }
+
+    /// OR: any watched key requests it; an unwatched one doesn't.
+    #[test]
+    fn or_requests_on_any_watched_key() {
+        let mut hw = watching(IRQ_ENABLE | 1 << Key::A as u16 | 1 << Key::B as u16);
+        hw.set_keys(keys(&[Key::Start]));
+        assert!(!requested(&mut hw), "Start isn't watched");
+        hw.set_keys(keys(&[Key::Start, Key::B]));
+        assert!(requested(&mut hw), "B is");
+    }
+
+    /// AND: only once every watched key is held.
+    #[test]
+    fn and_requests_only_with_all_watched_keys() {
+        let mut hw = watching(IRQ_ENABLE | AND | 1 << Key::A as u16 | 1 << Key::B as u16);
+        hw.set_keys(keys(&[Key::A, Key::Start]));
+        assert!(!requested(&mut hw), "B missing");
+        hw.set_keys(keys(&[Key::A, Key::B]));
+        assert!(requested(&mut hw));
+    }
+
+    /// With the IRQ enable bit off, nothing is requested.
+    #[test]
+    fn disabled_never_requests() {
+        let mut hw = watching(1 << Key::A as u16);
+        hw.set_keys(keys(&[Key::A]));
+        assert!(!requested(&mut hw));
+    }
+
+    /// AND watching no keys never requests, even with keys held (a choice, *verify*: it could
+    /// be vacuously true). OR watching none can't hold anyway.
+    #[test]
+    fn watching_no_keys_never_requests() {
+        for condition in [0, AND] {
+            let mut hw = Hardware::default();
+            hw.set_keys(keys(&[Key::A]));
+            hw.write16(KEYCNT_ADDR, IRQ_ENABLE | condition, Access::NonSeq);
+            hw.set_keys(Keys::default());
+            assert!(!requested(&mut hw), "{condition:#x}");
+        }
+    }
+
+    /// Keys kept held (set again, as a frontend does every frame) don't request again once
+    /// acknowledged; releasing and pressing again does.
+    #[test]
+    fn holding_requests_once() {
+        let mut hw = watching(IRQ_ENABLE | 1 << Key::A as u16);
+        hw.set_keys(keys(&[Key::A]));
+        acknowledge(&mut hw);
+        hw.set_keys(keys(&[Key::A]));
+        hw.set_keys(keys(&[Key::A, Key::B]));
+        assert!(!requested(&mut hw), "still held: no new request");
+        hw.set_keys(Keys::default());
+        hw.set_keys(keys(&[Key::A]));
+        assert!(requested(&mut hw), "pressed again");
+    }
+
+    /// A `KEYCNT` write that finds the keys already held requests it (a choice, *verify*);
+    /// writing the same value again doesn't.
+    #[test]
+    fn a_keycnt_write_with_the_keys_held_requests() {
+        let mut hw = Hardware::default();
+        hw.set_keys(keys(&[Key::L]));
+        assert!(!requested(&mut hw), "not enabled yet");
+        let control = IRQ_ENABLE | 1 << Key::L as u16;
+        hw.write16(KEYCNT_ADDR, control, Access::NonSeq);
+        assert!(requested(&mut hw), "enabled with L held");
+        acknowledge(&mut hw);
+        hw.write16(KEYCNT_ADDR, control, Access::NonSeq);
+        assert!(!requested(&mut hw), "rewritten unchanged");
+    }
 }

@@ -512,9 +512,10 @@ impl Hardware {
         if std::mem::take(&mut self.dma_used_bus) { Access::NonSeq } else { access }
     }
 
-    /// The keys held down from now on, as the host says (between `Gba::run`s).
+    /// The keys held down from now on, as the host says (between `Gba::run`s). May request the
+    /// keypad interrupt.
     pub fn set_keys(&mut self, keys: Keys) {
-        self.keypad.set_pressed(keys);
+        self.keypad.set_pressed(keys, &mut self.interrupts);
     }
 
     /// Whether the CPU is halted. `IME` and the CPSR's I bit don't matter: a request
