@@ -45,19 +45,41 @@ pub struct Gba {
 
 impl Gba {
     /// A console with `rom` inserted, started without a BIOS: as if the BIOS had just jumped to
-    /// the cartridge.
+    /// the cartridge. The BIOS area is zeros, so an `swi` runs nothing useful.
     pub fn new(rom: Vec<u8>) -> Gba {
-        Gba::with_hardware(rom, Hardware::default())
+        Gba::skipping_boot(rom, Hardware::default())
+    }
+
+    /// A console with `rom` inserted and `bios` as its BIOS (at most 16 KB), started as if the
+    /// BIOS had just booted it: the same start as `new`, but `swi` runs the BIOS's code. See
+    /// `design/bios.md`.
+    pub fn with_bios(rom: Vec<u8>, bios: &[u8]) -> Gba {
+        let mut hardware = Hardware::default();
+        hardware.load_bios(bios);
+        Gba::skipping_boot(rom, hardware)
+    }
+
+    /// A console with `rom` inserted and `bios` as its BIOS, at power-on: the CPU starts at the
+    /// reset vector, and the BIOS boots the cartridge itself (its boot screen, then a jump to
+    /// `0x0800_0000`).
+    pub fn boot(rom: Vec<u8>, bios: &[u8]) -> Gba {
+        let mut hardware = Hardware::default();
+        hardware.load_bios(bios);
+        hardware.load_rom(rom);
+        let mut cpu = CPU::default();
+        cpu.reset(&mut hardware);
+        Gba { cpu, hardware, breakpoints: BTreeSet::new() }
     }
 
     /// `new`, with the hardware's timers and PPU filling the scheduler as `timing` says: for
     /// checking the two modes against each other on whole programs.
     #[cfg(test)]
     pub(crate) fn with_timing(rom: Vec<u8>, timing: crate::hardware::Timing) -> Gba {
-        Gba::with_hardware(rom, Hardware::new(timing))
+        Gba::skipping_boot(rom, Hardware::new(timing))
     }
 
-    fn with_hardware(rom: Vec<u8>, mut hardware: Hardware) -> Gba {
+    /// `rom` in `hardware`, both started as the BIOS leaves them when it jumps to the cartridge.
+    fn skipping_boot(rom: Vec<u8>, mut hardware: Hardware) -> Gba {
         hardware.load_rom(rom);
         let mut cpu = CPU::default();
         hardware.skip_bios();
@@ -264,6 +286,8 @@ impl Gba {
     }
 }
 
+#[cfg(test)]
+mod bios_tests;
 #[cfg(test)]
 mod rom_tests;
 #[cfg(test)]

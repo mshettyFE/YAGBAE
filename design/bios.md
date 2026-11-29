@@ -1,0 +1,92 @@
+# BIOS
+
+Running real BIOS code instead of a zeroed BIOS area: the boot, and the `SWI` calls games
+make (`VBlankIntrWait`, `IntrWait`, `Div`, `CpuSet`, decompression, ...).
+
+## Which BIOS
+
+Nintendo's BIOS is copyrighted: it can't be shipped, and downloading one is infringement.
+Dumping it from a console you own is legal in many places, but not everywhere. So nothing here
+depends on it:
+
+- **The test BIOS** is the [Cult-of-GBA BIOS](https://github.com/Cult-of-GBA/BIOS), an
+  open-source replacement "written completely in ARM assembly from scratch", MIT licensed, by
+  DenSinH and fleroviux (NanoBoyAdvance), with contributors from other emulators. Vendored in
+  `gba-core/tests/bios/` (binary, licence, README with the commit, checksum and build command).
+- **Any BIOS image** can be loaded (`Gba::with_bios`, `Gba::boot`): a user's own dump, or the
+  open-source one. The emulator ships none.
+- **HLE** (implementing the calls in the emulator) is a possible later fallback for running with
+  no image at all. Not planned: the real code gets timing, registers and the BIOS latch right
+  for free.
+
+The Cult-of-GBA BIOS's authors: "high accuracy is a non-goal. But we aim to make it compatible
+with most commercial games." So tests use it for **behaviour** (the boot reaches the
+cartridge, an `SWI` does what it says), never to pin values specific to Nintendo's BIOS (cycle
+counts, registers left behind, the BIOS read latch). Known gaps (its README): some sound calls;
+BIOS-memory reads not handled in every call.
+
+## Starting a console
+
+| Constructor | BIOS area | Starts at |
+|---|---|---|
+| `Gba::new(rom)` | zeros | the cartridge, as the BIOS leaves things (`skip_bios`) |
+| `Gba::with_bios(rom, bios)` | `bios` | the cartridge, as the BIOS leaves things (`skip_bios`); `swi` runs the BIOS |
+| `Gba::boot(rom, bios)` | `bios` | the reset vector (`0x0000_0000`, SVC mode, IRQs off): the BIOS boots the cartridge itself |
+
+`with_bios` is the everyday one: real `SWI`s, no boot screen to wait through. `boot` runs the
+whole power-on sequence (about a second, 63 frames with this BIOS), mostly for checking
+`skip_bios`.
+
+## `skip_bios`, checked against a real boot
+
+`skip_bios` claims to leave the machine as the BIOS does when it jumps to the cartridge. The
+boot equivalence test (`gba/bios_tests.rs`) checks that claim: boot with the BIOS to the
+cartridge's first instruction, start another console with `with_bios`, and compare everything.
+
+Running it the first time found two things `skip_bios` didn't do, now fixed:
+
+- **LR is `0x0800_0000`**: the BIOS jumps to the cartridge with `mov lr, #0x08000000; bx lr`.
+- **IO registers left non-zero** (`BIOS_BOOT_IO` in `hardware.rs`): `DISPCNT = 0x0080` (forced
+  blank), backgrounds 2 and 3's affine `PA` / `PD = 0x0100` (1.0), `SOUNDCNT_H = 0x880E`,
+  `SOUNDBIAS = 0x0200`, `RCNT = 0x8000`. This BIOS's own comment lists them as what the
+  official BIOS leaves ("testing on my emulators gave the following non-zero values"),
+  *verify* against Nintendo's.
+
+What now matches exactly: the CPU (all registers, every bank and SPSR, CPSR, pipeline),
+EWRAM, IWRAM, palette, VRAM, interrupts, timers, and the IO block apart from:
+
+| IO | Why it differs |
+|---|---|
+| `DISPSTAT`, `VCOUNT` | the line the boot ended on (time differs; `skip_bios` starts at line 0) |
+| `SOUND3CNT_L` (`0x070`) | this BIOS's `RegisterRamReset` writes `0x70`; not on its own list of the official values |
+| `JOYCNT` (`0x140`) | `RegisterRamReset` writes 7 to acknowledge its flags; the register isn't implemented, and plain storage keeps the 7 (hardware would read 0) |
+| `POSTFLG` (`0x300`) | this BIOS never sets it; Nintendo's sets it to 1 (GBATEK), which `skip_bios` follows |
+
+And **OAM**, because of a bug in this BIOS: its `RegisterRamReset` never clears OAM, the
+highest of the flags it loops over. The loop is `lsrs r3, #1; beq return; bcc loop`: shifting
+the last flag out leaves r3 at 0, so `beq` returns before `bcc` acts on the flag. The boot
+screen's sprites stay in OAM. Reproduced in mGBA 0.10.5 (2026-11-28): booted with this BIOS and
+stopped at `0x0800_0000` (through its GDB stub), it leaves the same 23 non-zero OAM words, value
+for value, and `POSTFLG` 0 too. So it's the BIOS, not emulation. (Worth reporting upstream.)
+
+The test asserts exactly these differences: a new one fails it, and so does a listed one that
+goes away (the OAM check fails if the bug is fixed, as a reminder to update it).
+
+Also not compared, and different: time (`cycles`), the PPU's position, and the BIOS read latch
+(`skip_bios` sets the official BIOS's value; this BIOS leaves its own).
+
+## Tests
+
+- The boot equivalence check, above.
+- The boot takes 30–120 frames (63 now), through the BIOS's `swi_Halt` VBlank waits: `HALTCNT`
+  with `IME` off, the halt wake path, for real.
+- `with_bios`: `swi 6` (`Div`) returns 14 r 2 for 100 / 7; `swi 2` (`Halt`) returns only after
+  an enabled timer interrupt.
+- `thumb.gba` passes after a real boot.
+
+## Not yet
+
+- HLE.
+- The BIOS read latch after a real boot (`BusLatches`): checked against Nintendo's value only
+  by `skip_bios`; this BIOS's differs by design.
+- `JOYCNT` / serial: plain storage (so the acknowledge write above sticks).

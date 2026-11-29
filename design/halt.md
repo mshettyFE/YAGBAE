@@ -94,9 +94,10 @@ event, and `run` still stops at each frame's end.
 
 - **Stop** behaves like Halt for now: it should also pause the PPU, sound and timers, and wake
   only on keypad (or Game Pak / serial) interrupts, none of which exist yet. With the keypad.
-- **BIOS calls.** Most games halt through the BIOS (`VBlankIntrWait`, `IntrWait`, `Halt`), and
-  without a BIOS image (`skip_bios`) an `swi` lands on zeros. So this mostly helps code writing
-  `HALTCNT` directly (test ROMs, homebrew) until there's a real BIOS or BIOS HLE.
+- **BIOS calls.** Most games halt through the BIOS (`VBlankIntrWait`, `IntrWait`, `Halt`).
+  With a BIOS loaded (`Gba::with_bios`, `bios.md`) those run the BIOS's code, which halts
+  through `HALTCNT`; tested with the open-source BIOS's `swi 2`. With `Gba::new` (no BIOS) an
+  `swi` still lands on zeros.
 - `0x0400_0410`: the BIOS writes 0FFh there; purpose unknown (GBATEK: "probably just another bug
   in the BIOS"). Plain storage.
 

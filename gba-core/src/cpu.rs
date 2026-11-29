@@ -70,12 +70,14 @@ impl CPU {
 
     /// Start as if the BIOS had just run and jumped to the cartridge, for running without a BIOS
     /// image: System mode, ARM state, IRQ and FIQ enabled; the BIOS's stack pointers
-    /// (`BIOS_STACKS`); the pipeline filled from `CARTRIDGE_ENTRY`.
+    /// (`BIOS_STACKS`); LR the entry point (the BIOS jumps there with `bx lr`); the pipeline
+    /// filled from `CARTRIDGE_ENTRY`.
     pub fn skip_bios<B: Bus>(&mut self, bus: &mut B) {
         self.registers = RegisterFile::default();
         for (mode, sp) in BIOS_STACKS {
             self.registers.write(Reg::SP, mode, sp);
         }
+        self.registers.write(Reg::LR, Mode::System, CARTRIDGE_ENTRY);
         self.registers.set_cpsr(Mode::System.bits()); // only the mode bits: I and F clear, ARM state
         self.set_pc(CARTRIDGE_ENTRY);
         self.flush_pipeline(bus);

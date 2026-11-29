@@ -170,4 +170,4 @@ Per piece, listed in the order of work below.
 - Halt (`HALTCNT`): done, see `halt.md`. Stop mode behaves like Halt until the keypad exists.
 - Timers, sound, keypad, serial: each should be "add an `Event` variant, a register
   range in the dispatch table, and an `Irq` variant".
-- BIOS: real BIOS loading and HLE come after skip-BIOS works.
+- BIOS: a real BIOS image loads (`Gba::with_bios`, `Gba::boot`; the open-source Cult-of-GBA BIOS for tests), and `skip_bios` is checked against its boot. See `bios.md`. HLE: not planned for now.

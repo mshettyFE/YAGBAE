@@ -45,6 +45,23 @@ const OAM_SIZE: u32 = KB;
 const MAX_ROM_SIZE: u32 = 32 * MB;
 const SAVE_SIZE: u32 = 64 * KB;
 
+/// The IO registers the BIOS's boot leaves non-zero when it jumps to the cartridge, as
+/// `(offset, value)`: `DISPCNT` forced blank; backgrounds 2 and 3's affine `PA` / `PD` at 1.0;
+/// `SOUNDCNT_H`, `SOUNDBIAS`; `RCNT` (serial in general-purpose mode). The list the Cult-of-GBA
+/// BIOS copies from the official one ("setup IO registers in the same way the official BIOS
+/// does"); the boot equivalence test (`gba/bios_tests.rs`) checks it against that BIOS's real
+/// boot. *verify* against Nintendo's BIOS.
+const BIOS_BOOT_IO: [(u32, u16); 8] = [
+    (0x000, 0x0080),
+    (0x020, 0x0100),
+    (0x026, 0x0100),
+    (0x030, 0x0100),
+    (0x036, 0x0100),
+    (0x082, 0x880E),
+    (0x088, 0x0200),
+    (0x134, 0x8000),
+];
+
 /// VRAM offsets at or past this are object (sprite) tiles, where byte writes are ignored.
 /// TODO: in bitmap modes (DISPCNT mode 3-5) the background area extends to 0x14000.
 const VRAM_OBJ_START: u32 = 0x1_0000;
@@ -197,10 +214,15 @@ impl Hardware {
         }
     }
 
-    /// Start as the BIOS leaves things when it jumps to the cartridge (with `CPU::skip_bios`).
+    /// Start as the BIOS leaves things when it jumps to the cartridge (with `CPU::skip_bios`):
+    /// the BIOS latch, `POSTFLG`, and the IO registers its boot leaves non-zero
+    /// (`BIOS_BOOT_IO`). Memory is all zeros, as the BIOS's last `RegisterRamReset` leaves it.
     pub fn skip_bios(&mut self) {
         self.latches.skip_bios();
         self.system_control.skip_bios();
+        for (offset, value) in BIOS_BOOT_IO {
+            self.io_write::<u16>(offset, value);
+        }
     }
 
     /// Write `data` at `addr` without the side effects of a bus access: no cycles charged, no
