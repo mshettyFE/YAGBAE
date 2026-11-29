@@ -412,8 +412,9 @@ impl Hardware {
         self.interrupts.irq_line()
     }
 
-    /// Hand every due event to the device that owns it, one at a time (a handler can schedule
-    /// an event that's already due). Runs at the sync points: after each CPU instruction or DMA
+    /// Hand every due event to the device that owns it, one at a time.
+    /// A handler can schedule an event that's already due.
+    /// Runs at the sync points: after each CPU instruction or DMA
     /// unit, and before any IO access. See `design/scheduler.md`.
     pub fn run_due_events(&mut self) {
         while let Some((at, event)) = self.scheduler.pop_due() {
@@ -422,10 +423,14 @@ impl Hardware {
             }
             // Split the borrows: the producer, the consumers it may signal, and the queue.
             let Hardware { ppu, timers, interrupts, dma, scheduler, timing, .. } = self;
-            let mut signals = Signals { interrupts, dma };
+            let mut signals = Signals::new(interrupts, dma);
             match event {
                 Event::Ppu(event) => dispatch(ppu, event, at, &mut signals, scheduler, *timing),
                 Event::Timer(event) => dispatch(timers, event, at, &mut signals, scheduler, *timing),
+            }
+            // Events due at the same time, so this loop pops it next.
+            if let Some(follow_up) = signals.take_follow_up() {
+                scheduler.push(follow_up, at);
             }
         }
     }

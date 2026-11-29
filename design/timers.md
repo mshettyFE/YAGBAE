@@ -119,9 +119,11 @@ impl Clocked for Timers { ... }
 - `TimerEvent::Overflow(n)` for non-cascaded running timers, scheduled at
   `since + (0x10000 - base) << shift`.
 - `on_event(Overflow(n))` (both modes): request `Timer n` if bit 6; then the cascade: the next
-  timer, if it's running and counting up, increments, and if that overflows too it reloads,
-  requests its IRQ and passes it on, up the chain, within the same handler. (Later: tell the
-  sound FIFOs.)
+  timer, if it's running and counting up, increments, and if that overflows too it reloads
+  and its own `Overflow(n + 1)` follows as an event due now (`Signals::follow_up`), handled
+  right after at the same sync point: its IRQ, and on up the chain. So every overflow is an
+  event in the timeline. `schedule_next` does nothing for a count-up timer's overflow.
+  (Later: tell the sound FIFOs.)
 - `schedule_next(Overflow(n), at)` (scheduling mode): the counter is the reload from `at`:
   `base = reload`, `since = at`, then schedule the next overflow from there. From the due time,
   so a late sync never drifts.
@@ -218,10 +220,9 @@ bus):
    polling side; closed-form and equivalence tests. **Done.** Every `CNT_H` write reschedules
    (the IRQ bit alone just schedules the same time again); rebasing on a prescaler change is
    still step 5.
-4. Cascade. Tests. **Done.** Count-up overflows happen inside the lower timer's handler, so
-   they're not events of their own: the timeline shows the bottom timer's overflows only (their
-   effects, IRQs and counters, are visible). If debugging wants them, `on_event` could record
-   them through `Signals` later.
+4. Cascade. Tests. **Done.** Count-up overflows were first handled inline, inside the lower
+   timer's handler, so the timeline missed them; now each is a follow-up event (above), at the
+   time of the overflow that caused it, recorded right after it.
 5. Writes while running: rebasing on prescaler / count-up changes, `CNT_L` mid-period; the
    random-IO equivalence test. **Done.** Rebasing resets polling's partial prescaler count too
    (scheduling loses it by restarting `since`), so the modes agree; only the random-write

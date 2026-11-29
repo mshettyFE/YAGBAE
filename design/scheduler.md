@@ -57,7 +57,9 @@ struct Scheduler {
 - **Handlers vs producers.** A timed device (a `Clocked` implementor, see "Producers and
   consumers" below) splits into:
     - `on_event(event)`: the effects (set a flag, request an IRQ, trigger DMA). Shared by
-      both modes. Never schedules anything itself.
+      both modes. Never schedules anything itself; it may only ask for a follow-up event
+      due now (`Signals::follow_up`, e.g. a count-up timer's overflow), an effect rather
+      than a prediction, so both modes still run it identically.
     - `schedule_next(event, at)`: scheduling-mode producer, called after the handler;
       predicts the following events. Register writes that change timing (a timer's
       `CNT_H`: start, stop, prescaler) replace the pending event too (`timers.md`).
@@ -170,7 +172,8 @@ What the shape enforces:
 
 - **Every producer has both modes**: `schedule_next` can't ship without `poll`, so no device
   silently escapes the equivalence test.
-- **Handlers can't schedule**: `on_event` gets `Signals` (the consumers), not the scheduler.
+- **Handlers can't predict**: `on_event` gets `Signals` (the consumers, and one follow-up
+  event due now), not the scheduler.
 - **The polling harness is generic**: "for every producer, `poll`".
 
 Decisions in it:

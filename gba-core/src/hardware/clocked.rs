@@ -6,9 +6,11 @@
 //! The trait's shape enforces the scheduler's rules:
 //! - Both filling modes exist for every producer: `schedule_next` (scheduling, the real mode)
 //!   and `poll` (polling, the reference it's checked against).
-//! - Handlers can't schedule: `on_event` gets the consumers it may signal, not the scheduler. If
+//! - Handlers can't predict: `on_event` gets the consumers it may signal, not the scheduler. If
 //!   a handler scheduled its own next occurrence, polling mode would run that prediction too,
-//!   and the equivalence test would compare the prediction with itself.
+//!   and the equivalence test would compare the prediction with itself. The one thing a
+//!   handler may queue is a follow-up due *now* (`Signals::follow_up`): an effect of this
+//!   event, the same in both modes, not a guess about the future.
 
 use super::dma::Dma;
 use super::interrupts::Interrupts;
@@ -22,8 +24,8 @@ pub trait Clocked {
     /// Power-on, scheduling mode: seed the first events.
     fn start(&mut self, scheduler: &mut Scheduler);
 
-    /// The effects of `event` (set flags, request interrupts, trigger DMA). Shared by both
-    /// modes. No scheduler access.
+    /// The effects of `event` (set flags, request interrupts, trigger DMA, a follow-up event).
+    /// Shared by both modes. No scheduler access.
     fn on_event(&mut self, event: Self::Event, signals: &mut Signals);
 
     /// Scheduling mode, after `event` (due at `at`) has been handled: schedule what follows,
@@ -37,13 +39,33 @@ pub trait Clocked {
     fn poll(&mut self, scheduler: &mut Scheduler);
 }
 
-/// What an event handler may signal: the consumers. `Hardware` builds it by splitting borrows
-/// of its own fields.
+/// What an event handler may signal: the consumers, and one follow-up event. `Hardware` builds
+/// it by splitting borrows of its own fields.
 pub struct Signals<'a> {
     pub interrupts: &'a mut Interrupts,
     /// For the VBlank / HBlank start triggers.
     pub dma: &'a mut Dma,
     // Later: sound FIFOs.
+    /// See `follow_up`. Taken by `Hardware` after the handler returns.
+    follow_up: Option<Event>,
+}
+
+impl<'a> Signals<'a> {
+    pub fn new(interrupts: &'a mut Interrupts, dma: &'a mut Dma) -> Signals<'a> {
+        Signals { interrupts, dma, follow_up: None }
+    }
+
+    /// Queue `event` due at the same time as the event being handled. One per handler to prevent
+    /// infinite recursion.
+    pub fn follow_up(&mut self, event: Event) {
+        debug_assert!(self.follow_up.is_none(), "one follow-up per handler: {:?} then {event:?}", self.follow_up);
+        self.follow_up = Some(event);
+    }
+
+    /// The follow-up the handler asked for, if any.
+    pub fn take_follow_up(&mut self) -> Option<Event> {
+        self.follow_up.take()
+    }
 }
 
 /// How producers fill the scheduler's queue. Chosen by `Hardware` at construction.

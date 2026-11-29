@@ -248,33 +248,39 @@ impl Clocked for Timers {
     /// Power-on: every timer is stopped, so there's nothing to predict.
     fn start(&mut self, _scheduler: &mut Scheduler) {}
 
-    /// The overflow's effects: the IRQ, if enabled, and the cascade. 
-    /// (Count-up timers have no events of their own: their
-    /// overflows only ever happen inside the one below's.)
+    /// What happens when timer `n` overflows:
+    /// 1. If its IRQ is enabled, request it.
+    /// 2. If the timer above is started and counting up, that timer counts one.
+    /// 3. If that count makes the timer above overflow too, it reloads, and its overflow is
+    ///    queued as a follow-up event (`Signals::follow_up`), handled right after this one.
+    ///
+    /// The follow-up runs these same steps for the timer above, so an overflow climbs the
+    /// chain one timer per event, and every overflow shows up in the timeline.
     fn on_event(&mut self, event: TimerEvent, signals: &mut Signals) {
-        let TimerEvent::Overflow(mut n) = event;
-        // loop catches the cases of multiple timerss cascading into each other
-        loop {
-            if IRQ_ON_OVERFLOW.flag(self.timers[n].control) {
-                signals.interrupts.request(OVERFLOW_INTERRUPTS[n]);
-            }
-            let above = n + 1;
-            // bounds the loop b/c only 4 timers
-            let Some(timer) = self.timers.get_mut(above) else { return };
-            if !(START.flag(timer.control) && counts_up(above, timer)) {
-                return;
-            }
-            if timer.base < u16::MAX {
-                timer.base += 1;
-                return;
-            }
+        let TimerEvent::Overflow(n) = event;
+        if IRQ_ON_OVERFLOW.flag(self.timers[n].control) {
+            signals.interrupts.request(OVERFLOW_INTERRUPTS[n]);
+        }
+        let above = n + 1;
+        let Some(timer) = self.timers.get_mut(above) else { return }; // timer 3: none above
+        if !(START.flag(timer.control) && counts_up(above, timer)) {
+            return;
+        }
+        if timer.base < u16::MAX {
+            timer.base += 1;
+        } else {
             timer.base = timer.reload;
-            n = above;
+            signals.follow_up(TimerEvent::Overflow(above).into());
         }
     }
 
+    /// A count-up timer's overflow predicts nothing: it was reloaded by the handler below, and
+    /// its next overflow comes from the timer below, not from time.
     fn schedule_next(&mut self, event: TimerEvent, at: u64, scheduler: &mut Scheduler) {
         let TimerEvent::Overflow(n) = event;
+        if !counts_cycles(n, &self.timers[n]) {
+            return;
+        }
         let timer = &mut self.timers[n];
         timer.base = timer.reload;
         timer.since = at;

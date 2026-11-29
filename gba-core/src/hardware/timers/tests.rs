@@ -366,10 +366,13 @@ mod cascade {
 
     /// A chain up to timer 3: timer 0 overflows every cycle; timers 1–3 count up with a reload
     /// of 0xFFFE, so each overflows on every second overflow below. At cycle 7 all three are at
-    /// 0xFFFF, so timer 0's overflow at 8 carries all the way up in one handler: all three
-    /// reload, and timer 3's IRQ arrives. Timer 0's overflows are the only events.
+    /// 0xFFFF, so timer 0's overflow at 8 carries all the way up: all three reload, and timer
+    /// 3's IRQ arrives. Each count-up overflow is an event of its own, at the time of the one
+    /// that caused it, recorded right after it.
     #[test]
     fn overflows_carry_up_a_chain() {
+        use crate::state::Event;
+        use crate::trace::TimelineKind;
         for timing in MODES {
             let mut hw = traced(timing);
             start(&mut hw, 0, 0xFFFF, 0);
@@ -382,8 +385,11 @@ mod cascade {
             sync_at(&mut hw, 8);
             assert_eq!([1, 2, 3].map(|n| counter(&hw, n)), [0xFFFE; 3], "{timing:?}: all reloaded");
             assert_eq!(hw.interrupt_state().requested, Interrupt::Timer3.bit(), "{timing:?}");
-            assert_eq!(overflows(&hw, 0).len(), 8, "{timing:?}");
-            assert!((1..TIMERS).all(|n| overflows(&hw, n).is_empty()), "{timing:?}: no events above");
+            let every: Vec<Vec<u64>> = (0..TIMERS).map(|n| overflows(&hw, n)).collect();
+            assert_eq!(every, [(1..=8).collect(), vec![2, 4, 6, 8], vec![4, 8], vec![8]], "{timing:?}");
+            let at_8: Vec<TimelineKind> = hw.timeline().iter().filter(|e| e.time == 8).map(|e| e.kind).collect();
+            let chain: Vec<TimelineKind> = (0..TIMERS).map(|n| TimelineKind::Event(Event::Timer(TimerEvent::Overflow(n)))).collect();
+            assert_eq!(at_8, chain, "{timing:?}: in the order they carried");
         }
     }
 
