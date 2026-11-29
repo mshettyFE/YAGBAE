@@ -7,8 +7,11 @@
 //! PPU's state); 3–5 interrupt enables for those three; 8–15 the line to match (LYC).
 //! `VCOUNT` (read-only) is the current line.
 //!
-//! Values from GBATEK ("LCD I/O Display Status"). TODO: `DISPCNT` (plain IO storage until
-//! rendering needs it), and rendering.
+//! Every LCD register is stored by `registers` (`DISPSTAT`'s writable bits included): reads and
+//! writes only, nothing drawn yet. This file adds what comes from the timing: `DISPSTAT`'s
+//! flags and `VCOUNT`.
+//!
+//! Values from GBATEK ("LCD I/O Display Status"). TODO: rendering.
 
 use super::clocked::{Clocked, Signals};
 use super::dma::StartTiming;
@@ -17,6 +20,10 @@ use super::io::ByteMask;
 use super::scheduler::Scheduler;
 use crate::field::Field;
 use crate::state::PpuState;
+use registers::LcdRegisters;
+
+mod registers;
+pub use registers::{LCD_FIRST, LCD_LAST};
 
 /// IO offsets of the PPU's registers.
 pub const DISPSTAT: u32 = 0x004;
@@ -56,13 +63,12 @@ pub struct Ppu {
     vcount: u16,
     hblank: bool,
     vblank: bool,
-    /// `DISPSTAT`'s writable bits: the interrupt enables and LYC. The flags come from the state
-    /// above.
-    dispstat_control: u16,
     /// Set on entering VBlank; taken by the frame loop.
     frame_done: bool,
     /// Polling mode only: the dot within the line, counted cycle by cycle.
     dot: u32,
+    /// The LCD registers as written, `DISPSTAT`'s enables and LYC included.
+    lcd: LcdRegisters,
 }
 
 impl Ppu {
@@ -80,7 +86,7 @@ impl Ppu {
 
     /// Whether the current line is the one `DISPSTAT` asks to match.
     pub fn vcount_matches(&self) -> bool {
-        self.vcount == LYC.get(self.dispstat_control)
+        self.vcount == LYC.get(self.dispstat_control())
     }
 
     /// The PPU's timing and `DISPSTAT`, for snapshots.
@@ -93,36 +99,39 @@ impl Ppu {
             vblank_irq: self.irq_enabled(VBLANK_IRQ),
             hblank_irq: self.irq_enabled(HBLANK_IRQ),
             vcount_irq: self.irq_enabled(VCOUNT_IRQ),
-            match_line: LYC.get(self.dispstat_control),
+            match_line: LYC.get(self.dispstat_control()),
             line_matches: self.vcount_matches(),
         }
     }
 
-    /// Read the register at IO `offset` (`DISPSTAT` or `VCOUNT`).
+    /// Read the LCD register at IO `offset`.
     pub fn read(&self, offset: u32) -> u16 {
         match offset {
             DISPSTAT => {
-                self.dispstat_control
+                self.lcd.read(DISPSTAT)
                     | VBLANK_FLAG.put_flag(self.vblank)
                     | HBLANK_FLAG.put_flag(self.hblank)
                     | VCOUNT_FLAG.put_flag(self.vcount_matches())
             }
             VCOUNT => self.vcount,
-            _ => unreachable!("no PPU register at IO offset {offset:#x}"),
+            _ => self.lcd.read(offset),
         }
     }
 
-    /// Write the register at IO `offset`. The flags and `VCOUNT` are read-only.
-    pub fn write(&mut self, offset: u32, value: u16, mask: ByteMask) {
-        match offset {
-            DISPSTAT => self.dispstat_control = mask.merge_writable(self.dispstat_control, value, DISPSTAT_WRITABLE),
-            VCOUNT => {}
-            _ => unreachable!("no PPU register at IO offset {offset:#x}"),
-        }
+    /// Write the LCD register at IO `offset`. `DISPSTAT`'s flags and `VCOUNT` are read-only
+    /// (`registers`' layout says so). `from_bios`: the CPU is running BIOS code (see
+    /// `registers`, `DISPCNT`).
+    pub fn write(&mut self, offset: u32, value: u16, mask: ByteMask, from_bios: bool) {
+        self.lcd.write(offset, value, mask, from_bios);
+    }
+
+    /// `DISPSTAT`'s writable bits, as stored: the interrupt enables and LYC.
+    fn dispstat_control(&self) -> u16 {
+        self.lcd.stored(DISPSTAT)
     }
 
     fn irq_enabled(&self, irq: Field<u16>) -> bool {
-        irq.flag(self.dispstat_control)
+        irq.flag(self.dispstat_control())
     }
 
     /// Whether a frame has finished (VBlank started) since the last call.

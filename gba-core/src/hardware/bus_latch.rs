@@ -63,6 +63,12 @@ impl BusLatches {
         BusLatches { open_bus, in_bios, bios: if in_bios { word() } else { self.bios } }
     }
 
+    /// Whether the CPU is running BIOS code (its latest fetch was from the BIOS): what the
+    /// BIOS read protection checks, and what lets a write change `DISPCNT`'s CGB bit.
+    pub fn in_bios(&self) -> bool {
+        self.in_bios
+    }
+
     /// What a read of unmapped memory at `addr` returns.
     pub fn open_bus<T: Width>(&self, addr: u32) -> T {
         lane(self.open_bus, addr)

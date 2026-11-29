@@ -13,7 +13,7 @@
 use super::dma::{DMA_FIRST, DMA_LAST};
 use super::interrupts::{IE, IF, IME};
 use super::keypad::{KEYCNT, KEYINPUT};
-use super::ppu::{DISPSTAT, VCOUNT};
+use super::ppu::{LCD_FIRST, LCD_LAST};
 use super::system_control::SYSTEM_CONTROL;
 use super::timers::{TIMERS_FIRST, TIMERS_LAST};
 use super::waitstates::WAITCNT;
@@ -67,7 +67,7 @@ enum Owner {
 /// yet (it's then plain storage in `io_fallback`).
 fn owner(offset: u32) -> Option<Owner> {
     match offset {
-        DISPSTAT | VCOUNT => Some(Owner::Ppu),
+        LCD_FIRST..=LCD_LAST => Some(Owner::Ppu),
         DMA_FIRST..=DMA_LAST => Some(Owner::Dma),
         TIMERS_FIRST..=TIMERS_LAST => Some(Owner::Timers),
         SYSTEM_CONTROL => Some(Owner::SystemControl),
@@ -128,7 +128,7 @@ impl Hardware {
 
     fn io_write16(&mut self, offset: u32, value: u16, mask: ByteMask) {
         match owner(offset) {
-            Some(Owner::Ppu) => self.ppu.write(offset, value, mask),
+            Some(Owner::Ppu) => self.ppu.write(offset, value, mask, self.latches.in_bios()),
             Some(Owner::Dma) => self.dma.write(offset, value, mask),
             Some(Owner::Timers) => self.timers.write(offset, value, mask, &mut self.scheduler),
             Some(Owner::SystemControl) => self.system_control.write(value, mask),
