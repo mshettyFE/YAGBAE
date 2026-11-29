@@ -13,6 +13,7 @@
 use super::dma::{DMA_FIRST, DMA_LAST};
 use super::interrupts::{IE, IF, IME};
 use super::ppu::{DISPSTAT, VCOUNT};
+use super::timers::{TIMERS_FIRST, TIMERS_LAST};
 use super::waitstates::WAITCNT;
 use super::{Hardware, Size, Width};
 use crate::bits::{align, lane, merge_bits};
@@ -53,6 +54,7 @@ impl ByteMask {
 enum Owner {
     Ppu,
     Dma,
+    Timers,
     Interrupts,
     WaitStates,
 }
@@ -63,6 +65,7 @@ fn owner(offset: u32) -> Option<Owner> {
     match offset {
         DISPSTAT | VCOUNT => Some(Owner::Ppu),
         DMA_FIRST..=DMA_LAST => Some(Owner::Dma),
+        TIMERS_FIRST..=TIMERS_LAST => Some(Owner::Timers),
         IE | IF | IME => Some(Owner::Interrupts),
         WAITCNT => Some(Owner::WaitStates),
         _ => None,
@@ -105,6 +108,7 @@ impl Hardware {
         match owner(offset) {
             Some(Owner::Ppu) => self.ppu.read(offset),
             Some(Owner::Dma) => self.dma.read(offset),
+            Some(Owner::Timers) => self.timers.read(offset),
             Some(Owner::Interrupts) => self.interrupts.read(offset),
             Some(Owner::WaitStates) => self.wait_states.read(),
             None => {
@@ -118,6 +122,7 @@ impl Hardware {
         match owner(offset) {
             Some(Owner::Ppu) => self.ppu.write(offset, value, mask),
             Some(Owner::Dma) => self.dma.write(offset, value, mask),
+            Some(Owner::Timers) => self.timers.write(offset, value, mask),
             Some(Owner::Interrupts) => self.interrupts.write(offset, value, mask),
             Some(Owner::WaitStates) => self.wait_states.write(value, mask),
             None => {

@@ -9,6 +9,7 @@ mod io;
 mod memory_map;
 pub(crate) mod ppu;
 pub(crate) mod scheduler;
+mod timers;
 mod unpredictable;
 mod waitstates;
 
@@ -24,6 +25,7 @@ use ppu::Ppu;
 use bus_latch::BusLatches;
 use dma::{DMA_FIRST, DMA_LAST, Dma, Transfer};
 use scheduler::{Event, Scheduler};
+use timers::Timers;
 use waitstates::WaitStates;
 use crate::bits::{align, bits, lane, repeat_byte};
 
@@ -65,6 +67,8 @@ pub(crate) struct Hardware {
     ppu: Ppu,
     /// The second bus master: four DMA channels (see `dma`).
     dma: Dma,
+    /// Producer (later): the four timers (see `timers`).
+    timers: Timers,
     scheduler: Scheduler,
     /// How producers fill the scheduler
     timing: Timing,
@@ -105,6 +109,7 @@ impl Hardware {
             wait_states: WaitStates::default(),
             ppu: Ppu::default(),
             dma: Dma::default(),
+            timers: Timers::default(),
             scheduler: Scheduler::default(),
             timing,
             timeline: None,

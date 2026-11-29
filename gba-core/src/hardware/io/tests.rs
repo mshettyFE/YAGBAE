@@ -1,4 +1,4 @@
-//! IO dispatch through the real bus path: routing to `Interrupts`, `WaitStates` and `Dma`, byte /
+//! IO dispatch through the real bus path: routing to `Interrupts`, `WaitStates`, `Dma` and `Timers`, byte /
 //! halfword / word conversion, and the fallback storage.
 
 use crate::bus::Access::{NonSeq, Seq};
@@ -99,6 +99,19 @@ fn dma_registers_route_to_dma() {
         hw.write32(channel + 8, 0x0400_0010, NonSeq); // CNT_L = 0x10, CNT_H = 0x0400 (word units)
         assert_eq!(hw.read32(channel, NonSeq).value, 0, "DMA{n} SAD");
         assert_eq!(hw.read32(channel + 8, NonSeq).value, 0x0400_0000, "DMA{n} CNT_L, CNT_H");
+    }
+}
+
+/// The timer block routes to `Timers`, on every timer. Writing all 1s to `CNT_H` reads back
+/// as only the bits that exist (`0x00C7`, start included), which plain storage wouldn't do.
+#[test]
+fn timer_registers_route_to_timers() {
+    let mut hw = Hardware::default();
+    for n in 0..crate::hardware::timers::TIMERS as u32 {
+        let timer = IO + 0x100 + 4 * n;
+        let reload = 0x1000 + n;
+        hw.write32(timer, 0xFFFF_0000 | reload, NonSeq);
+        assert_eq!(hw.read32(timer, NonSeq).value, 0x00C7_0000 | reload, "timer {n}: control bits, then the counter");
     }
 }
 
