@@ -7,7 +7,7 @@
 //! Values from GBATEK ("Interrupt Control").
 
 use super::io::ByteMask;
-use crate::bits::one_positions;
+use crate::bitset::{BitSet, Member};
 use crate::state::InterruptState;
 
 /// IO offsets of the interrupt registers.
@@ -59,51 +59,17 @@ impl Interrupt {
     }
 }
 
-/// A set of interrupt sources, in `IE` / `IF`'s layout: bit n set = source n in the set. What
-/// those registers are: the enabled sources, the requested ones, and their intersection, the
-/// pending ones.
-///
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct InterruptSet(u16);
-
-impl InterruptSet {
-    /// From a raw register value.
-    pub const fn from_bits(bits: u16) -> InterruptSet {
-        InterruptSet(bits)
-    }
-
-    /// The raw register value.
-    pub const fn bits(self) -> u16 {
-        self.0
-    }
-
-    pub fn insert(&mut self, irq: Interrupt) {
-        self.0 |= irq.bit();
-    }
-
-    /// Remove every source in `other` and update your own set. 
-    /// What acknowledging (writing 1s to `IF`) does.
-    pub fn remove_all(&mut self, other: InterruptSet) {
-        self.0 &= !other.0;
-    }
-
-    pub const fn contains(self, irq: Interrupt) -> bool {
-        self.0 & irq.bit() != 0
-    }
-
-    pub const fn intersection(self, other: InterruptSet) -> InterruptSet {
-        InterruptSet(self.0 & other.0)
-    }
-
-    pub const fn is_empty(self) -> bool {
-        self.0 == 0
-    }
-
-    /// The sources in the set, in bit order. Bits with no source (14–15) are skipped.
-    pub fn iter(self) -> impl Iterator<Item = Interrupt> {
-        one_positions(self.0 as u32).filter_map(|n| Interrupt::ALL.get(n as usize).copied())
+impl Member for Interrupt {
+    const ALL: &'static [Interrupt] = &Interrupt::ALL;
+    fn position(self) -> u32 {
+        self as u32
     }
 }
+
+/// A set of interrupt sources, in `IE` / `IF`'s layout: bit n set = source n in the set. What
+/// those registers are: the enabled sources, the requested ones, and their intersection, the
+/// pending ones. Bits 14–15 have no source; a set built from a register value keeps them.
+pub type InterruptSet = BitSet<Interrupt>;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Interrupts {

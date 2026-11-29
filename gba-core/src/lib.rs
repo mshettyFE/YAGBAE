@@ -18,6 +18,7 @@ macro_rules! strict_violation {
 }
 
 mod bits;
+mod bitset;
 mod bus;
 mod field;
 mod cpu;

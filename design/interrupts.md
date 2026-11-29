@@ -55,9 +55,9 @@ impl Interrupts {
 - **`IE` and `IF` are sets** of sources (`InterruptSet`, a `u16` in the registers' layout):
   `insert` to request, `remove_all` to acknowledge, `intersection` for what's pending, `iter`
   to list sources. Built from a raw value it keeps every bit, so `IE`'s bits 14–15 (no source;
-  hardware behaviour unverified) round-trip, while `iter` / `contains` only see sources. A
-  specific type for now; a generic `BitSet<E>` when a second set-shaped register (the keypad)
-  arrives.
+  hardware behaviour unverified) round-trip, while `iter` / `contains` only see sources.
+  `InterruptSet` is `BitSet<Interrupt>` (`bitset.rs`): a generic set over any enum implementing
+  `Member` (its members in bit order), shared with the keypad's `Keys`.
 - **`pending()` and `irq_line()` are separate**: halt (later) wakes on `IE & IF` *regardless
   of `IME`*; the CPU's IRQ input also needs `IME`.
 - **Writes use the IO dispatch's byte mask** (`io_dispatch.md`):
