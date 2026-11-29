@@ -361,4 +361,25 @@ mod transfers {
         assert_eq!(addresses(&rest), [(0x0300_0002, 0x0200_0002), (0x0300_0004, 0x0200_0004)], "the two units left");
         assert_eq!(rest[0].access, Seq, "not restarted");
     }
+
+    /// Only a transfer's first unit is `first` (it pays the startup cost): a preempted channel
+    /// resuming isn't, though it's non-sequential; a repeat's next transfer is.
+    #[test]
+    fn only_a_transfers_first_unit_is_first() {
+        let (mut dma, mut interrupts) = (Dma::default(), Interrupts::default());
+        start(&mut dma, 3, 0x0300_0000, 0x0200_0000, 3, IMMEDIATE);
+        start(&mut dma, 0, 0x0300_1000, 0x0200_1000, 1, HBLANK_TIMING | REPEATS);
+        let t = dma.next().unwrap();
+        dma.done(&t, &mut interrupts);
+        let mut moved = vec![t];
+        dma.trigger(StartTiming::HBlank);
+        moved.extend(run(&mut dma, &mut interrupts));
+        dma.trigger(StartTiming::HBlank);
+        moved.extend(run(&mut dma, &mut interrupts));
+        let order: Vec<(usize, bool, Access)> = moved.iter().map(|t| (t.channel, t.first, t.access)).collect();
+        assert_eq!(
+            order,
+            [(3, true, NonSeq), (0, true, NonSeq), (3, false, NonSeq), (3, false, Seq), (0, true, NonSeq)]
+        );
+    }
 }

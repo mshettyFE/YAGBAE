@@ -157,7 +157,11 @@ impl Dma {
   like increment; addresses wrap within the channel's width (27 or 28 bits); an immediate
   channel with repeat set ends disabled. `Transfer`'s addresses are aligned to its size; the
   internal registers keep the written (possibly misaligned) bits.
-- Startup cost: charged by `Hardware` when a channel starts (first unit), as internal cycles.
+- Startup cost: charged by `Hardware` before a transfer's first unit, as internal cycles: 2,
+  or 4 when both addresses are in the cartridge (ROM or SRAM). Up front is a choice: GBATEK
+  gives only the total (*verify*). `Transfer::first` marks that unit: set by the enable and at
+  the end of a transfer (a repeat's next one), not by preemption, so a resumed channel is
+  non-sequential without paying it again.
 
 `Hardware::dma_step()`: take `dma.next()`, `read::<T>` the source, `write::<T>` the
 destination (same `access` for both), `dma.done(..)`. Generic over `T` by matching on the
@@ -209,8 +213,9 @@ The debugging interfaces each need a rule for DMA steps:
 - Game Pak DRQ (DMA3 bit 11): no cartridge uses it in practice.
 - Open bus: the last value DMA moved should become the open-bus value, by updating the latch
   CPU fetches already update (`bus.md`, "Open bus").
-- The ~2 cycles between the enabling write and the transfer (`system.md`): part of the fixed
-  startup cost once timing tests show where it belongs.
+- Where exactly the startup cycles fall (before the first unit, as now, or partly between
+  units), and whether the ~2 cycles between the enabling write and the transfer (`system.md`)
+  are the same cycles: needs hardware timing tests.
 - The starting window. GBATEK: "After changing the Enable bit from 0 to 1, wait 2 clock
   cycles before accessing any DMA related registers", and it lists "DMA lockup when stopping
   while starting ???" as unknown. Our enables and disables are instant, so enabling then
@@ -270,4 +275,4 @@ for the PPU.
    on with the count it has). The trigger is handled at the sync point after the event's
    time, so the first unit runs on the next step: up to one CPU instruction late.
 5. Debugging rules: breakpoint check, `TimelineKind::Dma`, `WatchHit` master; tests. **Done.**
-6. Timing (startup cost) and its test.
+6. Timing (startup cost) and its test. **Done.**

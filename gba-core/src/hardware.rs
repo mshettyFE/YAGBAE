@@ -434,6 +434,9 @@ impl Hardware {
             let Transfer { channel, source, destination, size, .. } = transfer;
             timeline.dma(self.scheduler.now, DmaStep { channel, source, destination, size });
         }
+        if transfer.first {
+            self.advance(dma_startup_cycles(&transfer));
+        }
         match transfer.size {
             Size::Half => self.dma_move::<u16>(&transfer),
             Size::Word => self.dma_move::<u32>(&transfer),
@@ -517,9 +520,26 @@ impl Bus for Hardware {
     }
 }
 
+/// A DMA transfer's internal cycles, charged before its first unit.
+/// GBATEK gives only the total `2N + 2(n-1)S + xI`
+fn dma_startup_cycles(transfer: &Transfer) -> u32 {
+    if in_gamepak(transfer.source) && in_gamepak(transfer.destination) { 4 } else { 2 }
+}
+
+/// Whether `addr` is in the cartridge's memory: ROM (any wait-state window) or SRAM.
+fn in_gamepak(addr: u32) -> bool {
+    match decode(addr) {
+        Some(m) => matches!(m.target, Target::Rom { .. } | Target::Save),
+        None => false, // unmapped
+    }
+}
+
 /// Whether a write at `addr` lands in the DMA registers.
 fn writes_dma_registers(addr: u32) -> bool {
-    matches!(decode(addr), Some(m) if m.target == Target::Io && (DMA_FIRST..=DMA_LAST).contains(&m.offset(addr)))
+    match decode(addr) {
+        Some(m) if m.target == Target::Io => (DMA_FIRST..=DMA_LAST).contains(&m.offset(addr)),
+        _ => false, // unmapped, or not IO
+    }
 }
 
 /// VRAM's 128 KB period holds 96 KB: the last 32 KB mirrors the 32 KB before it.

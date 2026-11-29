@@ -144,6 +144,8 @@ struct Channel {
     /// Whether the bus's last access was this channel's previous unit, so the next one is
     /// sequential. Cleared when the channel (re)starts and when another channel moves a unit.
     sequential: bool,
+    /// The next unit is a transfer's first, which pays the startup cost. 
+    starting: bool,
 }
 
 /// The interrupt each channel requests at the end of a transfer (`CNT_H` bit 14).
@@ -159,6 +161,8 @@ pub struct Transfer {
     pub destination: u32,
     pub size: Size,
     pub access: Access,
+    /// The transfer's first unit: `Hardware` charges the startup cost before it.
+    pub first: bool,
 }
 
 /// A written count as the internal count: 0 means the most the channel can do.
@@ -271,6 +275,7 @@ impl Dma {
                         channel.internal = Internal { source: channel.source, destination: channel.destination, count };
                         channel.active = channel.start_timing() == StartTiming::Immediate;
                         channel.sequential = false;
+                        channel.starting = true;
                     }
                     (true, false) => channel.active = false,
                     _ => {}
@@ -307,6 +312,7 @@ impl Dma {
             destination: align(channel.internal.destination, size),
             size,
             access: if channel.sequential { Access::Seq } else { Access::NonSeq },
+            first: channel.starting,
         })
     }
 
@@ -323,6 +329,7 @@ impl Dma {
         if !channel.active {
             return;
         }
+        channel.starting = false;
         let control = channel.control;
         let internal = &mut channel.internal;
         // Addresses wrap within the channel's width (*verify*).
@@ -340,6 +347,7 @@ impl Dma {
         // Whatever starts it next (a trigger, a new enable), the bus will have been used in
         // between, so its next unit isn't sequential.
         channel.sequential = false;
+        channel.starting = true;
         if REPEAT.flag(control) && channel.start_timing() != StartTiming::Immediate {
             channel.internal.count = initial_count(channel.count, widths);
             if DESTINATION_CONTROL.get(control) == 3 {

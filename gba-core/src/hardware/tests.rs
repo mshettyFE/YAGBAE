@@ -332,14 +332,25 @@ mod dma {
         assert_eq!(hw.peek::<u16>(DMA3 + 10), WORDS, "enable cleared at the end");
     }
 
-    /// Each unit costs its read plus its write at the regions' wait states; the first unit's
-    /// accesses are non-sequential, the rest sequential. ROM shows the difference (window 0
-    /// halfword: 5 non-sequential, 3 sequential); IWRAM is 1 either way. No startup cost yet.
+    /// GBATEK's `2N + 2(n-1)S + 2I`, unit by unit: the first unit pays the startup (2
+    /// internal cycles, charged up front) and non-sequential accesses, the rest sequential ones.
+    /// ROM shows the difference (window 0 halfword: 5 non-sequential, 3 sequential); IWRAM is 1
+    /// either way.
     #[test]
-    fn units_cost_their_accesses_first_non_sequential() {
+    fn units_cost_startup_then_non_sequential_then_sequential() {
         let mut hw = Hardware::default();
         start_dma3(&mut hw, 0x0800_0000, 0x0300_0000, 3, 0);
-        assert_eq!(run_dma(&mut hw), [5 + 1, 3 + 1, 3 + 1]);
+        assert_eq!(run_dma(&mut hw), [2 + 5 + 1, 3 + 1, 3 + 1]);
+    }
+
+    /// Both ends in the cartridge (ROM to SRAM): 4 internal cycles instead of 2.
+    #[test]
+    fn gamepak_to_gamepak_starts_with_4_internal_cycles() {
+        const SRAM: u32 = 0x0E00_0000;
+        let sram_write = Hardware::default().write16(SRAM, 0, NonSeq).cycles as u64;
+        let mut hw = Hardware::default();
+        start_dma3(&mut hw, 0x0800_0000, SRAM, 1, 0);
+        assert_eq!(run_dma(&mut hw), [4 + 5 + sram_write]);
     }
 
     /// The bus was used by DMA in between, so the CPU's next access is non-sequential even if
