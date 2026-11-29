@@ -7,7 +7,7 @@
 use std::collections::BTreeSet;
 
 use crate::cpu::CPU;
-use crate::state::{CpuState, InterruptState, Keys, PpuState, SchedulerState, TimerState, WaitState, TIMERS};
+use crate::state::{CpuState, InterruptState, KeypadState, Keys, PpuState, SchedulerState, TimerState, WaitState, TIMERS};
 use crate::profile::Profile;
 use crate::trace::{CpuStep, StepKind, TimelineCapacity, TimelineEntry};
 use crate::hardware::Hardware;
@@ -253,6 +253,11 @@ impl Gba {
     /// The four timers: counters now, and their setup.
     pub fn timer_state(&self) -> [TimerState; TIMERS] {
         self.hardware.timer_state()
+    }
+
+    /// The keypad: the keys held, `KEYINPUT` as read, and `KEYCNT` decoded.
+    pub fn keypad_state(&self) -> KeypadState {
+        self.hardware.keypad_state()
     }
 
     /// Time and the pending events.

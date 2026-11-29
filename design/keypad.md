@@ -109,9 +109,9 @@ With a keypad IRQ, Stop can stop being "Halt":
 
 - **Snapshot**: `Gba::keypad_state() -> KeypadState`: held keys, `KEYINPUT` as read, `KEYCNT`
   decoded (watched keys, IRQ enable, condition), whether the condition holds now.
-- **Timeline**: an input change could be its own entry, `TimelineKind::Input(Keys)`, so a trace
-  shows when each press arrived. Cheap (a few per second); worth it for replay debugging.
-  Optional, could come later.
+- **Timeline**: an input change is its own entry, `TimelineKind::Input(Keys)` (the keys held
+  from then on), in its own ring, so a trace shows when each press arrived. Recorded only on a
+  change (a frontend repeats the same keys every frame). See `debugging.md`, "Input entries".
 - `KEYINPUT` reads already show in the IO ring and the profile, as for any register.
 
 ## Tests
@@ -141,4 +141,5 @@ With a keypad IRQ, Stop can stop being "Halt":
    `Keypad::condition` and `change` (false to true requests); `write` and `set_pressed` take
    `&mut Interrupts`.
 4. Stop: nothing runs, `Stop::Stopped`, waking by key; tests. `halt.md` updated. **Done.**
-5. `KeypadState`; optionally `TimelineKind::Input`.
+5. `KeypadState`; optionally `TimelineKind::Input`. **Done**, both: `Gba::keypad_state()`, and
+   an `input` ring (`TimelineCapacity::input`, default 1024).

@@ -116,7 +116,7 @@ fn io_entries_print_address_and_value_at_their_size() {
 /// Each ring is sized on its own.
 #[test]
 fn capacities_are_per_ring() {
-    let mut timeline = Timeline::new(TimelineCapacity { events: 1, io: 3, steps: 2, dma: 1 });
+    let mut timeline = Timeline::new(TimelineCapacity { events: 1, io: 3, steps: 2, dma: 1, input: 1 });
     for time in 0..5 {
         timeline.event(time, LINE_END);
         timeline.io(time, io(IoDirection::Read, 0x006, Size::Half, time as u32));
@@ -149,4 +149,13 @@ fn dma_steps_print_channel_size_and_addresses() {
     assert_eq!(entry, "          64  dma3 word 0x03000000 -> 0x06000000");
     let half = TimelineEntry { seq: 0, time: 64, kind: TimelineKind::Dma(DmaStep { size: Size::Half, ..step }) }.to_string();
     assert_eq!(half, "          64  dma3 half 0x03000000 -> 0x06000000");
+}
+
+/// Input changes print the keys held from then on, in bit order, or "nothing".
+#[test]
+fn input_changes_print_the_keys_held() {
+    use crate::state::Key;
+    let entry = |held: Keys| TimelineEntry { seq: 0, time: 64, kind: TimelineKind::Input(held) }.to_string();
+    assert_eq!(entry([Key::Start, Key::A].into_iter().collect()), "          64  input held A Start");
+    assert_eq!(entry(Keys::default()), "          64  input held nothing");
 }

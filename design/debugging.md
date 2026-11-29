@@ -10,7 +10,7 @@ keeps internals from leaking out piecemeal.
 |---|---|---|
 | 1 | `run` returns why it stopped (`Stop`) | `FrameDone`, `Breakpoint(addr)`, `Watchpoint(hit)`, `StepLimit` |
 | 2 | Side-effect-free inspection (`peek` / `poke`, pure IO reads) | **done** |
-| 3 | Snapshots instead of leaked internals (`CpuState`, per-device views) | **done**: CPU, PPU, interrupts, wait states, scheduler |
+| 3 | Snapshots instead of leaked internals (`CpuState`, per-device views) | **done**: CPU, PPU, interrupts, wait states, scheduler, timers, keypad |
 | 4 | Hot-path hooks that cost nothing when unused (watchpoints) | **done**: one check per access when none are set |
 | 5 | Tracing as a runtime feature (CPU steps, events, IO accesses, one merged timeline) | **done**; ROM harness dumps it on failure |
 | 6 | All state `Clone`, later serializable (save states, rewind) | **`Clone` done**, with a fork test; serialization later |
@@ -230,6 +230,7 @@ Each part of the machine gives a snapshot: a plain value describing it now.
 | `InterruptState` | `IE`, `IF`, `IME` raw + `pending`: the sources requested *and* enabled, as `Interrupt`s in bit order |
 | `WaitState` | `WAITCNT` raw + wait states per ROM window (`RomWaits`: non-sequential, sequential) and for save memory, + the prefetch-enable bit |
 | `SchedulerState` | `now`, the pending queue as `(time, Event)`, earliest first |
+| `KeypadState` | the keys held (`Keys`), `KEYINPUT` as read, `KEYCNT` raw + decoded (watched keys, IRQ enable, AND / OR as `all_watched`), whether the condition holds now |
 
 Each device's conversion is a `state()` next to it (`Ppu::state`, `Interrupts::state`, ...),
 reached through `Hardware` to `Gba::{ppu,interrupt,wait,scheduler}_state()`. The value types inside them are the emulator's own (see "Shared value types" above).
@@ -325,6 +326,15 @@ step that took an IRQ ends `IRQ taken instead`).
 About 24 bytes each: 64K instructions is ~1.5 MB. Registers are **not** recorded per
 instruction (64+ bytes each); the path answers "how did it get here", and single-stepping
 with `CpuState` diffs answers "what did this change".
+
+### Input entries
+
+A fifth ring, `input`: each change in the keys held, as `TimelineKind::Input(Keys)` (the keys
+held from then on). Recorded by `Hardware::set_keys` **only when the keys change**: a frontend
+sets them every frame, and repeats would fill the ring and bury the presses. A few per second
+at most, so 1024 entries by default is minutes of play. They mark when each press arrived
+relative to the program's `KEYINPUT` reads and the keypad IRQ, which is what replay debugging
+needs. Text form: `          64  input held A Start` (or `nothing`).
 
 ### Behavior
 

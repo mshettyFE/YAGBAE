@@ -578,7 +578,7 @@ mod dma {
             TimelineKind::Cpu(step) => Some(format!("cpu {:#x}", step.address)),
             TimelineKind::Io(access) => Some(format!("io {:#x}", access.offset)),
             TimelineKind::Dma(DmaStep { channel, source, destination, .. }) => Some(format!("dma{channel} {source:#x} -> {destination:#x}")),
-            TimelineKind::Event(_) => None,
+            TimelineKind::Event(_) | TimelineKind::Input(_) => None,
         }).collect();
         let cpu = |offset: u32| format!("cpu {:#x}", CARTRIDGE_ENTRY + offset);
         let unit = |n: u32| format!("dma3 {:#x} -> {:#x}", IWRAM + 2 * n, COPY + 2 * n);
@@ -805,6 +805,30 @@ mod keypad {
         gba.set_keys([Key::Up, Key::B].into_iter().collect::<Keys>());
         gba.run(3);
         assert_eq!(gba.cpu_state().registers[1], 0x03FF & !(1 << 6 | 1 << 1));
+    }
+
+    /// The timeline records each change in the keys held, in order with what else happened,
+    /// and nothing when the same keys are set again (as a frontend does every frame).
+    #[test]
+    fn the_timeline_records_input_changes() {
+        use crate::trace::{TimelineCapacity, TimelineKind};
+        let mut gba = Gba::new(rom(&[B_SELF]));
+        gba.enable_timeline(TimelineCapacity::all(10_000));
+        let a: Keys = [Key::A].into_iter().collect();
+        gba.set_keys(a);
+        let pressed_at = gba.cycles();
+        gba.run(10);
+        gba.set_keys(a);
+        gba.run(10);
+        gba.set_keys(Keys::default());
+        let inputs: Vec<(u64, Keys)> = gba.timeline().iter().filter_map(|entry| match entry.kind {
+            TimelineKind::Input(held) => Some((entry.time, held)),
+            _ => None,
+        }).collect();
+        assert_eq!(inputs, [(pressed_at, a), (gba.cycles(), Keys::default())]);
+        let timeline = gba.timeline();
+        assert!(matches!(timeline.first().map(|e| e.kind), Some(TimelineKind::Input(_))), "first: pressed before any step");
+        assert!(matches!(timeline.last().map(|e| e.kind), Some(TimelineKind::Input(_))), "last: released after them");
     }
 
     /// A program halted with the keypad IRQ enabled for Start stays halted when A is pressed,

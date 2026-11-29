@@ -11,6 +11,7 @@ use super::interrupts::{Interrupt, Interrupts};
 use super::io::ByteMask;
 use crate::bitset::{BitSet, Member};
 use crate::field::Field;
+use crate::state::KeypadState;
 
 /// IO offsets of the keypad registers.
 pub const KEYINPUT: u32 = 0x130;
@@ -89,6 +90,24 @@ impl Keypad {
     /// The keys held down from now on (the host's input). Bits that aren't keys are dropped.
     pub fn set_pressed(&mut self, keys: Keys, interrupts: &mut Interrupts) {
         self.change(interrupts, |keypad| keypad.pressed = Keys::from_bits(keys.bits() & KEYS.mask()));
+    }
+
+    /// The keys held down, as the host last said.
+    pub fn held(&self) -> Keys {
+        self.pressed
+    }
+
+    /// The keypad as it is now, for snapshots.
+    pub fn state(&self) -> KeypadState {
+        KeypadState {
+            held: self.pressed,
+            keyinput: self.read(KEYINPUT),
+            control: self.control,
+            watched: Keys::from_bits(self.control & KEYS.mask()),
+            irq: IRQ_ENABLE.flag(self.control),
+            all_watched: ALL_KEYS.flag(self.control),
+            condition: self.condition(),
+        }
     }
 
     /// Whether the interrupt's condition holds: enabled, and the watched keys pressed.

@@ -113,6 +113,26 @@ pub struct TimerState {
     pub irq: bool,
 }
 
+/// The keypad: what's held, and how its interrupt is set up (`KEYCNT`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct KeypadState {
+    /// The keys held down, as the host last set them (`Gba::set_keys`).
+    pub held: Keys,
+    /// `KEYINPUT` as a read returns it: a held key reads 0.
+    pub keyinput: u16,
+    /// `KEYCNT` as a read returns it.
+    pub control: u16,
+    /// The keys the interrupt watches (`KEYCNT` bits 0–9).
+    pub watched: Keys,
+    /// The interrupt is enabled (`KEYCNT` bit 14).
+    pub irq: bool,
+    /// The condition (`KEYCNT` bit 15): all the watched keys held (AND), rather than any (OR).
+    pub all_watched: bool,
+    /// The condition holds now: enabled, and the watched keys held as `all_watched` says. The
+    /// interrupt was requested when this last became true.
+    pub condition: bool,
+}
+
 /// Wait states for one GamePak ROM window, as `WAITCNT` sets them (each access costs 1 cycle
 /// plus these).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

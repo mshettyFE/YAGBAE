@@ -11,7 +11,7 @@ use std::fmt;
 
 use crate::bits::bit;
 use crate::cpu::disassemble;
-use crate::state::{Event, Psr, Size};
+use crate::state::{Event, Keys, Psr, Size};
 
 /// A bounded history: once full, recording a new entry drops the oldest.
 #[derive(Clone, Debug)]
@@ -63,6 +63,8 @@ pub(crate) struct Timeline {
     steps: Ring<Record<CpuStep>>,
     /// Each DMA unit. 
     dma: Ring<Record<DmaStep>>,
+    /// Each change in the keys held, as the host set them.
+    input: Ring<Record<Keys>>,
 }
 
 impl Timeline {
@@ -74,6 +76,7 @@ impl Timeline {
             io: Ring::new(capacity.io),
             steps: Ring::new(capacity.steps),
             dma: Ring::new(capacity.dma),
+            input: Ring::new(capacity.input),
         }
     }
 
@@ -99,9 +102,17 @@ impl Timeline {
         record(&mut self.next_seq, &mut self.dma, time, step);
     }
 
+    /// The host changed the keys held: `held` from now on. Recorded only on a change, so a
+    /// frontend setting the same keys every frame adds nothing.
+    pub fn input(&mut self, time: u64, held: Keys) {
+        record(&mut self.next_seq, &mut self.input, time, held);
+    }
+
     /// Every ring's entries, merged into the order they happened in, oldest first.
     pub fn merged(&self) -> Vec<TimelineEntry> {
-        let mut entries: Vec<TimelineEntry> = public(&self.events).chain(public(&self.io)).chain(public(&self.steps)).chain(public(&self.dma)).collect();
+        let mut entries: Vec<TimelineEntry> = public(&self.events).chain(public(&self.io)).chain(public(&self.steps)).chain(public(&self.dma))
+            .chain(public(&self.input))
+            .collect();
         entries.sort_by_key(|entry| entry.seq);
         entries
     }
@@ -110,28 +121,31 @@ impl Timeline {
 /// How many entries each of the timeline's rings keeps. Separate because the kinds differ so
 /// much in volume: events are ~2 per scanline, a game polling `DISPSTAT` makes an IO access
 /// every ~10 cycles, the CPU steps every few cycles, and a DMA moves a unit every few cycles
-/// while it runs (up to 64K units in one transfer). Each must be at least 1.
+/// while it runs (up to 64K units in one transfer), and the keys held change a few times a
+/// second at most. Each must be at least 1.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct TimelineCapacity {
     pub events: usize,
     pub io: usize,
     pub steps: usize,
     pub dma: usize,
+    pub input: usize,
 }
 
 impl TimelineCapacity {
     /// The same capacity for every ring.
     pub const fn all(capacity: usize) -> TimelineCapacity {
-        TimelineCapacity { events: capacity, io: capacity, steps: capacity, dma: capacity }
+        TimelineCapacity { events: capacity, io: capacity, steps: capacity, dma: capacity, input: capacity }
     }
 }
 
 /// About 9 frames of events (456 per frame), 64K IO accesses (a couple of frames of a polling
 /// loop, much longer for most code), 64K CPU steps (a fraction of a frame: the last stretch of
-/// code, which is what "how did it get here?" needs), and 64K DMA units (the largest transfer).
+/// code, which is what "how did it get here?" needs), 64K DMA units (the largest transfer),
+/// and 1024 input changes (minutes of play).
 impl Default for TimelineCapacity {
     fn default() -> TimelineCapacity {
-        TimelineCapacity { events: 4096, io: 65536, steps: 65536, dma: 65536 }
+        TimelineCapacity { events: 4096, io: 65536, steps: 65536, dma: 65536, input: 1024 }
     }
 }
 
@@ -171,6 +185,8 @@ pub enum TimelineKind {
     Cpu(CpuStep),
     /// A DMA channel moved one unit.
     Dma(DmaStep),
+    /// The host changed the keys held (`Gba::set_keys`): these, from now on.
+    Input(Keys),
 }
 
 impl From<Event> for TimelineKind {
@@ -194,6 +210,12 @@ impl From<CpuStep> for TimelineKind {
 impl From<DmaStep> for TimelineKind {
     fn from(step: DmaStep) -> TimelineKind {
         TimelineKind::Dma(step)
+    }
+}
+
+impl From<Keys> for TimelineKind {
+    fn from(held: Keys) -> TimelineKind {
+        TimelineKind::Input(held)
     }
 }
 
@@ -286,6 +308,11 @@ impl fmt::Display for TimelineEntry {
                     _ => "half",
                 };
                 write!(f, "{:>12}  dma{channel} {unit} {source:#010x} -> {destination:#010x}", self.time)
+            }
+            TimelineKind::Input(held) => {
+                let names: Vec<String> = held.iter().map(|key| format!("{key:?}")).collect();
+                let held = if names.is_empty() { "nothing".to_string() } else { names.join(" ") };
+                write!(f, "{:>12}  input held {held}", self.time)
             }
         }
     }

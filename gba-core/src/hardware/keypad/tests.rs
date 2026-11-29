@@ -153,3 +153,26 @@ mod interrupt {
         assert!(!requested(&mut hw), "rewritten unchanged");
     }
 }
+
+/// The snapshot: held keys, `KEYINPUT` as read, `KEYCNT` decoded, and whether the condition
+/// holds. `irq` and `all_watched` take turns being the one set, so neither can be read from
+/// the other's bit.
+#[test]
+fn the_snapshot_decodes_keycnt() {
+    const WATCH_A_B: u16 = 1 << Key::A as u16 | 1 << Key::B as u16;
+    let mut hw = Hardware::default();
+    hw.write16(KEYCNT_ADDR, 1 << 14 | WATCH_A_B, Access::NonSeq); // IRQ, OR
+    hw.set_keys([Key::A].into_iter().collect());
+    assert_eq!(hw.keypad_state(), KeypadState {
+        held: [Key::A].into_iter().collect(),
+        keyinput: 0x03FF & !1,
+        control: 0x4003,
+        watched: [Key::A, Key::B].into_iter().collect(),
+        irq: true,
+        all_watched: false,
+        condition: true,
+    });
+    hw.write16(KEYCNT_ADDR, 1 << 15 | WATCH_A_B, Access::NonSeq); // no IRQ, AND
+    let state = hw.keypad_state();
+    assert_eq!((state.irq, state.all_watched, state.condition), (false, true, false));
+}

@@ -16,7 +16,7 @@ mod unpredictable;
 mod waitstates;
 
 use crate::bus::{Access, Bus, Size, Timed, Width};
-use crate::state::{InterruptState, PpuState, SchedulerState, TimerState, WaitState};
+use crate::state::{InterruptState, KeypadState, PpuState, SchedulerState, TimerState, WaitState};
 use crate::profile::{AccessKey, AccessKind, Profile, ProfileCounts};
 use crate::watch::{Watches, Watchpoint};
 use crate::trace::{CpuStep, DmaStep, IoAccess, IoDirection, Timeline, TimelineCapacity, TimelineEntry};
@@ -332,6 +332,10 @@ impl Hardware {
         self.timers.state(self.scheduler.now)
     }
 
+    pub fn keypad_state(&self) -> KeypadState {
+        self.keypad.state()
+    }
+
     pub fn scheduler_state(&self) -> SchedulerState {
         self.scheduler.state()
     }
@@ -515,7 +519,12 @@ impl Hardware {
     /// The keys held down from now on, as the host says (between `Gba::run`s). May request the
     /// keypad interrupt.
     pub fn set_keys(&mut self, keys: Keys) {
+        let before = self.keypad.held();
         self.keypad.set_pressed(keys, &mut self.interrupts);
+        let held = self.keypad.held();
+        if held != before && let Some(timeline) = &mut self.timeline {
+            timeline.input(self.scheduler.now, held);
+        }
     }
 
     /// Whether the CPU is halted. `IME` and the CPSR's I bit don't matter: a request
