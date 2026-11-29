@@ -10,7 +10,7 @@
 use std::collections::BTreeSet;
 
 use crate::cpu::CPU;
-use crate::state::{CpuState, InterruptState, PpuState, SchedulerState, WaitState};
+use crate::state::{CpuState, InterruptState, PpuState, SchedulerState, TimerState, WaitState, TIMERS};
 use crate::profile::Profile;
 use crate::trace::{CpuStep, StepKind, TimelineCapacity, TimelineEntry};
 use crate::hardware::Hardware;
@@ -175,6 +175,11 @@ impl Gba {
     /// `WAITCNT` and the wait states it sets.
     pub fn wait_state(&self) -> WaitState {
         self.hardware.wait_state()
+    }
+
+    /// The four timers: counters now, and their setup.
+    pub fn timer_state(&self) -> [TimerState; TIMERS] {
+        self.hardware.timer_state()
     }
 
     /// Time and the pending events.

@@ -525,3 +525,25 @@ mod writes_while_running {
         assert!(scheduling.len() < 1 << 16, "nothing dropped from the timeline");
     }
 }
+
+/// The snapshot: each timer's counter now (computed or counted, as the mode keeps it) and its
+/// setup, decoded.
+#[test]
+fn a_snapshot_shows_the_counter_now_and_the_setup() {
+    use crate::state::TimerState;
+    use counting::{start, wait, MODES};
+    for timing in MODES {
+        let mut hw = crate::hardware::Hardware::new(timing);
+        start(&mut hw, 0, 0xF000, 1 | 1 << 6); // F/64, IRQ
+        start(&mut hw, 1, 7, 1 << 2); // counting up
+        wait(&mut hw, 640);
+        let [timer0, timer1, timer2, _] = hw.timer_state();
+        assert_eq!(
+            timer0,
+            TimerState { counter: 0xF00A, reload: 0xF000, control: 0x00C1, running: true, count_up: false, cycles_per_count: 64, irq: true },
+            "{timing:?}"
+        );
+        assert_eq!((timer1.counter, timer1.count_up, timer1.running), (7, true, true), "{timing:?}");
+        assert_eq!((timer2.running, timer2.counter, timer2.cycles_per_count), (false, 0, 1), "{timing:?}: power-on");
+    }
+}

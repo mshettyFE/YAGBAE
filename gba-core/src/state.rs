@@ -13,7 +13,7 @@ pub use crate::cpu::registers::Mode;
 pub use crate::hardware::interrupts::Interrupt;
 pub use crate::hardware::ppu::PpuEvent;
 pub use crate::hardware::scheduler::Event;
-pub use crate::hardware::timers::TimerEvent;
+pub use crate::hardware::timers::{TimerEvent, TIMERS};
 
 /// Every mode's own copy of the banked registers. User and System mode share theirs.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -90,6 +90,26 @@ pub struct PpuState {
     /// The line the VCount match compares against (`DISPSTAT` bits 8–15).
     pub match_line: u16,
     pub line_matches: bool,
+}
+
+/// One timer: its counter and how it's set up (`TMxCNT_L` / `TMxCNT_H`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct TimerState {
+    /// The counter now, as `CNT_L` reads.
+    pub counter: u16,
+    /// What the counter loads on start and on overflow.
+    pub reload: u16,
+    /// `CNT_H` as a read returns it.
+    pub control: u16,
+    /// Started (`CNT_H` bit 7).
+    pub running: bool,
+    /// Counting the overflows of the timer below instead of cycles. Never for timer 0, whose
+    /// bit means nothing (it shows in `control`).
+    pub count_up: bool,
+    /// Cycles per count: 1, 64, 256 or 1024. Ignored while counting up.
+    pub cycles_per_count: u32,
+    /// An IRQ on overflow (`CNT_H` bit 6).
+    pub irq: bool,
 }
 
 /// Wait states for one GamePak ROM window, as `WAITCNT` sets them (each access costs 1 cycle

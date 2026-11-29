@@ -141,6 +141,7 @@ fn device_snapshots_at_power_on() {
     assert_eq!((gba.ppu_state().line, gba.ppu_state().vblank), (0, false));
     assert!(gba.interrupt_state().pending.is_empty());
     assert_eq!(gba.wait_state().waitcnt, 0);
+    assert!(gba.timer_state().iter().all(|timer| !timer.running && timer.counter == 0));
     let scheduler = gba.scheduler_state();
     assert_eq!(scheduler.pending.first(), Some(&(960, Event::Ppu(PpuEvent::HBlankStart))));
     assert_eq!(scheduler.now, gba.cycles());
@@ -582,5 +583,44 @@ mod dma {
         let cpu = |offset: u32| format!("cpu {:#x}", CARTRIDGE_ENTRY + offset);
         let unit = |n: u32| format!("dma3 {:#x} -> {:#x}", IWRAM + 2 * n, COPY + 2 * n);
         assert_eq!(summary, [cpu(0), cpu(4), cpu(8), cpu(12), "io 0xde".into(), unit(0), unit(1), unit(2), unit(3), cpu(16)]);
+    }
+}
+
+/// Timers in the whole console: a timer's IRQ reaches the CPU.
+mod timers {
+    use super::*;
+    use crate::state::{Event, TimerEvent};
+    use crate::trace::{StepKind, TimelineCapacity, TimelineKind};
+
+    /// The program spins; timer 0 is set up (reload 0xFF00 at F/1: 256 cycles) with its IRQ,
+    /// and `IE` / `IME` let it through. The overflow lands in the timeline at the predicted
+    /// time, and the CPU takes the IRQ on the first step after it: the one before started
+    /// earlier, the one taking it at or after it.
+    #[test]
+    fn a_timer_irq_is_taken_after_the_overflow() {
+        let mut gba = Gba::new(rom(&[B_SELF]));
+        gba.enable_timeline(TimelineCapacity::all(1000));
+        gba.poke16(0x0400_0200, 1 << 3); // IE: timer 0
+        gba.poke16(0x0400_0208, 1); // IME
+        let started = gba.cycles();
+        gba.poke16(0x0400_0100, 0xFF00); // TM0CNT_L: reload
+        gba.poke16(0x0400_0102, 1 << 7 | 1 << 6); // TM0CNT_H: start, IRQ
+        let taken = |gba: &Gba| gba.timeline().iter().any(|e| matches!(e.kind, TimelineKind::Cpu(step) if step.kind == StepKind::Interrupt));
+        for _ in 0..100 {
+            if taken(&gba) {
+                break;
+            }
+            gba.run(1);
+        }
+        let timeline = gba.timeline();
+        let overflow = timeline.iter().find(|e| e.kind == TimelineKind::Event(Event::Timer(TimerEvent::Overflow(0)))).map(|e| e.time);
+        assert_eq!(overflow, Some(started + 256), "the overflow, when predicted");
+        let steps: Vec<(u64, StepKind)> = timeline.iter().filter_map(|e| match e.kind {
+            TimelineKind::Cpu(step) => Some((e.time, step.kind)),
+            _ => None,
+        }).collect();
+        let irq = steps.iter().position(|(_, kind)| *kind == StepKind::Interrupt).expect("the IRQ was taken");
+        assert!(steps[irq - 1].0 < started + 256 && started + 256 <= steps[irq].0, "taken on the first step after the overflow: {steps:?}");
+        assert_eq!(gba.cpu_state().cpsr.mode, crate::state::Mode::Irq);
     }
 }

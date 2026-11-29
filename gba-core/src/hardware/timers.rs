@@ -18,6 +18,7 @@ use super::interrupts::Interrupt;
 use super::io::ByteMask;
 use super::scheduler::Scheduler;
 use crate::field::Field;
+use crate::state::TimerState;
 
 /// The number of timers, 0 to 3.
 pub const TIMERS: usize = 4;
@@ -160,6 +161,22 @@ impl Timers {
             return timer.base;
         }
         count_on(timer.base, timer.reload, (now - timer.since) >> timer.shift())
+    }
+
+    /// Every timer as it is at time `now`, for snapshots.
+    pub fn state(&self, now: u64) -> [TimerState; TIMERS] {
+        std::array::from_fn(|n| {
+            let timer = &self.timers[n];
+            TimerState {
+                counter: self.counter(n, now),
+                reload: timer.reload,
+                control: timer.control,
+                running: START.flag(timer.control),
+                count_up: counts_up(n, timer),
+                cycles_per_count: 1 << timer.shift(),
+                irq: IRQ_ON_OVERFLOW.flag(timer.control),
+            }
+        })
     }
 
     /// Read the register at IO `offset` at time `now`

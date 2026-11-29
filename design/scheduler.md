@@ -59,8 +59,8 @@ struct Scheduler {
     - `on_event(event)`: the effects (set a flag, request an IRQ, trigger DMA). Shared by
       both modes. Never schedules anything itself.
     - `schedule_next(event, at)`: scheduling-mode producer, called after the handler;
-      predicts the following events. Register writes that change timing (a timer reload)
-      call it too, replacing the pending event.
+      predicts the following events. Register writes that change timing (a timer's
+      `CNT_H`: start, stop, prescaler) replace the pending event too (`timers.md`).
     - `poll()`: polling-mode producer, called every cycle; pushes the events whose condition
       hits now (e.g. dot counter reaches 960).
   If handlers scheduled their own next occurrence, polling mode would run the prediction
@@ -83,8 +83,9 @@ struct Scheduler {
    the event's due time. `LineEnd` at `t` schedules `HBlankStart` at `t + 960` and the next
    `LineEnd` at `t + 1232`, so both of a line's events are anchored to the line's start and
    the PPU keeps two entries pending.
-3. **Register writes that change timing**: e.g. a timer started or reloaded through
-   `TMxCNT` replaces its pending overflow. Writes that only change *effects* don't count:
+3. **Register writes that change timing**: e.g. a timer started, stopped, or given a new
+   prescaler through `TMxCNT_H` replaces its pending overflow. (A new reload in `TMxCNT_L`
+   doesn't: it's loaded at the next overflow, which stays where it was.) Writes that only change *effects* don't count:
    `DISPSTAT`'s IRQ enables and match line change what the PPU's handlers do, not when the
    PPU's events happen.
 
@@ -124,7 +125,7 @@ Producers:
 | Device | Events | Kind |
 |---|---|---|
 | PPU | `HBlankStart`, `LineEnd` (VBlank, VCount fall out of `LineEnd`) | periodic, from power-on |
-| Timers 0–3 | overflow | one-shot from register writes (start/reload schedules, stop cancels); a running timer reschedules on overflow-reload |
+| Timers 0–3 | overflow | one-shot from register writes (start schedules, stop cancels, a prescaler change reschedules); a running timer reschedules on overflow-reload |
 | Sound (APU) | frame sequencer (512 Hz: length, envelope, sweep); sample output at the mix rate | periodic, while sound is enabled |
 | Serial | transfer done | one-shot, from the `SIOCNT` start bit |
 
