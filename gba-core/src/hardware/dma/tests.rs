@@ -251,19 +251,20 @@ mod transfers {
     fn a_repeating_channel_reloads_and_waits() {
         let (mut dma, mut interrupts) = (Dma::default(), Interrupts::default());
         start(&mut dma, 0, 0x0300_0000, 0x0200_0000, 2, VBLANK | REPEATS | destination(RELOAD));
-        dma.channels[0].active = true; // the VBlank trigger (step 4)
+        dma.trigger(StartTiming::VBlank);
         run(&mut dma, &mut interrupts);
         assert!(ENABLE.flag(dma.read(at(0, Control))), "still enabled");
         assert!(!dma.active(), "waiting for the next trigger");
-        dma.channels[0].active = true;
+        dma.trigger(StartTiming::VBlank);
         let again = run(&mut dma, &mut interrupts);
         assert_eq!(addresses(&again), [(0x0300_0004, 0x0200_0000), (0x0300_0006, 0x0200_0002)], "source carried on, destination reloaded");
         assert_eq!(again[0].access, NonSeq);
 
+        let mut dma = Dma::default();
         start(&mut dma, 1, 0x0300_0000, 0x0200_0000, 1, VBLANK | REPEATS); // destination increments
-        dma.channels[1].active = true;
+        dma.trigger(StartTiming::VBlank);
         run(&mut dma, &mut interrupts);
-        dma.channels[1].active = true;
+        dma.trigger(StartTiming::VBlank);
         assert_eq!(addresses(&run(&mut dma, &mut interrupts)), [(0x0300_0002, 0x0200_0002)], "both carried on");
     }
 
@@ -289,7 +290,7 @@ mod transfers {
             dma.done(&t, &mut interrupts);
             moved.push(t);
         }
-        dma.channels[0].active = true; // HBlank arrives mid-copy (step 4)
+        dma.trigger(StartTiming::HBlank); // arrives mid-copy
         moved.extend(run(&mut dma, &mut interrupts));
         let order: Vec<(usize, u32, Access)> = moved.iter().map(|t| (t.channel, t.source, t.access)).collect();
         assert_eq!(
@@ -317,5 +318,47 @@ mod transfers {
         assert!(!dma.active());
         assert_eq!(dma.next(), None);
         assert!(interrupts.read(IF) == 0, "no end-of-transfer IRQ");
+    }
+
+    /// A trigger activates exactly the enabled channels waiting for it.
+    #[test]
+    fn a_trigger_activates_only_matching_enabled_channels() {
+        let mut dma = Dma::default();
+        start(&mut dma, 0, 0x0300_0000, 0x0200_0000, 1, HBLANK_TIMING);
+        start(&mut dma, 1, 0x0300_0000, 0x0200_0000, 1, VBLANK);
+        dma.write(at(2, Control), HBLANK_TIMING, ByteMask::Both); // HBlank, but not enabled
+        assert!(!dma.active(), "triggered channels wait");
+        dma.trigger(StartTiming::HBlank);
+        let active = |dma: &Dma| dma.channels.map(|c| c.active);
+        assert_eq!(active(&dma), [true, false, false, false]);
+        dma.trigger(StartTiming::VBlank);
+        assert_eq!(active(&dma), [true, true, false, false]);
+    }
+
+    /// Without repeat, a triggered channel runs once: it ends disabled, so later triggers
+    /// don't start it again.
+    #[test]
+    fn a_channel_without_repeat_runs_on_one_trigger_only() {
+        let (mut dma, mut interrupts) = (Dma::default(), Interrupts::default());
+        start(&mut dma, 0, 0x0300_0000, 0x0200_0000, 2, HBLANK_TIMING);
+        dma.trigger(StartTiming::HBlank);
+        assert_eq!(run(&mut dma, &mut interrupts).len(), 2);
+        dma.trigger(StartTiming::HBlank);
+        assert_eq!(dma.next(), None);
+    }
+
+    /// A trigger arriving while the channel still runs from the last one changes nothing: it
+    /// carries on where it is, with the count it has.
+    #[test]
+    fn a_trigger_while_running_carries_on() {
+        let (mut dma, mut interrupts) = (Dma::default(), Interrupts::default());
+        start(&mut dma, 0, 0x0300_0000, 0x0200_0000, 3, HBLANK_TIMING | REPEATS);
+        dma.trigger(StartTiming::HBlank);
+        let first = dma.next().unwrap();
+        dma.done(&first, &mut interrupts);
+        dma.trigger(StartTiming::HBlank);
+        let rest = run(&mut dma, &mut interrupts);
+        assert_eq!(addresses(&rest), [(0x0300_0002, 0x0200_0002), (0x0300_0004, 0x0200_0004)], "the two units left");
+        assert_eq!(rest[0].access, Seq, "not restarted");
     }
 }

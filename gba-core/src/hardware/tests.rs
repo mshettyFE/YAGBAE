@@ -384,4 +384,37 @@ mod dma {
         start_dma3(&mut hw, 0x0300_0000, DMA3 + 10, 3, FIXED_DESTINATION);
         hw.dma_step();
     }
+
+    /// The scheduler equivalence check with DMA running: a repeating HBlank DMA copying
+    /// `VCOUNT` into memory, run in both timing modes with the same sync points (a DMA unit
+    /// runs as soon as a sync point finds a channel active, as the loop does). The timelines
+    /// match: the PPU's events, and DMA's `VCOUNT` reads with their times and values.
+    #[test]
+    fn both_timing_modes_agree_with_an_hblank_dma_running() {
+        const FRAME: u64 = 1232 * 228;
+        let run = |timing| {
+            let mut hw = Hardware::new(timing);
+            hw.enable_timeline(TimelineCapacity::all(1 << 16));
+            hw.poke(DMA3, 0x0400_0006_u32); // VCOUNT
+            hw.poke(DMA3 + 4, 0x0200_0000_u32);
+            hw.poke(DMA3 + 8, 1_u16);
+            hw.poke(DMA3 + 10, ENABLE | (2 << 12) | (1 << 9) | (2 << 7)); // HBlank, repeat, fixed source
+            while hw.now() < 2 * FRAME {
+                hw.internal_cycles(100);
+                hw.run_due_events();
+                while hw.dma_active() {
+                    hw.dma_step();
+                    hw.run_due_events();
+                }
+            }
+            let copied: Vec<u16> = (0..320).map(|i| hw.peek(0x0200_0000 + 2 * i)).collect();
+            (hw.timeline(), copied)
+        };
+        let ((scheduling, copied), (polling, _)) = (run(Timing::Scheduling), run(Timing::Polling));
+        let first_difference = scheduling.iter().zip(&polling).position(|(a, b)| a != b);
+        assert_eq!(first_difference, None, "first differing entry");
+        assert_eq!(scheduling.len(), polling.len());
+        let visible: Vec<u16> = (0..160).collect();
+        assert_eq!(copied, [visible.clone(), visible].concat(), "the DMA ran on every visible line");
+    }
 }

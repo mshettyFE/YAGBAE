@@ -10,6 +10,7 @@
 //!   a handler scheduled its own next occurrence, polling mode would run that prediction too,
 //!   and the equivalence test would compare the prediction with itself.
 
+use super::dma::Dma;
 use super::interrupts::Interrupts;
 use super::scheduler::{Event, Scheduler};
 
@@ -40,7 +41,9 @@ pub trait Clocked {
 /// of its own fields.
 pub struct Signals<'a> {
     pub interrupts: &'a mut Interrupts,
-    // Later: DMA triggers, sound FIFOs.
+    /// For the VBlank / HBlank start triggers.
+    pub dma: &'a mut Dma,
+    // Later: sound FIFOs.
 }
 
 /// How producers fill the scheduler's queue. Chosen by `Hardware` at construction.

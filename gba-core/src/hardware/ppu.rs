@@ -1,6 +1,7 @@
 //! The PPU's timing: scanlines and the blanking periods, driven by the scheduler.
 //!
 //! Two events per line, scheduled at line start: `HBlankStart` at dot 960 and `LineEnd` at dot 1232.
+//! They also trigger DMA: HBlank start on the visible lines, and VBlank start.
 //!
 //! `DISPSTAT` bits: 0 VBlank flag, 1 HBlank flag, 2 VCount match flag (read-only, from the
 //! PPU's state); 3–5 interrupt enables for those three; 8–15 the line to match (LYC).
@@ -10,6 +11,7 @@
 //! rendering needs it), and rendering.
 
 use super::clocked::{Clocked, Signals};
+use super::dma::StartTiming;
 use super::interrupts::Interrupt;
 use super::io::ByteMask;
 use super::scheduler::Scheduler;
@@ -145,6 +147,11 @@ impl Clocked for Ppu {
                 if self.irq_enabled(HBLANK_IRQ) {
                     signals.interrupts.request(Interrupt::HBlank);
                 }
+                // HBlank DMA only on the visible lines (*verify*: GBATEK's GBA section doesn't
+                // say; its NDS section says HBlank DMA is paused during VBlank).
+                if self.vcount < VBLANK_START_LINE {
+                    signals.dma.trigger(StartTiming::HBlank);
+                }
             }
             PpuEvent::LineEnd => {
                 self.hblank = false;
@@ -155,6 +162,7 @@ impl Clocked for Ppu {
                     if self.irq_enabled(VBLANK_IRQ) {
                         signals.interrupts.request(Interrupt::VBlank);
                     }
+                    signals.dma.trigger(StartTiming::VBlank);
                 }
                 if self.vcount_matches() && self.irq_enabled(VCOUNT_IRQ) {
                     signals.interrupts.request(Interrupt::VCount);

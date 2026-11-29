@@ -284,6 +284,17 @@ impl Dma {
         self.channels.iter().any(|c| c.active)
     }
 
+    /// a `timing` event has happened (VBlank or HBlank start, from the PPU): every enabled channel waiting
+    /// for the event goes active. A channel still running from the previous trigger carries on.
+    /// A finished channel without repeat has its enable bit clear, so it doesn't start again.
+    pub fn trigger(&mut self, timing: StartTiming) {
+        for channel in &mut self.channels {
+            if ENABLE.flag(channel.control) && channel.start_timing() == timing {
+                channel.active = true;
+            }
+        }
+    }
+
     /// The transfer the highest-priority active channel moves next, or `None` if no channel wants the bus. 
     /// Asked again before every unit, so a channel that becomes active mid-transfer takes over after the current unit
     /// and the lower one resumes when it's done.

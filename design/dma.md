@@ -265,6 +265,9 @@ for the PPU.
    channel stopped, no IRQ even with bit 14 still set. Until step 5, a breakpoint on the
    instruction after the enabling write stops again after every DMA unit, and a watchpoint
    hit by DMA reports the CPU's next PC.
-4. Triggers through `Signals`; HBlank/VBlank tests, preemption, equivalence.
+4. Triggers through `Signals`; HBlank/VBlank tests, preemption, equivalence. **Done.** A
+   trigger reaching a channel still running from the previous one changes nothing (it carries
+   on with the count it has). The trigger is handled at the sync point after the event's
+   time, so the first unit runs on the next step: up to one CPU instruction late.
 5. Debugging rules: breakpoint check, `TimelineKind::Dma`, `WatchHit` master; tests.
 6. Timing (startup cost) and its test.

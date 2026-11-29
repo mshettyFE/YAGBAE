@@ -435,4 +435,83 @@ mod dma {
         gba.run(1);
         assert_eq!(gba.cpu_state().registers[2], 1, "the CPU runs again once the DMA is over");
     }
+
+    /// Channel registers (`SAD` at `base`, then `DAD`, `CNT_L`, `CNT_H`), set and enabled with
+    /// `control`.
+    fn start(gba: &mut Gba, base: u32, from: u32, to: u32, count: u16, control: u16) {
+        gba.poke32(base, from);
+        gba.poke32(base + 4, to);
+        gba.poke16(base + 8, count);
+        gba.poke16(base + 10, control | ENABLE);
+    }
+
+    const DMA0: u32 = 0x0400_00B0;
+    const DMA1: u32 = 0x0400_00BC;
+    const DMA3: u32 = 0x0400_00D4;
+    const ENABLE: u16 = 1 << 15;
+    const FIXED_DESTINATION: u16 = 2 << 5;
+    const FIXED_SOURCE: u16 = 2 << 7;
+    const REPEAT: u16 = 1 << 9;
+    const AT_VBLANK: u16 = 1 << 12;
+    const AT_HBLANK: u16 = 2 << 12;
+    const VCOUNT: u32 = 0x0400_0006;
+    const EWRAM: u32 = 0x0200_0000;
+    /// Never a line number: marks where the recording should have stopped.
+    const UNWRITTEN: u16 = 0xFFFF;
+
+    /// `n` halfwords from `addr`.
+    fn halfwords(gba: &Gba, addr: u32, n: u32) -> Vec<u16> {
+        (0..n).map(|i| gba.peek16(addr + 2 * i)).collect()
+    }
+
+    /// A repeating HBlank DMA copying `VCOUNT` into a buffer records the line of each run:
+    /// once per line, lines 0–159, none during VBlank. Three frames, so two VBlanks in between.
+    #[test]
+    fn an_hblank_dma_runs_once_per_visible_line() {
+        let mut gba = Gba::new(rom(&[B_SELF]));
+        gba.poke16(EWRAM + 2 * 3 * 160, UNWRITTEN);
+        start(&mut gba, DMA0, VCOUNT, EWRAM, 1, AT_HBLANK | REPEAT | FIXED_SOURCE);
+        for _ in 0..3 {
+            gba.run_frame();
+        }
+        let visible: Vec<u16> = (0..160).collect();
+        assert_eq!(halfwords(&gba, EWRAM, 3 * 160), [visible.clone(), visible.clone(), visible].concat());
+        assert_eq!(gba.peek16(EWRAM + 2 * 3 * 160), UNWRITTEN, "nothing more");
+    }
+
+    /// The same with a VBlank DMA: once per frame, on line 160. The unit runs on the step after
+    /// the one ending the frame, hence the extra steps.
+    #[test]
+    fn a_vblank_dma_runs_once_per_frame() {
+        let mut gba = Gba::new(rom(&[B_SELF]));
+        start(&mut gba, DMA1, VCOUNT, EWRAM, 1, AT_VBLANK | REPEAT | FIXED_SOURCE);
+        for _ in 0..3 {
+            gba.run_frame();
+        }
+        gba.run(100);
+        assert_eq!(halfwords(&gba, EWRAM, 4), [160, 160, 160, 0]);
+    }
+
+    /// An HBlank DMA0 preempting a long immediate DMA3 (several lines' worth). DMA0 copies
+    /// `VCOUNT` into a word DMA3 keeps copying from, so DMA3's buffer is a record of DMA0's
+    /// runs: the initial value until the first HBlank, then each line's number in turn. Every
+    /// value appears in one run (DMA0 ran between two DMA3 units, and DMA3 carried on), and
+    /// DMA3 finishes its count.
+    #[test]
+    fn an_hblank_dma_preempts_a_long_copy() {
+        const MAILBOX: u32 = 0x0300_0000;
+        const UNITS: u32 = 2000; // ~4 cycles each, ~6 lines
+        let mut gba = Gba::new(rom(&[B_SELF]));
+        gba.poke16(MAILBOX, UNWRITTEN);
+        start(&mut gba, DMA0, VCOUNT, MAILBOX, 1, AT_HBLANK | REPEAT | FIXED_SOURCE | FIXED_DESTINATION);
+        start(&mut gba, DMA3, MAILBOX, EWRAM, UNITS as u16, FIXED_SOURCE);
+        gba.run(UNITS as u64 + 10);
+        let copied = halfwords(&gba, EWRAM, UNITS);
+        let mut runs = copied.clone();
+        runs.dedup();
+        assert!(runs.len() >= 6, "spans several lines: {runs:?}");
+        let expected: Vec<u16> = [UNWRITTEN].into_iter().chain(0..runs.len() as u16 - 1).collect();
+        assert_eq!(runs, expected);
+        assert_eq!(gba.peek16(EWRAM + 2 * UNITS), 0, "exactly the count");
+    }
 }

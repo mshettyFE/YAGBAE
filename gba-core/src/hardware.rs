@@ -411,8 +411,8 @@ impl Hardware {
                 timeline.event(at, event);
             }
             // Split the borrows: the producer, the consumers it may signal, and the queue.
-            let Hardware { ppu, interrupts, scheduler, timing, .. } = self;
-            let mut signals = Signals { interrupts };
+            let Hardware { ppu, interrupts, dma, scheduler, timing, .. } = self;
+            let mut signals = Signals { interrupts, dma };
             match event {
                 Event::Ppu(event) => dispatch(ppu, event, at, &mut signals, scheduler, *timing),
             }
