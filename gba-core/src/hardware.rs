@@ -67,7 +67,7 @@ pub(crate) struct Hardware {
     ppu: Ppu,
     /// The second bus master: four DMA channels (see `dma`).
     dma: Dma,
-    /// Producer (later): the four timers (see `timers`).
+    /// Producer (overflow events, later): the four timers (see `timers`).
     timers: Timers,
     scheduler: Scheduler,
     /// How producers fill the scheduler
@@ -109,7 +109,7 @@ impl Hardware {
             wait_states: WaitStates::default(),
             ppu: Ppu::default(),
             dma: Dma::default(),
-            timers: Timers::default(),
+            timers: Timers::new(timing),
             scheduler: Scheduler::default(),
             timing,
             timeline: None,
@@ -475,6 +475,7 @@ impl Hardware {
                 for _ in 0..cycles {
                     self.scheduler.tick(1);
                     self.ppu.poll(&mut self.scheduler);
+                    self.timers.poll();
                 }
             }
         }

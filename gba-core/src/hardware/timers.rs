@@ -4,8 +4,10 @@
 //! Each timer has two registers: `CNT_L` (writes set the reload value, reads give the counter)
 //! and `CNT_H` (control). Values from GBATEK ("GBA Timers").
 //!
-//! So far only the registers: a started timer is loaded with its reload but doesn't count yet.
+//! So far: the registers, and counting cycles (wrapping through the reload at an overflow).
+//! Not yet: the overflow event (IRQ), cascade, rebasing when the prescaler changes.
 
+use super::clocked::Timing;
 use super::io::ByteMask;
 use crate::field::Field;
 
@@ -51,20 +53,59 @@ const START: Field<u16> = Field::bit(7);
 const CONTROL_BITS: u16 = PRESCALER.mask() | COUNT_UP.mask() | IRQ_ON_OVERFLOW.mask() | START.mask();
 const _: () = assert!(CONTROL_BITS == 0x00C7);
 
+/// Each prescaler setting's cycles per count, as a power of two: 1, 64, 256, 1024.
+const PRESCALER_SHIFTS: [u32; 4] = [0, 6, 8, 10];
+
+/// Where the 16-bit counter overflows: one past its largest value (0x10000).
+const OVERFLOW: u64 = 1 << u16::BITS;
+
+/// Suppose that the counter was initially at 'base'. `count_on(base: u16, reload: u16, ticks: u64)`
+/// returns the counter value after N `ticks` have passed since base.
+fn count_on(base: u16, reload: u16, ticks: u64) -> u16 {
+    let to_first_overflow = OVERFLOW - base as u64;
+    if ticks < to_first_overflow {
+        return (base as u64 + ticks) as u16;
+    }
+    let period = OVERFLOW - reload as u64;
+    // After the first overflow, the counter cycles through `reload..=u16::MAX`.
+    (reload as u64 + (ticks - to_first_overflow) % period) as u16
+}
+
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 struct Timer {
     /// Copied into the counter when the timer starts and when it overflows. Write-only.
     reload: u16,
     /// `CNT_H`.
     control: u16,
-    /// The counter. (Once timers count, a running one's counter is computed from this and the
-    /// time it was set; see `design/timers.md`.)
+    /// In Scheduling mode, while counting cycles:
+    ///     the counter at time `since`; the current counter is calculated 
+    /// Polling Mode or not counting:
+    ///     the counter itself.
     base: u16,
+    /// Scheduling mode: when the counter was `base`.
+    since: u64,
+    /// Polling mode: cycles counted towards the next count.
+    prescaler_count: u32,
 }
 
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+impl Timer {
+    /// Cycles per count, as a power of two.
+    fn shift(&self) -> u32 {
+        PRESCALER_SHIFTS[PRESCALER.get(self.control) as usize]
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Timers {
     timers: [Timer; TIMERS],
+    /// Which way the counters are kept in sync
+    timing: Timing,
+}
+
+/// Whether timer `n` should be counting cycles. 
+/// If checking for lower order counter rollover instead, don't count cycles 
+fn counts_cycles(n: usize, timer: &Timer) -> bool {
+    START.flag(timer.control) && !(n > 0 && COUNT_UP.flag(timer.control))
 }
 
 /// The timer and register an IO offset (halfword-aligned, as the dispatch delivers) names.
@@ -80,29 +121,66 @@ fn locate(offset: u32) -> (usize, Register) {
 }
 
 impl Timers {
-    /// Read the register at IO `offset`: the counter (not the reload), or the control.
-    pub fn read(&self, offset: u32) -> u16 {
-        let (n, register) = locate(offset);
+    /// Stopped timers.
+    pub fn new(timing: Timing) -> Timers {
+        Timers { timers: [Timer::default(); TIMERS], timing }
+    }
+
+    /// Timer `n`'s counter at time `now`.
+    fn counter(&self, n: usize, now: u64) -> u16 {
         let timer = &self.timers[n];
+        if self.timing == Timing::Polling || !counts_cycles(n, timer) {
+            return timer.base;
+        }
+        count_on(timer.base, timer.reload, (now - timer.since) >> timer.shift())
+    }
+
+    /// Read the register at IO `offset` at time `now`
+    /// read the counter, not the reload.
+    pub fn read(&self, offset: u32, now: u64) -> u16 {
+        let (n, register) = locate(offset);
         match register {
-            Register::Counter => timer.base,
-            Register::Control => timer.control,
+            Register::Counter => self.counter(n, now),
+            Register::Control => self.timers[n].control,
         }
     }
 
-    /// Write the register at IO `offset`. `CNT_L` sets the reload only; the counter takes it
-    /// when the timer starts (start 0 -> 1) or overflows.
-    pub fn write(&mut self, offset: u32, value: u16, mask: ByteMask) {
+    /// Write the register at IO `offset` at time `now`. `CNT_L` sets the reload only; the
+    /// counter takes it when the timer starts (start 0 -> 1) or overflows.
+    /// Stopping freezes the counter at its value now.
+    pub fn write(&mut self, offset: u32, value: u16, mask: ByteMask, now: u64) {
         let (n, register) = locate(offset);
+        let counter = self.counter(n, now);
         let timer = &mut self.timers[n];
         match register {
             Register::Counter => timer.reload = mask.merge(timer.reload, value),
             Register::Control => {
                 let was_started = START.flag(timer.control);
                 timer.control = mask.merge_writable(timer.control, value, CONTROL_BITS);
-                if !was_started && START.flag(timer.control) {
-                    timer.base = timer.reload;
+                match (was_started, START.flag(timer.control)) {
+                    (false, true) => {
+                        timer.base = timer.reload;
+                        timer.since = now;
+                        timer.prescaler_count = 0;
+                    }
+                    (true, false) => timer.base = counter,
+                    _ => {}
                 }
+            }
+        }
+    }
+
+    /// Polling mode, once per cycle: every timer counting cycles counts one, and counts on
+    /// when its prescaler is reached; at an overflow it loads its reload.
+    pub fn poll(&mut self) {
+        for (n, timer) in self.timers.iter_mut().enumerate() {
+            if !counts_cycles(n, timer) {
+                continue;
+            }
+            timer.prescaler_count += 1;
+            if timer.prescaler_count == 1 << timer.shift() {
+                timer.prescaler_count = 0;
+                timer.base = if timer.base == u16::MAX { timer.reload } else { timer.base + 1 };
             }
         }
     }
