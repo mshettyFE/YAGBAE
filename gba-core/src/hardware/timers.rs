@@ -6,7 +6,8 @@
 //!
 //! So far: the registers, counting cycles, the overflow (an event: the reload, the IRQ), and
 //! cascade (a count-up timer counting the overflows of the timer below).
-//! Not yet: rebasing when the prescaler changes.
+//! Writes while running: a reload waits for the next overflow; a prescaler or count-up change
+//! rebases the counter at the write.
 //!
 //! An overflow is a `TimerEvent::Overflow`. Scheduling mode predicts it.
 //! Polling mode pushes it when the counted counter wraps (`poll`).
@@ -184,15 +185,23 @@ impl Timers {
         match register {
             Register::Counter => timer.reload = mask.merge(timer.reload, value),
             Register::Control => {
-                let was_started = START.flag(timer.control);
+                let old = *timer;
                 timer.control = mask.merge_writable(timer.control, value, CONTROL_BITS);
-                match (was_started, START.flag(timer.control)) {
+                match (START.flag(old.control), START.flag(timer.control)) {
                     (false, true) => {
                         timer.base = timer.reload;
                         timer.since = now;
                         timer.prescaler_count = 0;
                     }
                     (true, false) => timer.base = counter,
+                    // Running, and how it counts changed (the prescaler, or cycles vs the
+                    // overflows below): rebase. A partial prescaler count is lost (*verify*). An IRQ
+                    // bit change alone keeps everything, prescaler progress included.
+                    (true, true) if old.shift() != timer.shift() || counts_up(n, &old) != counts_up(n, timer) => {
+                        timer.base = counter;
+                        timer.since = now;
+                        timer.prescaler_count = 0;
+                    }
                     _ => {}
                 }
                 self.reschedule(n, scheduler);

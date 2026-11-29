@@ -284,7 +284,7 @@ mod overflow {
     }
 
     /// Random times over `cycles`: mostly short gaps, sometimes long ones (up to `long`).
-    fn sync_times(seed: u64, cycles: u64, long: u64) -> Vec<u64> {
+    pub(super) fn sync_times(seed: u64, cycles: u64, long: u64) -> Vec<u64> {
         let mut rng = seeded(seed);
         let mut times = Vec::new();
         let mut t = 0;
@@ -411,5 +411,117 @@ mod cascade {
             sync_at(&mut hw, 100);
             assert_eq!(counter(&hw, 1), 0, "{timing:?}: not a cycle-1024 yet, overflows ignored");
         }
+    }
+}
+
+/// `CNT_H` writes while a timer runs, in both timing modes; then the equivalence check driven
+/// by random register writes, which is what exercises rescheduling.
+mod writes_while_running {
+    use super::counting::{address, counter, start, wait, MODES};
+    use super::overflow::{overflows, sync_at, sync_times, traced, IRQ};
+    use super::*;
+    use crate::bus::{Access, Bus};
+    use crate::hardware::Hardware;
+    use crate::state::Event;
+    use crate::test_rng::{seeded, RngExt};
+    use crate::trace::TimelineKind;
+
+    const COUNT_UP_BIT: u16 = 1 << 2;
+
+    /// Write timer `n`'s control, keeping it started.
+    fn control(hw: &mut Hardware, n: u32, control: u16) {
+        hw.poke(address(n) + 2, control | STARTED);
+    }
+
+    /// A prescaler change rebases: the counter keeps its value and counts on at the new rate
+    /// from the write; the overflow moves accordingly.
+    #[test]
+    fn a_prescaler_change_counts_on_from_the_write() {
+        for timing in MODES {
+            let mut hw = traced(timing);
+            start(&mut hw, 0, 0xFFF0, 0); // F/1
+            sync_at(&mut hw, 8);
+            control(&mut hw, 0, 1); // F/64, at 0xFFF8
+            sync_at(&mut hw, 8 + 63);
+            assert_eq!(counter(&hw, 0), 0xFFF8, "{timing:?}: no count yet at the new rate");
+            sync_at(&mut hw, 8 + 64);
+            assert_eq!(counter(&hw, 0), 0xFFF9, "{timing:?}");
+            sync_at(&mut hw, 8 + 8 * 64 + 1);
+            assert_eq!(overflows(&hw, 0), [8 + 8 * 64], "{timing:?}: 8 counts at F/64 after the write");
+        }
+    }
+
+    /// Changing only the IRQ bit doesn't rebase: progress towards the next count is kept.
+    #[test]
+    fn an_irq_bit_change_keeps_prescaler_progress() {
+        for timing in MODES {
+            let mut hw = traced(timing);
+            start(&mut hw, 0, 0, 1); // F/64
+            sync_at(&mut hw, 40);
+            control(&mut hw, 0, 1 | IRQ);
+            sync_at(&mut hw, 64);
+            assert_eq!(counter(&hw, 0), 1, "{timing:?}: counted at 64, not 104");
+        }
+    }
+
+    /// Switching to count-up mid-run freezes the counter at its value (nothing below to
+    /// count) and cancels its overflow; switching back counts cycles on from there.
+    #[test]
+    fn switching_count_up_on_and_off() {
+        for timing in MODES {
+            let mut hw = traced(timing);
+            start(&mut hw, 1, 0xFF00, 0);
+            sync_at(&mut hw, 50);
+            control(&mut hw, 1, COUNT_UP_BIT);
+            sync_at(&mut hw, 300);
+            assert_eq!(counter(&hw, 1), 0xFF00 + 50, "{timing:?}: frozen while counting up");
+            assert_eq!(overflows(&hw, 1), [], "{timing:?}: its overflow (due at 256) cancelled");
+            control(&mut hw, 1, 0);
+            sync_at(&mut hw, 310);
+            assert_eq!(counter(&hw, 1), 0xFF00 + 60, "{timing:?}: counting cycles again");
+            sync_at(&mut hw, 300 + 206 + 1);
+            assert_eq!(overflows(&hw, 1), [300 + 206], "{timing:?}: the rest of the period");
+        }
+    }
+
+    /// The scheduler equivalence check driven by the program: at random times, random writes
+    /// to any timer's reload or control (any prescaler, count-up, IRQ, start), and reads of any
+    /// counter, all through the bus. Both modes' timelines (every overflow, every access with
+    /// its value) and interrupts match.
+    /// Biased so that plenty happens: reloads of at most 256 counts (so timers overflow often),
+    /// and the start bit set 3 writes in 4 (so they mostly run).
+    #[test]
+    fn both_modes_agree_under_random_writes() {
+        let run = |timing| {
+            let mut hw = traced(timing);
+            let mut rng = seeded(0x7133_0005);
+            for t in sync_times(0x7133_0006, 1_000_000, 20_000) {
+                let gap = (t - hw.now()) as u32;
+                wait(&mut hw, gap);
+                let n = rng.random_range(0..TIMERS as u32);
+                match rng.random_range(0..4) {
+                    0 => {
+                        hw.write16(address(n), rng.random_range(0xFF00..=u16::MAX), Access::NonSeq);
+                    }
+                    1 => {
+                        let started = if rng.random_range(0..4) == 0 { 0 } else { STARTED };
+                        let control = rng.random_range(0..=u16::MAX) & CONTROL_BITS & !STARTED | started;
+                        hw.write16(address(n) + 2, control, Access::NonSeq);
+                    }
+                    _ => {
+                        hw.read16(address(n), Access::NonSeq); // its value lands in the timeline
+                    }
+                }
+            }
+            (hw.timeline(), hw.interrupt_state())
+        };
+        let ((scheduling, irqs), (polling, polled_irqs)) = (run(Timing::Scheduling), run(Timing::Polling));
+        let first_difference = scheduling.iter().zip(&polling).position(|(a, b)| a != b);
+        assert_eq!(first_difference, None, "first differing entry");
+        assert_eq!(scheduling.len(), polling.len());
+        assert_eq!(irqs, polled_irqs);
+        let overflows = scheduling.iter().filter(|e| matches!(e.kind, TimelineKind::Event(Event::Timer(_)))).count();
+        assert!(overflows > 1000, "covers many overflows: {overflows}");
+        assert!(scheduling.len() < 1 << 16, "nothing dropped from the timeline");
     }
 }
