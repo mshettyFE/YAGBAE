@@ -9,6 +9,7 @@ mod io;
 mod memory_map;
 pub(crate) mod ppu;
 pub(crate) mod scheduler;
+mod system_control;
 pub(crate) mod timers;
 mod unpredictable;
 mod waitstates;
@@ -18,13 +19,15 @@ use crate::state::{InterruptState, PpuState, SchedulerState, TimerState, WaitSta
 use crate::profile::{AccessKey, AccessKind, Profile, ProfileCounts};
 use crate::watch::{Watches, Watchpoint};
 use crate::trace::{CpuStep, DmaStep, IoAccess, IoDirection, Timeline, TimelineCapacity, TimelineEntry};
-use clocked::{Clocked, Signals, Timing, dispatch};
+use clocked::{Clocked, Signals, dispatch};
+pub(crate) use clocked::Timing;
 use interrupts::Interrupts;
 use memory_map::{Mapping, Target, decode};
 use ppu::Ppu;
 use bus_latch::BusLatches;
 use dma::{DMA_FIRST, DMA_LAST, Dma, Transfer};
 use scheduler::{Event, Scheduler};
+use system_control::SystemControl;
 use timers::Timers;
 use waitstates::WaitStates;
 use crate::bits::{align, bits, lane, repeat_byte};
@@ -69,6 +72,8 @@ pub(crate) struct Hardware {
     dma: Dma,
     /// Producer: the four timers' overflows (see `timers`).
     timers: Timers,
+    /// `POSTFLG`, and `HALTCNT`'s power-down (see `system_control`).
+    system_control: SystemControl,
     scheduler: Scheduler,
     /// How producers fill the scheduler
     timing: Timing,
@@ -110,6 +115,7 @@ impl Hardware {
             ppu: Ppu::default(),
             dma: Dma::default(),
             timers: Timers::new(timing),
+            system_control: SystemControl::default(),
             scheduler: Scheduler::default(),
             timing,
             timeline: None,
@@ -194,6 +200,7 @@ impl Hardware {
     /// Start as the BIOS leaves things when it jumps to the cartridge (with `CPU::skip_bios`).
     pub fn skip_bios(&mut self) {
         self.latches.skip_bios();
+        self.system_control.skip_bios();
     }
 
     /// Write `data` at `addr` without the side effects of a bus access: no cycles charged, no
@@ -476,6 +483,36 @@ impl Hardware {
     /// DMA unit it's non-sequential, since the bus was used in between.
     fn cpu_access(&mut self, access: Access) -> Access {
         if std::mem::take(&mut self.dma_used_bus) { Access::NonSeq } else { access }
+    }
+
+    /// Whether the CPU is halted. `IME` and the CPSR's I bit don't matter: a request
+    /// wakes the CPU either way, and then the CPU decides whether to take it. See
+    /// `design/halt.md`.
+    pub fn halted(&self) -> bool {
+        self.system_control.powered_down() && !self.interrupts.pending()
+    }
+
+    /// The CPU is about to run: a halt it was woken from is over.
+    pub fn end_halt(&mut self) {
+        self.system_control.wake();
+    }
+
+    /// The CPU is halted: let time pass to the next event (then the loop runs it, as after any
+    /// step). Scheduling jumps to the next predicted event; polling counts cycle by cycle until
+    /// a device pushes one.
+    pub fn idle(&mut self) {
+        match self.timing {
+            Timing::Scheduling => {
+                let due = self.scheduler.next_due().expect("the PPU always has an event pending");
+                let cycles = due.saturating_sub(self.scheduler.now);
+                self.advance(u32::try_from(cycles).expect("events are less than 2^32 cycles apart"));
+            }
+            Timing::Polling => {
+                while self.scheduler.next_due().is_none() {
+                    self.advance(1);
+                }
+            }
+        }
     }
 
     /// Advance time. When polling, one cycle at a time, with every producer polled each cycle.

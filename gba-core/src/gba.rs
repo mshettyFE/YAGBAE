@@ -47,7 +47,17 @@ impl Gba {
     /// A console with `rom` inserted, started without a BIOS: as if the BIOS had just jumped to
     /// the cartridge.
     pub fn new(rom: Vec<u8>) -> Gba {
-        let mut hardware = Hardware::default();
+        Gba::with_hardware(rom, Hardware::default())
+    }
+
+    /// `new`, with the hardware's timers and PPU filling the scheduler as `timing` says: for
+    /// checking the two modes against each other on whole programs.
+    #[cfg(test)]
+    pub(crate) fn with_timing(rom: Vec<u8>, timing: crate::hardware::Timing) -> Gba {
+        Gba::with_hardware(rom, Hardware::new(timing))
+    }
+
+    fn with_hardware(rom: Vec<u8>, mut hardware: Hardware) -> Gba {
         hardware.load_rom(rom);
         let mut cpu = CPU::default();
         hardware.skip_bios();
@@ -58,15 +68,16 @@ impl Gba {
     /// Run until something stops it: the end of a frame, a breakpoint, a watchpoint, or
     /// `max_steps` steps. A step that both hits a watchpoint and ends the frame stops for the
     /// watchpoint; the next `run` stops for the frame after one step.
-    /// A step is one unit of work by either bus master: a CPU instruction or a DMA unit.
+    /// A step is one unit of work: a CPU instruction, a DMA unit, or, while the CPU is halted,
+    /// time passing to the next event.
     pub fn run(&mut self, max_steps: u64) -> Stop {
         for steps in 0..max_steps {
-            // Breakpoints are checked only when the CPU is about to run. During a DMA the PC
-            // doesn't move, so checking before each unit would stop on every one.
+            // Breakpoints are checked only when the CPU is about to run. During a DMA, or while
+            // halted, the PC doesn't move, so checking before each step would stop on every one.
             // A breakpoint on the instruction `run` starts at doesn't stop it, so running again
             // after a `Stop::Breakpoint` continues past it (step > 0 logic). A `run` that starts
             // mid-DMA has taken steps by the time the CPU runs, so it does stop there.
-            if steps > 0 && !self.hardware.dma_active() {
+            if steps > 0 && !self.hardware.dma_active() && !self.hardware.halted() {
                 let next = self.cpu.next_instruction_address();
                 if self.breakpoints.contains(&next) {
                     return Stop::Breakpoint(next);
@@ -74,6 +85,7 @@ impl Gba {
             }
             let by = self.step();
             if let Some((access, value)) = self.hardware.take_watch_hit() {
+                let by = by.expect("an idle step makes no accesses");
                 return Stop::Watchpoint(WatchHit { by, access, value });
             }
             if self.hardware.take_frame_done() {
@@ -136,24 +148,42 @@ impl Gba {
         self.hardware.poke(addr, data);
     }
 
-    /// One unit of work for whichever bus master runs next, then the events that came due
-    /// Says which master ran.
-    fn step(&mut self) -> Master {
-        let by = match self.hardware.dma_step() {
-            Some(channel) => Master::Dma { channel },
-            None => {
-                let irq = self.hardware.irq_line();
-                let pc = self.cpu.next_instruction_address();
-                if self.hardware.timeline_enabled() {
-                    let kind = if self.cpu.takes_irq(irq) { StepKind::Interrupt } else { StepKind::Instruction };
-                    self.hardware.trace_step(CpuStep { kind, address: pc, opcode: self.cpu.next_opcode(), cpsr: self.cpu.cpsr() });
-                }
-                self.cpu.step(&mut self.hardware, irq);
-                Master::Cpu { pc }
+    /// One unit of work, then the events that came due. Says which master
+    /// ran, `None` for an idle step.
+    fn step(&mut self) -> Option<Master> {
+        let by = if let Some(channel) = self.hardware.dma_step() {
+            Some(Master::Dma { channel })
+        } else if self.hardware.halted() {
+            self.trace_cpu_step(StepKind::Halted);
+            self.hardware.idle();
+            None
+        } else {
+            self.hardware.end_halt();
+            let irq = self.hardware.irq_line();
+            let pc = self.cpu.next_instruction_address();
+            if self.hardware.timeline_enabled() {
+                let kind = if self.cpu.takes_irq(irq) { StepKind::Interrupt } else { StepKind::Instruction };
+                self.trace_cpu_step(kind);
             }
+            self.cpu.step(&mut self.hardware, irq);
+            Some(Master::Cpu { pc })
         };
         self.hardware.run_due_events();
         by
+    }
+
+    /// Record the CPU's step in the timeline, if it's on: at the next instruction, before it
+    /// runs.
+    fn trace_cpu_step(&mut self, kind: StepKind) {
+        if self.hardware.timeline_enabled() {
+            let address = self.cpu.next_instruction_address();
+            self.hardware.trace_step(CpuStep { kind, address, opcode: self.cpu.next_opcode(), cpsr: self.cpu.cpsr() });
+        }
+    }
+
+    /// Whether the CPU is halted (`HALTCNT`), waiting for an enabled interrupt.
+    pub fn halted(&self) -> bool {
+        self.hardware.halted()
     }
 
     /// The CPU as it is now: registers (current view and every bank), status registers,

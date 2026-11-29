@@ -217,6 +217,9 @@ pub enum StepKind {
     /// The step took an IRQ instead: the instruction at `address` didn't run; it's where the
     /// handler returns to.
     Interrupt,
+    /// The CPU is halted (`HALTCNT`): time passed to the next event, and nothing ran.
+    /// `address` is the instruction it will run on waking.
+    Halted,
 }
 
 /// One DMA unit, as it began: a read at `source`, then a write at `destination`. The value moved
@@ -271,6 +274,7 @@ impl fmt::Display for TimelineEntry {
                 let note = match kind {
                     StepKind::Instruction => "",
                     StepKind::Interrupt => "  IRQ taken instead",
+                    StepKind::Halted => "  halted until the next event",
                 };
                 // Decoded (`nZCv Ift sys`); raw if the mode bits aren't a mode.
                 let psr = Psr::try_from_bits(cpsr).map_or_else(|| format!("{cpsr:08x}"), |psr| psr.to_string());

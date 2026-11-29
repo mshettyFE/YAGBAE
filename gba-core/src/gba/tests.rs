@@ -624,3 +624,164 @@ mod timers {
         assert_eq!(gba.cpu_state().cpsr.mode, crate::state::Mode::Irq);
     }
 }
+
+/// Halting the CPU with `HALTCNT` (`design/halt.md`): a program writes it, then counts in r2.
+mod halt {
+    use super::*;
+    use crate::hardware::Timing;
+    use crate::state::Mode;
+    use crate::trace::{StepKind, TimelineCapacity, TimelineKind};
+
+    const MOV_R0_IO: u32 = 0xE3A0_0301; // mov r0, #0x04000000
+    const ADD_R0_SYSTEM_CONTROL: u32 = 0xE280_0C03; // add r0, r0, #0x300
+    const MOV_R1_0: u32 = 0xE3A0_1000; // mov r1, #0
+    const STRB_R1_HALTCNT: u32 = 0xE5C0_1001; // strb r1, [r0, #1]: HALTCNT = 0, halt
+    const ADD_R2_R2_1: u32 = 0xE282_2001; // add r2, r2, #1
+    /// The `add` after the halting `strb`: what the CPU runs on waking.
+    const AFTER_HALT: u32 = CARTRIDGE_ENTRY + 16;
+    const MODES: [Timing; 2] = [Timing::Scheduling, Timing::Polling];
+    const POSTFLG: u32 = 0x0400_0300;
+
+    /// The halting program, run up to and including the `strb`.
+    fn halted(timing: Timing) -> Gba {
+        let mut gba = Gba::with_timing(rom(&[MOV_R0_IO, ADD_R0_SYSTEM_CONTROL, MOV_R1_0, STRB_R1_HALTCNT, ADD_R2_R2_1, B_SELF]), timing);
+        gba.run(4);
+        gba
+    }
+
+    /// Start timer 0 with its IRQ, overflowing 256 cycles from now, and let its interrupt
+    /// through `IE` (and `IME` as `master` says). When it overflows.
+    fn timer_irq_in_256(gba: &mut Gba, master: bool) -> u64 {
+        gba.poke16(0x0400_0200, 1 << 3); // IE: timer 0
+        gba.poke16(0x0400_0208, master as u16); // IME
+        gba.poke16(0x0400_0100, 0xFF00);
+        gba.poke16(0x0400_0102, 1 << 7 | 1 << 6);
+        gba.cycles() + 256
+    }
+
+    /// No instruction runs while halted; one idle step jumps to the waking event (the timer,
+    /// before the PPU's first event at 960), and with `IME` off the CPU carries on after the
+    /// write without taking the IRQ.
+    #[test]
+    fn halts_until_an_enabled_interrupt_then_carries_on() {
+        for timing in MODES {
+            let mut gba = halted(timing);
+            let overflow = timer_irq_in_256(&mut gba, false);
+            assert!(gba.halted(), "{timing:?}");
+            assert_eq!(gba.run(1), Stop::StepLimit);
+            assert_eq!(gba.cycles(), overflow, "{timing:?}: time jumped to the overflow");
+            assert!(!gba.halted(), "{timing:?}: IE AND IF wakes it, whatever IME says");
+            assert_eq!(gba.cpu_state().registers[2], 0, "{timing:?}: nothing ran while halted");
+            gba.run(1);
+            assert_eq!(gba.cpu_state().registers[2], 1, "{timing:?}: the instruction after the write");
+            assert_eq!(gba.cpu_state().cpsr.mode, Mode::System, "{timing:?}: no IRQ taken");
+        }
+    }
+
+    /// With `IME` on (and the CPSR's I bit clear), the waking interrupt is taken.
+    #[test]
+    fn wakes_into_the_irq_when_enabled() {
+        let mut gba = halted(Timing::Scheduling);
+        timer_irq_in_256(&mut gba, true);
+        gba.run(2);
+        assert_eq!(gba.cpu_state().cpsr.mode, Mode::Irq);
+        assert_eq!(gba.cpu_state().registers[2], 0, "the add hasn't run: the IRQ came first");
+    }
+
+    /// Nothing to wake it: it stays halted, and frames still end (the emulator doesn't hang).
+    #[test]
+    fn stays_halted_with_nothing_to_wake_it() {
+        let mut gba = halted(Timing::Scheduling);
+        gba.run_frame();
+        gba.run_frame();
+        assert!(gba.halted());
+        assert_eq!(gba.cpu_state().registers[2], 0);
+        assert!(gba.cycles() > 228 * LINE, "time went on");
+    }
+
+    /// Each idle step is time passing to the next event: the PPU's `HBlankStart` at 960, then
+    /// `LineEnd` at 1232.
+    #[test]
+    fn an_idle_step_goes_to_the_next_event() {
+        for timing in MODES {
+            let mut gba = halted(timing);
+            assert!(gba.cycles() < 960);
+            gba.run(1);
+            assert_eq!(gba.cycles(), 960, "{timing:?}");
+            gba.run(1);
+            assert_eq!(gba.cycles(), 1232, "{timing:?}");
+        }
+    }
+
+    /// `POSTFLG` is 1 after the (skipped) BIOS, and a byte write to it doesn't halt; a halfword
+    /// write covering `HALTCNT` does.
+    #[test]
+    fn only_writes_reaching_haltcnt_halt() {
+        let mut gba = Gba::new(rom(&[B_SELF]));
+        assert_eq!(gba.peek8(POSTFLG), 1, "as the BIOS leaves it");
+        gba.poke8(POSTFLG, 0);
+        assert_eq!((gba.peek8(POSTFLG), gba.halted()), (0, false));
+        gba.poke16(POSTFLG, 0x0001);
+        assert_eq!((gba.peek8(POSTFLG), gba.halted()), (1, true));
+    }
+
+    /// DMA runs while the CPU is halted: an HBlank DMA records `VCOUNT` on every visible line.
+    #[test]
+    fn dma_runs_while_halted() {
+        let mut gba = halted(Timing::Scheduling);
+        gba.poke32(0x0400_00B0, 0x0400_0006); // DMA0 SAD: VCOUNT
+        gba.poke32(0x0400_00B4, 0x0200_0000); // DAD: EWRAM
+        gba.poke16(0x0400_00B8, 1);
+        gba.poke16(0x0400_00BA, 1 << 15 | 2 << 12 | 1 << 9 | 2 << 7); // HBlank, repeat, fixed source
+        gba.run_frame();
+        let lines: Vec<u16> = (0..160).map(|i| gba.peek16(0x0200_0000 + 2 * i)).collect();
+        assert_eq!(lines, (0..160).collect::<Vec<u16>>());
+        assert!(gba.halted(), "still halted: nothing enabled in IE");
+    }
+
+    /// A breakpoint on the instruction after the halting write stops once, when the CPU is
+    /// about to run it after waking; not before each idle step. The timer wakes it after
+    /// 2048 cycles (32 counts at F/64), so several idle steps come first (the PPU's events).
+    #[test]
+    fn a_breakpoint_after_the_halt_stops_once() {
+        let mut gba = halted(Timing::Scheduling);
+        gba.poke16(0x0400_0200, 1 << 3); // IE: timer 0
+        gba.poke16(0x0400_0100, 0xFFE0);
+        gba.poke16(0x0400_0102, 1 << 7 | 1 << 6 | 1); // start, IRQ, F/64
+        let overflow = gba.cycles() + 32 * 64;
+        gba.add_breakpoint(AFTER_HALT);
+        assert_eq!(gba.run(100), Stop::Breakpoint(AFTER_HALT));
+        assert_eq!(gba.cycles(), overflow, "stopped once woken, not at an idle step before");
+        assert_eq!(gba.run(1), Stop::StepLimit);
+        assert_eq!(gba.cpu_state().registers[2], 1);
+    }
+
+    /// Idle steps are CPU steps of kind `Halted`, at the instruction the CPU runs on waking.
+    #[test]
+    fn the_timeline_records_idle_steps() {
+        let mut gba = halted(Timing::Scheduling);
+        gba.enable_timeline(TimelineCapacity::all(100));
+        gba.run(2);
+        let steps: Vec<(StepKind, u32)> = gba.timeline().iter().filter_map(|e| match e.kind {
+            TimelineKind::Cpu(step) => Some((step.kind, step.address)),
+            _ => None,
+        }).collect();
+        assert_eq!(steps, [(StepKind::Halted, AFTER_HALT); 2]);
+    }
+
+    /// The scheduler equivalence check on a whole program: halted, woken by a timer IRQ which
+    /// the CPU takes, both timing modes record the same timeline and end at the same time.
+    #[test]
+    fn both_timing_modes_agree() {
+        let run = |timing| {
+            let mut gba = halted(timing);
+            gba.enable_timeline(TimelineCapacity::all(1000));
+            timer_irq_in_256(&mut gba, true);
+            gba.run(200);
+            (gba.timeline(), gba.cycles(), gba.cpu_state())
+        };
+        let (scheduling, polling) = (run(Timing::Scheduling), run(Timing::Polling));
+        assert!(scheduling.0.iter().any(|e| matches!(e.kind, TimelineKind::Cpu(step) if step.kind == StepKind::Interrupt)), "the IRQ was taken");
+        assert_eq!(scheduling, polling);
+    }
+}

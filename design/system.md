@@ -167,7 +167,7 @@ Per piece, listed in the order of work below.
 
 ## Not yet
 
-- Halt (`HALTCNT`): not needed; the test ROMs spin in a branch-to-self.
+- Halt (`HALTCNT`): done, see `halt.md`. Stop mode behaves like Halt until the keypad exists.
 - Timers, sound, keypad, serial: each should be "add an `Event` variant, a register
   range in the dispatch table, and an `Irq` variant".
 - BIOS: real BIOS loading and HLE come after skip-BIOS works.
