@@ -1,9 +1,9 @@
 //! The compositor's ordering: which layer is in front of which.
 //!
-//! So far only the backgrounds' order, sorted once per stretch of pixels 
-//! (a sorted list, per stretch. Cheaper than prio queue at this size).
-//! Placing the OBJ pixel into it, keeping
-//! the top two, windows and blending come next.
+//! So far: the backgrounds' order, sorted once per stretch of pixels
+//! (a sorted list, per stretch. Cheaper than prio queue at this size), and per pixel the
+//! OBJ pixel placed into it, keeping the top two opaque pixels. Windows and blending come
+//! next.
 //!
 
 use crate::bitset::{BitSet, Member};
@@ -80,6 +80,77 @@ pub fn sort_backgrounds(enabled: Layers, priorities: [u8; BACKGROUND_COUNT]) -> 
     // gives the one right order, without the allocation a stable sort may make.
     order.layers[..order.len].sort_unstable_by_key(|&layer| (priorities[layer as usize], layer as usize));
     order
+}
+
+/// One layer's pixel, before ordering.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Candidate {
+    pub layer: Layer,
+    /// 0 (front) to `LOWEST_PRIORITY`: a background's from its `BGnCNT`, OBJ's from whichever
+    /// sprite won this pixel in the sprite stage.
+    pub priority: u8,
+    /// The BGR555 colour, or `None` where the layer is transparent here.
+    pub color: Option<u16>,
+}
+
+/// A pixel that made it through the ordering: opaque by construction.
+/// The priority has done its job and isn't kept.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Opaque {
+    pub layer: Layer,
+    pub color: u16,
+}
+
+/// The top two opaque pixels at one position, front first.
+///
+/// - `backgrounds`: this pixel's background candidates, in `sort_backgrounds`' order.
+/// - `obj`: the OBJ pixel, placed in front of every background with the same or a worse
+///   (higher) priority. `color: None` where no sprite drew.
+/// - `backdrop`: the backdrop colour (palette entry 0), always last and always opaque.
+///
+/// There's always a top. The second is `None` only when the top is the backdrop: nothing is
+/// under it. Blending needs the second, which is why the walk doesn't stop at the first.
+pub fn top_two(backgrounds: &[Candidate], obj: Candidate, backdrop: u16) -> (Opaque, Option<Opaque>) {
+    debug_assert_eq!(obj.layer, Layer::Obj);
+    debug_assert!(
+        backgrounds.windows(2).all(|pair| (pair[0].priority, pair[0].layer as u8) < (pair[1].priority, pair[1].layer as u8)),
+        "backgrounds not in sorted order: {backgrounds:?}"
+    );
+    // OBJ goes before the first background that it ties with or beats.
+    let place = backgrounds.iter().position(|background| obj.priority <= background.priority).unwrap_or(backgrounds.len());
+    let (in_front, behind) = backgrounds.split_at(place);
+
+    // Offer every candidate front to back; the first two opaque ones are kept.
+    let mut kept = FirstTwo::default();
+    for background in in_front {
+        kept.offer(background.layer, background.color);
+    }
+    kept.offer(obj.layer, obj.color);
+    for background in behind {
+        kept.offer(background.layer, background.color);
+    }
+    kept.offer(Layer::Backdrop, Some(backdrop));
+    (kept.first.expect("the backdrop is always opaque"), kept.second)
+}
+
+/// The first two opaque pixels offered, in the order they came.
+#[derive(Default)]
+struct FirstTwo {
+    first: Option<Opaque>,
+    second: Option<Opaque>,
+}
+
+impl FirstTwo {
+    /// Keep `layer`'s pixel if it's opaque (`color` isn't `None`) and fewer than two are kept.
+    fn offer(&mut self, layer: Layer, color: Option<u16>) {
+        let Some(color) = color else { return };
+        let pixel = Some(Opaque { layer, color });
+        if self.first.is_none() {
+            self.first = pixel;
+        } else if self.second.is_none() {
+            self.second = pixel;
+        }
+    }
 }
 
 #[cfg(test)]
