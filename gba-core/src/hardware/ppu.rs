@@ -18,13 +18,17 @@ use super::dma::StartTiming;
 use super::interrupts::Interrupt;
 use super::io::ByteMask;
 use super::scheduler::Scheduler;
+use crate::bus::Width;
 use crate::field::Field;
 use crate::state::PpuState;
 use registers::LcdRegisters;
+use video_memory::VideoMemory;
+pub use video_memory::Region;
 
 mod compositor;
 mod frame;
 mod registers;
+mod video_memory;
 pub use registers::{LCD_FIRST, LCD_LAST};
 
 /// IO offsets of the PPU's registers.
@@ -71,6 +75,8 @@ pub struct Ppu {
     dot: u32,
     /// The LCD registers as written, `DISPSTAT`'s enables and LYC included.
     lcd: LcdRegisters,
+    /// Palette RAM, VRAM and OAM.
+    video: VideoMemory,
 }
 
 impl Ppu {
@@ -125,6 +131,16 @@ impl Ppu {
     /// `registers`, `DISPCNT`).
     pub fn write(&mut self, offset: u32, value: u16, mask: ByteMask, from_bios: bool) {
         self.lcd.write(offset, value, mask, from_bios);
+    }
+
+    /// The value at `offset` in palette RAM, VRAM or OAM. No side effects.
+    pub fn read_video<T: Width>(&self, region: Region, offset: u32) -> T {
+        self.video.read(region, offset)
+    }
+
+    /// Write palette RAM, VRAM or OAM, with their byte-write quirks (see `video_memory`).
+    pub fn write_video<T: Width>(&mut self, region: Region, offset: u32, data: T) {
+        self.video.write(region, offset, data);
     }
 
     /// `DISPSTAT`'s writable bits, as stored: the interrupt enables and LYC.

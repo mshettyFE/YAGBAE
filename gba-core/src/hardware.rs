@@ -25,7 +25,7 @@ pub(crate) use clocked::Timing;
 use interrupts::Interrupts;
 use keypad::{Keypad, Keys};
 use memory_map::{Mapping, Target, decode};
-use ppu::Ppu;
+use ppu::{Ppu, Region};
 use bus_latch::BusLatches;
 use dma::{DMA_FIRST, DMA_LAST, Dma, Transfer};
 use scheduler::{Event, Scheduler};
@@ -41,9 +41,6 @@ const BIOS_SIZE: u32 = 16 * KB;
 const EWRAM_SIZE: u32 = 256 * KB;
 const IWRAM_SIZE: u32 = 32 * KB;
 const IO_SIZE: u32 = KB;
-const PALETTE_SIZE: u32 = KB;
-const VRAM_SIZE: u32 = 96 * KB;
-const OAM_SIZE: u32 = KB;
 const MAX_ROM_SIZE: u32 = 32 * MB;
 const SAVE_SIZE: u32 = 64 * KB;
 
@@ -64,10 +61,6 @@ const BIOS_BOOT_IO: [(u32, u16); 8] = [
     (0x134, 0x8000),
 ];
 
-/// VRAM offsets at or past this are object (sprite) tiles, where byte writes are ignored.
-/// TODO: in bitmap modes (DISPCNT mode 3-5) the background area extends to 0x14000.
-const VRAM_OBJ_START: u32 = 0x1_0000;
-
 #[derive(Clone)]
 pub(crate) struct Hardware {
     bios: Box<[u8]>,
@@ -75,9 +68,6 @@ pub(crate) struct Hardware {
     iwram: Box<[u8]>,
     /// IO registers no device owns yet (see `io.rs`). Shrinks as devices are added.
     io_fallback: Box<[u8]>,
-    palette: Box<[u8]>,
-    vram: Box<[u8]>,
-    oam: Box<[u8]>,
     rom: Box<[u8]>,
     /// SRAM. TODO: Flash and EEPROM saves, which are command-driven rather than memory.
     save: Box<[u8]>,
@@ -85,7 +75,7 @@ pub(crate) struct Hardware {
     interrupts: Interrupts,
     /// Consumer: `WAITCNT`, and what accesses cost.
     wait_states: WaitStates,
-    /// Producer: scanline timing.
+    /// Producer: scanline timing. Also holds palette RAM, VRAM and OAM (see `ppu`).
     ppu: Ppu,
     /// The second bus master: four DMA channels (see `dma`).
     dma: Dma,
@@ -126,9 +116,6 @@ impl Hardware {
             ewram: zeroed(EWRAM_SIZE),
             iwram: zeroed(IWRAM_SIZE),
             io_fallback: zeroed(IO_SIZE),
-            palette: zeroed(PALETTE_SIZE),
-            vram: zeroed(VRAM_SIZE),
-            oam: zeroed(OAM_SIZE),
             rom: Box::new([]),
             save: zeroed(SAVE_SIZE),
             interrupts: Interrupts::default(),
@@ -252,9 +239,9 @@ impl Hardware {
             Target::Ewram => load(&self.ewram, offset),
             Target::Iwram => load(&self.iwram, offset),
             Target::Io => self.io_read(offset),
-            Target::Palette => load(&self.palette, offset),
-            Target::Vram => load(&self.vram, vram_offset(offset)),
-            Target::Oam => load(&self.oam, offset),
+            Target::Palette => self.ppu.read_video(Region::Palette, offset),
+            Target::Vram => self.ppu.read_video(Region::Vram, offset),
+            Target::Oam => self.ppu.read_video(Region::Oam, offset),
             Target::Rom { .. } => self.load_rom_value(offset),
             // 8-bit bus: wider reads see the addressed byte repeated across the value.
             Target::Save => T::from_u32(repeat_byte(self.save[m.offset(addr) as usize])),
@@ -287,16 +274,9 @@ impl Hardware {
             Target::Ewram => store(&mut self.ewram, offset, data),
             Target::Iwram => store(&mut self.iwram, offset, data),
             Target::Io => self.io_write(offset, data),
-            Target::Palette => store_video(&mut self.palette, offset, data),
-            Target::Vram => {
-                let offset = vram_offset(offset);
-                if T::SIZE != Size::Byte || offset < VRAM_OBJ_START {
-                    store_video(&mut self.vram, offset, data);
-                }
-            }
-            // Byte writes to OAM are ignored.
-            Target::Oam if T::SIZE == Size::Byte => {}
-            Target::Oam => store(&mut self.oam, offset, data),
+            Target::Palette => self.ppu.write_video(Region::Palette, offset, data),
+            Target::Vram => self.ppu.write_video(Region::Vram, offset, data),
+            Target::Oam => self.ppu.write_video(Region::Oam, offset, data),
             // 8-bit bus: wider writes store the byte lane the address selects. Unverified.
             Target::Save => self.save[m.offset(addr) as usize] = lane(data, addr),
         }
@@ -647,11 +627,6 @@ fn writes_dma_registers(addr: u32) -> bool {
         Some(m) if m.target == Target::Io => (DMA_FIRST..=DMA_LAST).contains(&m.offset(addr)),
         _ => false, // unmapped, or not IO
     }
-}
-
-/// VRAM's 128 KB period holds 96 KB: the last 32 KB mirrors the 32 KB before it.
-fn vram_offset(offset: u32) -> u32 {
-    if offset >= VRAM_SIZE { offset - 32 * KB } else { offset }
 }
 
 /// Little-endian load of a `T` at `offset`.
