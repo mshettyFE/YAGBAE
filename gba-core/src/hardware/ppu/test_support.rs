@@ -40,7 +40,13 @@ pub const VRAM: u32 = 0x0600_0000;
 
 /// `DISPCNT`: mode 3, and BG2 shown (bit 10).
 pub const MODE_3: u16 = 3;
+pub const MODE_4: u16 = 4;
+pub const MODE_5: u16 = 5;
+/// `DISPCNT` bit 4: frame 1 of modes 4 and 5.
+pub const FRAME_1: u16 = 1 << 4;
 pub const SHOW_BG2: u16 = 1 << 10;
+/// Where frame 1 of modes 4 and 5 starts.
+pub const VRAM_FRAME_1: u32 = VRAM + 0xA000;
 /// 1.0 in the affine registers' 8.8 fixed point.
 pub const ONE: u16 = 0x100;
 

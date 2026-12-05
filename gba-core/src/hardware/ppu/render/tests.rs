@@ -1,19 +1,22 @@
 //! The two drivers through `Hardware`, in both timing modes: which pixels a write reaches,
 //! nothing drawn outside the visible lines, the HBlank DMA landing after the line is drawn
 //! (on the backdrop alone), and all four combinations drawing the same frames under random
-//! writes to everything drawing reads (the backdrop, mode 3's bitmap, `DISPCNT`, `BG2CNT`,
-//! BG2's affine registers).
+//! writes to everything drawing reads (the background palette, the bitmap modes' VRAM,
+//! `DISPCNT`, `BG2CNT`, BG2's affine registers).
 
 use super::super::frame::{Frame, HEIGHT, WIDTH};
-use super::super::test_support::{BACKDROP, BG2CNT, BG2PA, BG2PD, BG2X, BG2Y, DISPCNT, FRAME, IO, LINE, MODE_3, ONE, PIXEL, SHOW_BG2, TIMINGS, VRAM, combinations, run_to, write_at};
+use super::super::test_support::{BACKDROP, BG2CNT, BG2PA, BG2PD, BG2X, BG2Y, DISPCNT, FRAME, FRAME_1, IO, LINE, MODE_3, MODE_4, MODE_5, ONE, PIXEL, SHOW_BG2, TIMINGS, VRAM, combinations, run_to, write_at};
 use super::super::{HBLANK_START_DOT, Rendering};
 use crate::bus::{Access, Bus};
 use crate::hardware::Hardware;
 use crate::hardware::clocked::Timing;
 use crate::test_rng::{RngExt, seeded};
 
-/// Mode 3's bitmap: 240 × 160 colours of 2 bytes.
+/// The bitmap modes' part of VRAM: mode 3's 240 × 160 colours of 2 bytes, which also covers
+/// both frames of modes 4 and 5.
 const BITMAP_BYTES: u32 = (WIDTH * HEIGHT * 2) as u32;
+/// Palette RAM's background half: 256 colours of 2 bytes.
+const BG_PALETTE_BYTES: u32 = 256 * 2;
 const RED: u16 = 0x001F;
 const BLUE: u16 = 0x7C00;
 
@@ -112,6 +115,9 @@ fn frames_with(timing: Timing, rendering: Rendering, writes: &[(u64, u32, u16)],
     for offset in (0..BITMAP_BYTES).step_by(2) {
         hw.poke(VRAM + offset, (offset * 7 % 0x7FFF) as u16);
     }
+    for offset in (2..BG_PALETTE_BYTES).step_by(2) {
+        hw.poke(BACKDROP + offset, (offset * 13 % 0x7FFF) as u16);
+    }
     hw.poke(DISPCNT, MODE_3 | SHOW_BG2);
     hw.poke(BG2PA, ONE);
     hw.poke(BG2PD, ONE);
@@ -137,9 +143,12 @@ fn frames_with(timing: Timing, rendering: Rendering, writes: &[(u64, u32, u16)],
 /// point are written separately, as a 16-bit bus does.
 fn random_write(rng: &mut impl RngExt) -> (u32, u16) {
     match rng.random_range(0..12) {
-        0 | 1 => (BACKDROP, rng.random_range(0..=0x7FFF)),
+        0 | 1 => (BACKDROP + 2 * rng.random_range(0..BG_PALETTE_BYTES / 2), rng.random_range(0..=0x7FFF)),
         2..=5 => (VRAM + 2 * rng.random_range(0..BITMAP_BYTES / 2), rng.random()),
-        6 => (DISPCNT, [0, MODE_3][rng.random_range(0..2)] | [0, SHOW_BG2][rng.random_range(0..2)]),
+        6 => {
+            let mode = [0, MODE_3, MODE_4, MODE_5][rng.random_range(0..4)];
+            (DISPCNT, mode | [0, FRAME_1][rng.random_range(0..2)] | [0, SHOW_BG2][rng.random_range(0..2)])
+        }
         7 => (BG2CNT, rng.random()),
         8 => (BG2PA + 2 * rng.random_range(0..4), rng.random_range(-2 * ONE as i32..=2 * ONE as i32) as u16),
         _ => {

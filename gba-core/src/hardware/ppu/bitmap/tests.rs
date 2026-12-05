@@ -1,11 +1,12 @@
-//! Mode 3 through `Hardware`, both drivers: each VRAM colour lands on its own pixel, BG2 shows
-//! only when enabled and in mode 3, changes mid-line reach the pixels after them, and BG2's
-//! affine mapping: scrolling, zooming, the outside transparent, the reference points' writes,
-//! per-line advance and VBlank reload.
+//! The bitmap modes through `Hardware`, both drivers. Mode 3 for most of it: BG2 shows only
+//! when enabled and in a bitmap mode, changes mid-line reach the pixels after them, and BG2's
+//! affine mapping (scrolling, zooming, the outside transparent, the reference points' writes,
+//! per-line advance and VBlank reload). Then each mode's picture from a table: every pixel,
+//! in the frame selected; and mode 4's index 0 transparent, and mode 5 scrolled.
 
 use super::super::Rendering;
 use super::super::frame::{HEIGHT, WIDTH};
-use super::super::test_support::{BACKDROP, BG2PA, BG2PB, BG2PC, BG2PD, BG2X, BG2Y, DISPCNT, FRAME, LINE, MODE_3, ONE, PIXEL, RENDERINGS, SHOW_BG2, VRAM, run_to, write_at};
+use super::super::test_support::{BACKDROP, BG2PA, BG2PB, BG2PC, BG2PD, BG2X, BG2Y, DISPCNT, FRAME, FRAME_1, LINE, MODE_3, MODE_4, MODE_5, ONE, PIXEL, RENDERINGS, SHOW_BG2, VRAM, VRAM_FRAME_1, run_to, write_at};
 use crate::hardware::Hardware;
 use crate::hardware::clocked::Timing;
 
@@ -16,21 +17,31 @@ fn pattern(x: usize, y: usize) -> u16 {
     ((x * 7 + y * 131) % 0x7C00) as u16
 }
 
-/// Mode 3 hardware, `rendering`, with `pattern` in VRAM, the backdrop set, `DISPCNT` as given
-/// and BG2's mapping the identity (`PA` = `PD` = 1.0, as the BIOS leaves them; power-on has
-/// 0), all before the first pixel.
-fn mode3(rendering: Rendering, dispcnt: u16) -> Hardware {
+/// Bitmap-mode hardware, `rendering`, all set before the first pixel: VRAM (and for mode 4
+/// the palette) filled by `fill`, the backdrop set, `DISPCNT` as given, and BG2's mapping the
+/// identity (`PA` = `PD` = 1.0, as the BIOS leaves them; power-on has 0).
+fn bitmap_hw(rendering: Rendering, dispcnt: u16, fill: fn(&mut Hardware)) -> Hardware {
     let mut hw = Hardware::with_rendering(Timing::Scheduling, rendering);
-    for y in 0..HEIGHT {
-        for x in 0..WIDTH {
-            hw.poke(VRAM + 2 * (y * WIDTH + x) as u32, pattern(x, y));
-        }
-    }
+    fill(&mut hw);
     hw.poke(BACKDROP, BACKDROP_COLOR);
     hw.poke(DISPCNT, dispcnt);
     hw.poke(BG2PA, ONE);
     hw.poke(BG2PD, ONE);
     hw
+}
+
+/// Mode 3's bitmap: `pattern`, 240 × 160 colours, 480 bytes a row.
+fn fill_mode3(hw: &mut Hardware) {
+    for y in 0..HEIGHT {
+        for x in 0..WIDTH {
+            hw.poke(VRAM + 2 * (y * WIDTH + x) as u32, pattern(x, y));
+        }
+    }
+}
+
+/// Mode 3 hardware with `pattern` in VRAM: what most of the tests below draw.
+fn mode3(rendering: Rendering, dispcnt: u16) -> Hardware {
+    bitmap_hw(rendering, dispcnt, fill_mode3)
 }
 
 /// A whole-pixel reference point, as a 32-bit write (both halves at once).
@@ -55,20 +66,6 @@ fn affine_frame(rendering: Rendering, setup: impl Fn(&mut Hardware)) -> Hardware
     setup(&mut hw);
     run_to(&mut hw, FRAME);
     hw
-}
-
-/// Every pixel shows the colour at `VRAM + 2 (240 y + x)`: row by row, 480 bytes a row.
-#[test]
-fn each_vram_colour_lands_on_its_own_pixel() {
-    for rendering in RENDERINGS {
-        let mut hw = mode3(rendering, MODE_3 | SHOW_BG2);
-        run_to(&mut hw, FRAME);
-        for y in 0..HEIGHT {
-            for x in 0..WIDTH {
-                assert_eq!(hw.ppu.frame.pixel(x, y), pattern(x, y), "{rendering:?}: ({x}, {y})");
-            }
-        }
-    }
 }
 
 /// Bit 15 isn't colour.
@@ -231,5 +228,135 @@ fn vblank_reloads_from_the_registers() {
         assert_eq!(hw.ppu.frame.line(0), expected_line(|x| (x as i32, 20)), "{rendering:?}: line 0 from BG2Y");
         assert_eq!(hw.ppu.frame.line(139), expected_line(|x| (x as i32, 159)), "{rendering:?}: advancing a row a line");
         assert_eq!(hw.ppu.frame.line(140), expected_line(|x| (x as i32, 160)), "{rendering:?}: past the bitmap");
+    }
+}
+
+// Modes 4 and 5.
+
+/// A palette index for each mode 4 pixel: 0 (transparent) every 7th pixel, 1–255 otherwise;
+/// `frame` shifts it so the two frames differ.
+fn index(x: usize, y: usize, frame: usize) -> u8 {
+    let n = x + 3 * y + 50 * frame;
+    if n % 7 == 0 { 0 } else { (n % 255 + 1) as u8 }
+}
+
+/// Background palette entry `index`'s colour: distinct, and none the backdrop's.
+fn palette(index: u8) -> u16 {
+    (index as u16 * 97) % 0x7C00
+}
+
+/// Mode 4's two frames, `index` in each (240 × 160 bytes, 240 a row), and the background
+/// palette `palette` (entry 0 left for the backdrop).
+fn fill_mode4(hw: &mut Hardware) {
+    for (frame, base) in [VRAM, VRAM_FRAME_1].into_iter().enumerate() {
+        for y in 0..HEIGHT {
+            // Halfword pokes: VRAM can't take a lone byte (it would be doubled).
+            for x in (0..WIDTH).step_by(2) {
+                let pair = u16::from_le_bytes([index(x, y, frame), index(x + 1, y, frame)]);
+                hw.poke(base + (y * WIDTH + x) as u32, pair);
+            }
+        }
+    }
+    for i in 1..=255 {
+        hw.poke(BACKDROP + 2 * i as u32, palette(i));
+    }
+}
+
+/// Index 0 is transparent, not palette entry 0's colour. On screen the two look the same
+/// while BG2 is the only layer (palette entry 0 is the backdrop), so this asks the layer
+/// directly: a pixel with index 0 gives no colour at all.
+#[test]
+fn mode_4_index_0_is_transparent() {
+    let hw = bitmap_hw(Rendering::CatchUp, MODE_4 | SHOW_BG2, fill_mode4);
+    let identity = hw.ppu.lcd.affine_line(super::super::registers::AFFINE_BG2);
+    let (zero, nonzero) = (0, 1); // line 0: index(0, 0, 0) is 0, index(1, 0, 0) isn't
+    assert_eq!((index(zero, 0, 0), index(nonzero, 0, 0) != 0), (0, true));
+    assert_eq!(hw.ppu.bitmap_pixel(super::MODE_4, false, &identity, zero), None);
+    assert_eq!(hw.ppu.bitmap_pixel(super::MODE_4, false, &identity, nonzero), Some(palette(index(nonzero, 0, 0))));
+}
+
+/// A mode 5 colour for each pixel of each frame.
+fn pattern5(x: usize, y: usize, frame: usize) -> u16 {
+    ((x * 5 + y * 211 + frame * 1000) % 0x7C00) as u16
+}
+
+/// Mode 5's bitmap size, written out: 160 × 128.
+const MODE5_WIDTH: usize = 160;
+const MODE5_HEIGHT: usize = 128;
+
+/// Mode 5's two frames, `pattern5` in each (160 × 128 colours, 320 bytes a row).
+fn fill_mode5(hw: &mut Hardware) {
+    for (frame, base) in [VRAM, VRAM_FRAME_1].into_iter().enumerate() {
+        for y in 0..MODE5_HEIGHT {
+            for x in 0..MODE5_WIDTH {
+                hw.poke(base + 2 * (y * MODE5_WIDTH + x) as u32, pattern5(x, y, frame));
+            }
+        }
+    }
+}
+
+/// Mode 5 goes through BG2's affine line like mode 3: scrolled 100 right, only its last 60
+/// columns show.
+#[test]
+fn mode_5_scrolls() {
+    for rendering in RENDERINGS {
+        let mut hw = bitmap_hw(rendering, MODE_5 | SHOW_BG2, fill_mode5);
+        hw.poke(BG2X, reference(100));
+        run_to(&mut hw, FRAME);
+        let expected: Vec<u16> = (0..WIDTH).map(|x| if x + 100 < MODE5_WIDTH { pattern5(x + 100, 10, 0) } else { BACKDROP_COLOR }).collect();
+        assert_eq!(hw.ppu.frame.line(10), expected, "{rendering:?}");
+    }
+}
+
+/// One bitmap mode, as the table test sees it: how VRAM is filled, and the colour each screen
+/// pixel should show from frame 0 or 1. Written out from GBATEK's layouts, not from
+/// `bitmap.rs`'s table, so the two check each other.
+struct Case {
+    name: &'static str,
+    mode: u16,
+    fill: fn(&mut Hardware),
+    /// Whether the frame select shows frame 1 (mode 3 has one frame, and ignores it).
+    two_frames: bool,
+    expected: fn(usize, usize, usize) -> u16,
+}
+
+const CASES: [Case; 3] = [
+    Case { name: "mode 3", mode: MODE_3, fill: fill_mode3, two_frames: false, expected: |x, y, _| pattern(x, y) },
+    Case {
+        name: "mode 4",
+        mode: MODE_4,
+        fill: fill_mode4,
+        two_frames: true,
+        // Index 0 shows what's behind: the backdrop.
+        expected: |x, y, frame| match index(x, y, frame) {
+            0 => BACKDROP_COLOR,
+            i => palette(i),
+        },
+    },
+    Case {
+        name: "mode 5",
+        mode: MODE_5,
+        fill: fill_mode5,
+        two_frames: true,
+        expected: |x, y, frame| if x < MODE5_WIDTH && y < MODE5_HEIGHT { pattern5(x, y, frame) } else { BACKDROP_COLOR },
+    },
+];
+
+/// Every bitmap mode, with the frame select off and on, both renderings: every pixel of the
+/// frame shows what that mode puts there, from the frame selected (where it has two).
+#[test]
+fn each_mode_draws_its_bitmap_from_the_selected_frame() {
+    for rendering in RENDERINGS {
+        for case in &CASES {
+            for select in [0, FRAME_1] {
+                let mut hw = bitmap_hw(rendering, case.mode | SHOW_BG2 | select, case.fill);
+                run_to(&mut hw, FRAME);
+                let frame = usize::from(case.two_frames && select != 0);
+                for y in 0..HEIGHT {
+                    let expected: Vec<u16> = (0..WIDTH).map(|x| (case.expected)(x, y, frame)).collect();
+                    assert_eq!(hw.ppu.frame.line(y), expected, "{rendering:?}, {}, frame select {}, line {y}", case.name, select != 0);
+                }
+            }
+        }
     }
 }
