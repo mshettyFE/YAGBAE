@@ -33,6 +33,7 @@ mod affine_tiles;
 mod bitmap;
 mod compositor;
 mod frame;
+mod mosaic;
 mod registers;
 mod render;
 mod sprite;

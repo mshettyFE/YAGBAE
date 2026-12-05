@@ -40,6 +40,7 @@ pub const WIN0V: u32 = IO + 0x044;
 pub const WIN1V: u32 = IO + 0x046;
 pub const WININ: u32 = IO + 0x048;
 pub const WINOUT: u32 = IO + 0x04A;
+pub const MOSAIC: u32 = IO + 0x04C;
 /// BG2's scroll (ignored by affine and bitmap backgrounds).
 pub const BG2HOFS: u32 = IO + 0x018;
 pub const BG2VOFS: u32 = IO + 0x01A;

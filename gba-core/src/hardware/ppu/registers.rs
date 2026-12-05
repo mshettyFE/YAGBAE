@@ -26,6 +26,7 @@ pub const WIN0V: u32 = 0x044;
 pub const WIN1V: u32 = 0x046;
 pub const WININ: u32 = 0x048;
 pub const WINOUT: u32 = 0x04A;
+pub const MOSAIC: u32 = 0x04C;
 /// `BG0CNT`; BG1CNT–BG3CNT follow, one halfword each (`bgcnt`).
 const BG0CNT: u32 = 0x008;
 
@@ -252,6 +253,18 @@ impl LcdRegisters {
             let (x, y) = self.internal_reference[background];
             self.internal_reference[background] = (x + self.parameter(background, PB), y + self.parameter(background, PD));
         }
+    }
+
+    /// Affine `background`'s line `lines` before the current one, as far as the parameters
+    /// go: the current origin moved back by `lines` · (`PB`, `PD`). For vertical mosaic, the
+    /// block's first line. *Verify*: hardware may latch that line's origin instead (they
+    /// differ only if the registers change within a block).
+    pub fn affine_line_back(&self, background: usize, lines: usize) -> AffineLine {
+        let mut line = self.affine_line(background);
+        let lines = lines as i32;
+        line.origin.0 -= lines * self.parameter(background, PB);
+        line.origin.1 -= lines * self.parameter(background, PD);
+        line
     }
 
     /// Affine `background`'s current line: its internal reference point, and `PA` / `PC`.

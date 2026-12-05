@@ -4,6 +4,8 @@
 //! reads.
 
 use super::affine::{FRACTION_BITS, parameter};
+use super::mosaic::Mosaic;
+use super::registers::MOSAIC as MOSAIC_REGISTER;
 use super::frame::WIDTH;
 use super::text::{Half, TILE_SIZE, TileColors, TilePixel};
 use super::{Ppu, Region};
@@ -308,11 +310,11 @@ impl Ppu {
         });
         let queue = line_sprites(&oam, line, line_budget(HBLANK_FREE.flag(dispcnt)));
         let one_dimensional = ONE_DIMENSIONAL.flag(dispcnt);
+        let mosaic = Mosaic::new(self.lcd.stored(MOSAIC_REGISTER)).sprites;
         let mut buffer = SpriteLine::default();
         for &index in queue.as_slice() {
             let sprite = &oam[index as usize];
             let (size, bounds, top) = (sprite.size.expect("queued sprites are shown"), sprite.bounds().expect("shown"), sprite.top().expect("shown"));
-            let row = (line as i32 - top) as usize;
             // How the box's pixels sample the sprite: flipped or not, or through the affine
             // matrix (read once for the sprite).
             let sampling = match sprite.transform {
@@ -322,18 +324,27 @@ impl Ppu {
                     parameter(self.video.read(Region::Oam, at))
                 })),
             };
-            let source = |col: usize| match sampling {
+            let source = |(col, row): (usize, usize)| match sampling {
                 Sampling::Flips(horizontal, vertical) => {
                     Some((if horizontal { size.0 - 1 - col } else { col }, if vertical { size.1 - 1 - row } else { row }))
                 }
                 Sampling::Matrix(matrix) => affine_source((col, row), size, bounds, matrix),
+            };
+            // The box pixel screen pixel `x` shows: its own, or with mosaic the one at its
+            // block's top-left screen pixel, `None` (transparent) if that's outside the box
+            // (*verify*).
+            let box_pixel = |x: usize| {
+                let (x, y) = if sprite.mosaic { mosaic.origin(x, line) } else { (x, line) };
+                let (col, row) = (x as i32 - sprite.x as i32, y as i32 - top);
+                let inside = (0..bounds.0 as i32).contains(&col) && (0..bounds.1 as i32).contains(&row);
+                inside.then_some((col as usize, row as usize))
             };
             for col in 0..bounds.0 {
                 let Ok(x) = usize::try_from(sprite.x as i32 + col as i32) else { continue };
                 if x >= WIDTH {
                     continue;
                 }
-                let Some(source) = source(col) else { continue };
+                let Some(source) = box_pixel(x).and_then(source) else { continue };
                 let (pixel, tile) = sprite.pixel_at(source, one_dimensional);
                 if bitmap_mode && tile < FIRST_BITMAP_MODE_TILE {
                     continue;

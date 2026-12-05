@@ -2,7 +2,8 @@ use super::affine::AffineLine;
 use super::compositor::{BACKGROUND_COUNT, Candidate, LOWEST_PRIORITY, Layer, Layers, PRIORITY_BITS, sort_backgrounds, top_two};
 use super::frame::{CYCLES_PER_PIXEL, WIDTH};
 use super::affine_tiles::AffineBackground;
-use super::registers::{AFFINE_BG2, AFFINE_BG3, DISPCNT, WIN0H, WIN0V, WIN1H, WIN1V, WININ, WINOUT, bgcnt, hofs, vofs};
+use super::mosaic::Mosaic;
+use super::registers::{AFFINE_BG2, AFFINE_BG3, DISPCNT, MOSAIC, WIN0H, WIN0V, WIN1H, WIN1V, WININ, WINOUT, bgcnt, hofs, vofs};
 use super::window::Windows;
 use super::text::TextBackground;
 use super::{LINES_PER_FRAME, Ppu, Region, Rendering, VBLANK_START_LINE, bitmap};
@@ -17,6 +18,8 @@ const OBJ_PALETTE: u32 = 256 * size_of::<u16>() as u32;
 const BG_MODE: Field<u16> = Field::new(0, 3);
 /// `DISPCNT` bits 8–12: BG0–BG3 and OBJ shown, in `Layer`'s bit order once shifted down.
 const LAYER_ENABLES: Field<u16> = Field::new(8, 5);
+/// `BGnCNT` bit 6: mosaic.
+const BG_MOSAIC: Field<u16> = Field::bit(6);
 /// `DISPCNT` bit 4: which of a bitmap mode's two frames is shown.
 const FRAME_SELECT: Field<u16> = Field::bit(4);
 /// Mode 0: four text backgrounds. Mode 1: BG0 and BG1 text, BG2 affine. Mode 2: BG2 and BG3
@@ -70,8 +73,14 @@ impl Ppu {
         let priorities = std::array::from_fn(|number| PRIORITY_BITS.get(self.lcd.stored(bgcnt(number))) as u8);
         let order = sort_backgrounds(enabled, priorities);
         let backdrop: u16 = self.video.read(Region::Palette, BACKDROP);
+        let mosaic = Mosaic::new(self.lcd.stored(MOSAIC));
+        let lines_in = mosaic.backgrounds.lines_in(self.vcount as usize);
         let stretch = Stretch {
             mode,
+            mosaic,
+            bg_mosaic: std::array::from_fn(|number| BG_MOSAIC.flag(self.lcd.stored(bgcnt(number)))),
+            bg2_mosaic: self.lcd.affine_line_back(AFFINE_BG2, lines_in),
+            bg3_mosaic: self.lcd.affine_line_back(AFFINE_BG3, lines_in),
             second_frame: FRAME_SELECT.flag(dispcnt),
             bg2: self.lcd.affine_line(AFFINE_BG2),
             bg3: self.lcd.affine_line(AFFINE_BG3),
@@ -116,13 +125,18 @@ impl Ppu {
     /// Background `layer`'s pixel at screen pixel `x` of this line, `y`, or `None` where it's
     /// transparent. Only for the layers `drawn_backgrounds` lets through.
     fn background_pixel(&self, stretch: &Stretch, layer: Layer, x: usize, y: usize) -> Option<u16> {
-        let bitmap = |bitmap| self.bitmap_pixel(bitmap, stretch.second_frame, &stretch.bg2, x);
+        // With mosaic, the block's top-left pixel instead: for an affine line, its first
+        // line's, sampled at the block's left column.
+        let mosaic = stretch.bg_mosaic[layer as usize];
+        let (x, y) = if mosaic { stretch.mosaic.backgrounds.origin(x, y) } else { (x, y) };
+        let (bg2, bg3) = if mosaic { (&stretch.bg2_mosaic, &stretch.bg3_mosaic) } else { (&stretch.bg2, &stretch.bg3) };
+        let bitmap = |bitmap| self.bitmap_pixel(bitmap, stretch.second_frame, bg2, x);
         match (stretch.mode, layer) {
             (MODE_0, Layer::Bg0 | Layer::Bg1 | Layer::Bg2 | Layer::Bg3) | (MODE_1, Layer::Bg0 | Layer::Bg1) => {
                 self.text_pixel(&stretch.text[layer as usize], x, y)
             }
-            (MODE_1 | MODE_2, Layer::Bg2) => self.affine_tile_pixel(&stretch.affine[AFFINE_BG2], &stretch.bg2, x),
-            (MODE_2, Layer::Bg3) => self.affine_tile_pixel(&stretch.affine[AFFINE_BG3], &stretch.bg3, x),
+            (MODE_1 | MODE_2, Layer::Bg2) => self.affine_tile_pixel(&stretch.affine[AFFINE_BG2], bg2, x),
+            (MODE_2, Layer::Bg3) => self.affine_tile_pixel(&stretch.affine[AFFINE_BG3], bg3, x),
             (MODE_3, Layer::Bg2) => bitmap(bitmap::MODE_3),
             (MODE_4, Layer::Bg2) => bitmap(bitmap::MODE_4),
             (MODE_5, Layer::Bg2) => bitmap(bitmap::MODE_5),
@@ -152,6 +166,12 @@ impl Ppu {
 struct Stretch {
     /// `DISPCNT`'s background mode.
     mode: u16,
+    /// The mosaic block sizes, and which backgrounds use theirs (`BGnCNT` bit 6).
+    mosaic: Mosaic,
+    bg_mosaic: [bool; BACKGROUND_COUNT],
+    /// BG2's and BG3's affine lines at this mosaic block's first line.
+    bg2_mosaic: AffineLine,
+    bg3_mosaic: AffineLine,
     /// `DISPCNT`'s frame select: frame 1 of a two-frame bitmap mode.
     second_frame: bool,
     /// BG2's and BG3's affine lines: the affine tiled backgrounds draw through them, and the
