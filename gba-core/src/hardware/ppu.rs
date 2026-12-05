@@ -27,6 +27,7 @@ use registers::LcdRegisters;
 use video_memory::VideoMemory;
 pub use video_memory::Region;
 
+mod affine;
 mod bitmap;
 mod compositor;
 mod frame;
@@ -239,9 +240,16 @@ impl Clocked for Ppu {
                 self.hblank = false;
                 self.pixels_drawn = 0;
                 self.line_start = signals.at;
+                // The affine reference points move on after each visible line.
+                // *verify*: whether hardware advances at the line's end or at HBlank start
+                // (it matters only to a `PB` / `PD` write during HBlank).
+                if self.vcount < VBLANK_START_LINE {
+                    self.lcd.advance_references();
+                }
                 self.vcount = (self.vcount + 1) % LINES_PER_FRAME;
                 self.vblank = (VBLANK_START_LINE..=VBLANK_END_LINE).contains(&self.vcount);
                 if self.vcount == VBLANK_START_LINE {
+                    self.lcd.reload_references();
                     self.frame_done = true;
                     if self.irq_enabled(VBLANK_IRQ) {
                         signals.interrupts.request(Interrupt::VBlank);

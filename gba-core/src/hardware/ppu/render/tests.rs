@@ -1,10 +1,11 @@
 //! The two drivers through `Hardware`, in both timing modes: which pixels a write reaches,
 //! nothing drawn outside the visible lines, the HBlank DMA landing after the line is drawn
 //! (on the backdrop alone), and all four combinations drawing the same frames under random
-//! writes to everything drawing reads (the backdrop, mode 3's bitmap, `DISPCNT`, `BG2CNT`).
+//! writes to everything drawing reads (the backdrop, mode 3's bitmap, `DISPCNT`, `BG2CNT`,
+//! BG2's affine registers).
 
 use super::super::frame::{Frame, HEIGHT, WIDTH};
-use super::super::test_support::{BACKDROP, BG2CNT, DISPCNT, FRAME, IO, LINE, MODE_3, PIXEL, SHOW_BG2, TIMINGS, VRAM, combinations, run_to, write_at};
+use super::super::test_support::{BACKDROP, BG2CNT, BG2PA, BG2PD, BG2X, BG2Y, DISPCNT, FRAME, IO, LINE, MODE_3, ONE, PIXEL, SHOW_BG2, TIMINGS, VRAM, combinations, run_to, write_at};
 use super::super::{HBLANK_START_DOT, Rendering};
 use crate::bus::{Access, Bus};
 use crate::hardware::Hardware;
@@ -112,6 +113,8 @@ fn frames_with(timing: Timing, rendering: Rendering, writes: &[(u64, u32, u16)],
         hw.poke(VRAM + offset, (offset * 7 % 0x7FFF) as u16);
     }
     hw.poke(DISPCNT, MODE_3 | SHOW_BG2);
+    hw.poke(BG2PA, ONE);
+    hw.poke(BG2PD, ONE);
     let mut pending = writes.iter().peekable();
     let mut drawn = Vec::new();
     for frame in 1..=frames {
@@ -128,14 +131,22 @@ fn frames_with(timing: Timing, rendering: Rendering, writes: &[(u64, u32, u16)],
     drawn
 }
 
-/// One random write to something drawing reads: the backdrop, a bitmap pixel, `DISPCNT`
-/// (mode 3 or 0, BG2 shown or not) or `BG2CNT`.
+/// One random write to something drawing reads. The affine
+/// values stay mostly near the identity (steps of -2.0 to 2.0, reference points a little
+/// past the bitmap's edges), so the bitmap stays partly on screen; the halves of a reference
+/// point are written separately, as a 16-bit bus does.
 fn random_write(rng: &mut impl RngExt) -> (u32, u16) {
-    match rng.random_range(0..8) {
+    match rng.random_range(0..12) {
         0 | 1 => (BACKDROP, rng.random_range(0..=0x7FFF)),
         2..=5 => (VRAM + 2 * rng.random_range(0..BITMAP_BYTES / 2), rng.random()),
         6 => (DISPCNT, [0, MODE_3][rng.random_range(0..2)] | [0, SHOW_BG2][rng.random_range(0..2)]),
-        _ => (BG2CNT, rng.random()),
+        7 => (BG2CNT, rng.random()),
+        8 => (BG2PA + 2 * rng.random_range(0..4), rng.random_range(-2 * ONE as i32..=2 * ONE as i32) as u16),
+        _ => {
+            let point = rng.random_range(-40 * ONE as i32..=280 * ONE as i32) as u32;
+            let (register, high) = ([BG2X, BG2Y][rng.random_range(0..2)], rng.random_range(0..2));
+            (register + 2 * high, (point >> (16 * high)) as u16)
+        }
     }
 }
 

@@ -7,6 +7,7 @@
 //! writes: the mechanics". Values from GBATEK ("GBA I/O Map", "LCD I/O ...").
 
 use super::DISPSTAT_WRITABLE;
+use super::affine::{AffineLine, parameter, reference_point};
 use crate::field::Field;
 use crate::hardware::io::ByteMask;
 
@@ -24,6 +25,22 @@ const BG0CNT: u32 = 0x008;
 pub const fn bgcnt(number: usize) -> u32 {
     BG0CNT + (number * size_of::<u16>()) as u32
 }
+
+/// The affine backgrounds, BG2 and BG3: their index in `LcdRegisters`' internal reference
+/// points, and the IO offset of each one's register block (`BGnPA` first).
+pub const AFFINE_BG2: usize = 0;
+pub const AFFINE_BG3: usize = 1;
+const AFFINE_BLOCKS: [u32; 2] = [0x020, 0x030];
+/// Offsets within an affine block: the parameters (one halfword each), then the reference
+/// points (two halfwords each, low then high).
+const PA: u32 = 0x0;
+const PB: u32 = 0x2;
+const PC: u32 = 0x4;
+const PD: u32 = 0x6;
+const X: u32 = 0x8;
+const Y: u32 = 0xC;
+/// The high half of a reference point, after its low half.
+const HIGH_HALF: u32 = 0x2;
 
 /// `DISPCNT` bit 3, CGB mode: "can be set only by BIOS opcodes".
 const CGB_MODE: Field<u16> = Field::bit(3);
@@ -128,16 +145,18 @@ fn register(offset: u32) -> (usize, Register) {
 pub struct LcdRegisters {
     /// Each halfword as written (only its writable bits), readable or not. `VCOUNT`'s stays 0.
     stored: [u16; HALFWORDS],
-    /// The affine reference points the PPU draws from (BG2X, BG2Y, BG3X, BG3Y): a copy apart
-    /// from the registers. Not updated yet: when the copy is reloaded (each VBlank, on a
-    /// write) and advanced (each line) comes with rendering (`design/ppu.md`).
-    internal_reference: [i32; 4],
+    /// The affine reference points the PPU draws from.
+    /// GBATEK: copied from the registers "during each vblank" (`reload_
+    /// references`), "incremented by dmx and dmy after each scanline" (`advance_references`),
+    /// and a write outside VBlank "does immediately copy the new value to the corresponding
+    /// internal register" (`write`).
+    internal_reference: [(i32, i32); 2],
 }
 
 /// Written by hand: `Default` isn't derived for arrays longer than 32.
 impl Default for LcdRegisters {
     fn default() -> LcdRegisters {
-        LcdRegisters { stored: [0; HALFWORDS], internal_reference: [0; 4] }
+        LcdRegisters { stored: [0; HALFWORDS], internal_reference: [(0, 0); 2] }
     }
 }
 
@@ -167,6 +186,56 @@ impl LcdRegisters {
         };
         let writable = if offset == DISPCNT && from_bios { writable | CGB_MODE.mask() } else { writable };
         self.stored[index] = mask.merge_writable(self.stored[index], value, writable);
+        self.copy_written_reference(offset);
+    }
+
+    /// A write to a reference point (either half) copies that coordinate, whole, to its
+    /// internal register at once. (Copying the whole register
+    /// when one half is written: *verify*; emulators do.)
+    fn copy_written_reference(&mut self, offset: u32) {
+        for (background, block) in AFFINE_BLOCKS.into_iter().enumerate() {
+            let (x, y) = self.reference_registers(background);
+            if (block + X..=block + X + HIGH_HALF).contains(&offset) {
+                self.internal_reference[background].0 = x;
+            }
+            if (block + Y..=block + Y + HIGH_HALF).contains(&offset) {
+                self.internal_reference[background].1 = y;
+            }
+        }
+    }
+
+    /// Affine `background`'s reference point registers, `BGnX` and `BGnY`, as numbers.
+    fn reference_registers(&self, background: usize) -> (i32, i32) {
+        let block = AFFINE_BLOCKS[background];
+        let point = |at: u32| reference_point(self.stored(block + at), self.stored(block + at + HIGH_HALF));
+        (point(X), point(Y))
+    }
+
+    /// Affine `background`'s parameter at `offset` in its block (`PA`–`PD`), as a number.
+    fn parameter(&self, background: usize, offset: u32) -> i32 {
+        parameter(self.stored(AFFINE_BLOCKS[background] + offset))
+    }
+
+    /// Every internal reference point from its registers: at VBlank, so the next frame's first
+    /// line starts from `BGnX` / `BGnY`.
+    pub fn reload_references(&mut self) {
+        for background in [AFFINE_BG2, AFFINE_BG3] {
+            self.internal_reference[background] = self.reference_registers(background);
+        }
+    }
+
+    /// After a line: each internal reference point moves by `PB` (x) and `PD` (y), the step
+    /// from one line's origin to the next.
+    pub fn advance_references(&mut self) {
+        for background in [AFFINE_BG2, AFFINE_BG3] {
+            let (x, y) = self.internal_reference[background];
+            self.internal_reference[background] = (x + self.parameter(background, PB), y + self.parameter(background, PD));
+        }
+    }
+
+    /// Affine `background`'s current line: its internal reference point, and `PA` / `PC`.
+    pub fn affine_line(&self, background: usize) -> AffineLine {
+        AffineLine { origin: self.internal_reference[background], step: (self.parameter(background, PA), self.parameter(background, PC)) }
     }
 }
 

@@ -27,6 +27,13 @@ pub fn combinations() -> impl Iterator<Item = (Timing, Rendering)> {
 pub const IO: u32 = 0x0400_0000;
 pub const DISPCNT: u32 = IO;
 pub const BG2CNT: u32 = IO + 0x00C;
+/// BG2's affine registers: the parameters, then the reference points (low half, high half).
+pub const BG2PA: u32 = IO + 0x020;
+pub const BG2PB: u32 = IO + 0x022;
+pub const BG2PC: u32 = IO + 0x024;
+pub const BG2PD: u32 = IO + 0x026;
+pub const BG2X: u32 = IO + 0x028;
+pub const BG2Y: u32 = IO + 0x02C;
 /// Palette RAM, entry 0: the backdrop.
 pub const BACKDROP: u32 = 0x0500_0000;
 pub const VRAM: u32 = 0x0600_0000;
@@ -34,6 +41,8 @@ pub const VRAM: u32 = 0x0600_0000;
 /// `DISPCNT`: mode 3, and BG2 shown (bit 10).
 pub const MODE_3: u16 = 3;
 pub const SHOW_BG2: u16 = 1 << 10;
+/// 1.0 in the affine registers' 8.8 fixed point.
+pub const ONE: u16 = 0x100;
 
 /// Move time to `t` (from power-on) without running anything: events due by then wait for
 /// the next sync point.

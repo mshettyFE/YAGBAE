@@ -1,6 +1,7 @@
+use super::affine::AffineLine;
 use super::compositor::{BACKGROUND_COUNT, Candidate, LOWEST_PRIORITY, Layer, Layers, PRIORITY_BITS, sort_backgrounds, top_two};
 use super::frame::{CYCLES_PER_PIXEL, WIDTH};
-use super::registers::{DISPCNT, bgcnt};
+use super::registers::{AFFINE_BG2, DISPCNT, bgcnt};
 use super::{Ppu, Region, Rendering, VBLANK_START_LINE};
 use crate::field::Field;
 
@@ -50,6 +51,8 @@ impl Ppu {
         let priorities = std::array::from_fn(|number| PRIORITY_BITS.get(self.lcd.stored(bgcnt(number))) as u8);
         let order = sort_backgrounds(enabled, priorities);
         let backdrop: u16 = self.video.read(Region::Palette, BACKDROP);
+        // BG2's affine line: the bitmap modes draw through it.
+        let bg2 = self.lcd.affine_line(AFFINE_BG2);
         // No sprites yet.
         let no_sprite = Candidate { layer: Layer::Obj, priority: LOWEST_PRIORITY, color: None };
         let y = self.vcount as usize;
@@ -57,18 +60,18 @@ impl Ppu {
         let candidates = &mut candidates[..order.as_slice().len()];
         for x in from..to {
             for (candidate, &layer) in candidates.iter_mut().zip(order.as_slice()) {
-                *candidate = Candidate { layer, priority: priorities[layer as usize], color: self.background_pixel(mode, layer, x, y) };
+                *candidate = Candidate { layer, priority: priorities[layer as usize], color: self.background_pixel(mode, layer, &bg2, x) };
             }
             let (top, _) = top_two(candidates, no_sprite, backdrop);
             self.frame.set_pixel(x, y, top.color);
         }
     }
 
-    /// Background `layer`'s pixel at `x`, `y` in `mode`, or `None` where it's transparent.
-    /// Only for the layers `drawn_backgrounds` lets through.
-    fn background_pixel(&self, mode: u16, layer: Layer, x: usize, y: usize) -> Option<u16> {
+    /// Background `layer`'s pixel at screen pixel `x` of this line in `mode`, or `None` where
+    /// it's transparent. 
+    fn background_pixel(&self, mode: u16, layer: Layer, bg2: &AffineLine, x: usize) -> Option<u16> {
         match (mode, layer) {
-            (MODE_3, Layer::Bg2) => Some(self.mode3_pixel(x, y)),
+            (MODE_3, Layer::Bg2) => self.mode3_pixel(bg2, x),
             _ => unreachable!("{layer:?} isn't drawn in mode {mode}"),
         }
     }
