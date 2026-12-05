@@ -21,6 +21,7 @@ use super::scheduler::Scheduler;
 use crate::bus::Width;
 use crate::field::Field;
 use crate::state::PpuState;
+use frame::{CYCLES_PER_PIXEL, Frame, WIDTH};
 use registers::LcdRegisters;
 use video_memory::VideoMemory;
 pub use video_memory::Region;
@@ -28,6 +29,7 @@ pub use video_memory::Region;
 mod compositor;
 mod frame;
 mod registers;
+mod render;
 mod video_memory;
 pub use registers::{LCD_FIRST, LCD_LAST};
 
@@ -54,13 +56,29 @@ pub const VBLANK_START_LINE: u16 = 160;
 /// VBlank's last line: VBlank is over again on line 227.
 pub const VBLANK_END_LINE: u16 = 226;
 
-/// The PPU's events.
+/// The PPU's events. Declared in the order same-time events run (see `Event`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum PpuEvent {
+    /// Per-pixel rendering only: the next pixel of the line has had its cycles (see
+    /// `Rendering::PerPixel`). The last pixel (at dot 960) is drawn before
+    /// `HBlankStart` runs, and with it the HBlank DMA.
+    Pixel,
     /// The PPU reaches dot 960 of a line.
     HBlankStart,
     /// The PPU reaches the end of a line (dot 1232).
     LineEnd,
+}
+
+/// "Rendering: one renderer, three ways to drive it".
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Rendering {
+    /// The real one: draw only when something forces it (a write to video state, the end of
+    /// the line). Not built yet: nothing is drawn in this mode.
+    #[default]
+    CatchUp,
+    /// The reference: a `Pixel` event every `CYCLES_PER_PIXEL` cycles draws one pixel from
+    /// the state as it is then.
+    PerPixel,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -71,15 +89,29 @@ pub struct Ppu {
     vblank: bool,
     /// Set on entering VBlank; taken by the frame loop.
     frame_done: bool,
-    /// Polling mode only: the dot within the line, counted cycle by cycle.
-    dot: u32,
+    /// Polling mode's clock: the cycle within the line, counted by `poll` and used only to
+    /// decide which events to push. Stays 0 in scheduling mode
+    /// and nothing else may read it: not a beam position.
+    poll_dot: u32,
     /// The LCD registers as written, `DISPSTAT`'s enables and LYC included.
     lcd: LcdRegisters,
     /// Palette RAM, VRAM and OAM.
     video: VideoMemory,
+    rendering: Rendering,
+    /// The renderer's progress: how many pixels of the current line have been drawn, 0 at the
+    /// line's start, `WIDTH` from HBlank on. Counted on every line, in both timing modes, by
+    /// the handlers. Per pixel it keeps pace with the beam; catch-up lets it lag, then draws
+    /// `pixels_drawn..beam`.
+    pixels_drawn: usize,
+    /// The picture being drawn.
+    frame: Frame,
 }
 
 impl Ppu {
+    pub fn new(rendering: Rendering) -> Ppu {
+        Ppu { rendering, ..Ppu::default() }
+    }
+
     pub fn vcount(&self) -> u16 {
         self.vcount
     }
@@ -163,11 +195,12 @@ impl Clocked for Ppu {
 
     /// Power-on is the start of line 0.
     fn start(&mut self, scheduler: &mut Scheduler) {
-        schedule_line(scheduler.now, scheduler);
+        self.schedule_line(scheduler.now, scheduler);
     }
 
     fn on_event(&mut self, event: PpuEvent, signals: &mut Signals) {
         match event {
+            PpuEvent::Pixel => self.draw_next_pixel(),
             PpuEvent::HBlankStart => {
                 self.hblank = true;
                 // Every line, VBlank included.
@@ -182,6 +215,7 @@ impl Clocked for Ppu {
             }
             PpuEvent::LineEnd => {
                 self.hblank = false;
+                self.pixels_drawn = 0;
                 self.vcount = (self.vcount + 1) % LINES_PER_FRAME;
                 self.vblank = (VBLANK_START_LINE..=VBLANK_END_LINE).contains(&self.vcount);
                 if self.vcount == VBLANK_START_LINE {
@@ -198,30 +232,44 @@ impl Clocked for Ppu {
         }
     }
 
-    /// `LineEnd` at `at` is the next line's start, which schedules both of that line's events;
-    /// `HBlankStart` schedules nothing.
+    /// `LineEnd` at `at` is the next line's start, which schedules that line's events; a
+    /// `Pixel` schedules the next one until the line's pixels are done; `HBlankStart`
+    /// schedules nothing.
     fn schedule_next(&mut self, event: PpuEvent, at: u64, scheduler: &mut Scheduler) {
-        if event == PpuEvent::LineEnd {
-            schedule_line(at, scheduler);
+        match event {
+            PpuEvent::LineEnd => self.schedule_line(at, scheduler),
+            PpuEvent::Pixel if self.pixels_drawn < WIDTH => scheduler.schedule(PpuEvent::Pixel.into(), at + CYCLES_PER_PIXEL as u64),
+            PpuEvent::Pixel | PpuEvent::HBlankStart => {}
         }
     }
 
     fn poll(&mut self, scheduler: &mut Scheduler) {
-        self.dot += 1;
-        if self.dot == HBLANK_START_DOT {
+        self.poll_dot += 1;
+        // Pixel x's time is the end of its cycles: dots 4, 8, ..., 960.
+        if self.rendering == Rendering::PerPixel && self.poll_dot % CYCLES_PER_PIXEL == 0 && self.poll_dot <= HBLANK_START_DOT {
+            scheduler.push(PpuEvent::Pixel.into(), scheduler.now);
+        }
+        if self.poll_dot == HBLANK_START_DOT {
             scheduler.push(PpuEvent::HBlankStart.into(), scheduler.now);
         }
-        if self.dot == DOTS_PER_LINE {
-            self.dot = 0;
+        if self.poll_dot == DOTS_PER_LINE {
+            self.poll_dot = 0;
             scheduler.push(PpuEvent::LineEnd.into(), scheduler.now);
         }
     }
 }
 
-/// Schedule both events of the line starting at `line_start`.
-fn schedule_line(line_start: u64, scheduler: &mut Scheduler) {
-    scheduler.schedule(PpuEvent::HBlankStart.into(), line_start + HBLANK_START_DOT as u64);
-    scheduler.schedule(PpuEvent::LineEnd.into(), line_start + DOTS_PER_LINE as u64);
+impl Ppu {
+    /// Schedule the events of the line starting at `line_start`: `HBlankStart`, `LineEnd`, and
+    /// when rendering per pixel, its first `Pixel` (the end of pixel 0's cycles; each `Pixel`
+    /// schedules the next).
+    fn schedule_line(&self, line_start: u64, scheduler: &mut Scheduler) {
+        scheduler.schedule(PpuEvent::HBlankStart.into(), line_start + HBLANK_START_DOT as u64);
+        scheduler.schedule(PpuEvent::LineEnd.into(), line_start + DOTS_PER_LINE as u64);
+        if self.rendering == Rendering::PerPixel {
+            scheduler.schedule(PpuEvent::Pixel.into(), line_start + CYCLES_PER_PIXEL as u64);
+        }
+    }
 }
 
 #[cfg(test)]

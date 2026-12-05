@@ -26,6 +26,7 @@ use interrupts::Interrupts;
 use keypad::{Keypad, Keys};
 use memory_map::{Mapping, Target, decode};
 use ppu::{Ppu, Region};
+pub(crate) use ppu::Rendering;
 use bus_latch::BusLatches;
 use dma::{DMA_FIRST, DMA_LAST, Dma, Transfer};
 use scheduler::{Event, Scheduler};
@@ -110,6 +111,11 @@ impl Default for Hardware {
 
 impl Hardware {
     pub fn new(timing: Timing) -> Hardware {
+        Hardware::with_rendering(timing, Rendering::default())
+    }
+
+    /// With a choice of how drawing is driven: `Rendering::PerPixel`, the reference, for tests.
+    pub fn with_rendering(timing: Timing, rendering: Rendering) -> Hardware {
         let zeroed = |size: u32| vec![0; size as usize].into_boxed_slice();
         let mut hardware = Hardware {
             bios: zeroed(BIOS_SIZE),
@@ -120,7 +126,7 @@ impl Hardware {
             save: zeroed(SAVE_SIZE),
             interrupts: Interrupts::default(),
             wait_states: WaitStates::default(),
-            ppu: Ppu::default(),
+            ppu: Ppu::new(rendering),
             dma: Dma::default(),
             timers: Timers::new(timing),
             system_control: SystemControl::default(),
@@ -256,8 +262,12 @@ impl Hardware {
         let Some(m) = decode(addr) else {
             return self.charge((), 1);
         };
-        if m.target == Target::Io {
+        // A sync point before anything that changes video state, as before IO: the events due
+        // by now (per-pixel rendering's `Pixel`s among them) see memory as it was.
+        if matches!(m.target, Target::Io | Target::Palette | Target::Vram | Target::Oam) {
             self.run_due_events();
+        }
+        if m.target == Target::Io {
             self.trace_io(IoDirection::Write, m, addr, T::SIZE, data.to_u32());
         }
         self.store_at(m, addr, data);
