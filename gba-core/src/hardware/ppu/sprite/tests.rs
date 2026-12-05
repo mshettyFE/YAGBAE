@@ -158,6 +158,56 @@ fn sprites_not_drawn_cost_nothing() {
     assert_eq!(line_sprites(&sprites, 0, line_budget(true)).as_slice(), [127]);
 }
 
+// The affine mapping, on plain values: an 8 × 8 sprite unless said otherwise. 1.0 is 0x100.
+
+const ONE: i32 = 0x100;
+const IDENTITY: [i32; 4] = [ONE, 0, 0, ONE];
+
+/// Every box pixel of an 8 × 8 sprite, sampled through `matrix` in a `bounds` box.
+fn sampled(bounds: (usize, usize), matrix: [i32; 4]) -> Vec<Option<(usize, usize)>> {
+    (0..bounds.1).flat_map(|iy| (0..bounds.0).map(move |ix| affine_source((ix, iy), (8, 8), bounds, matrix))).collect()
+}
+
+#[test]
+fn the_identity_samples_each_pixel_itself() {
+    let expected: Vec<_> = (0..8).flat_map(|iy| (0..8).map(move |ix| Some((ix, iy)))).collect();
+    assert_eq!(sampled((8, 8), IDENTITY), expected);
+    // Not square: 16 × 8.
+    assert_eq!(affine_source((13, 6), (16, 8), (16, 8), IDENTITY), Some((13, 6)));
+}
+
+/// Double size: the 16 × 16 box's centre is the sprite's, so the sprite sits 4 in, the rest
+/// transparent.
+#[test]
+fn double_size_centres_the_sprite_in_its_box() {
+    let at = |ix, iy| affine_source((ix, iy), (8, 8), (16, 16), IDENTITY);
+    assert_eq!([at(4, 4), at(11, 11), at(3, 4), at(12, 4), at(4, 12)], [Some((0, 0)), Some((7, 7)), None, None, None]);
+}
+
+/// PA = PD = 0.5 zooms in about the centre: across a row, dx -4..3 gives tx = floor(dx / 2) + 4,
+/// columns 2, 2, 3, 3, 4, 4, 5, 5.
+#[test]
+fn half_steps_zoom_in_about_the_centre() {
+    let row: Vec<_> = (0..8).map(|ix| affine_source((ix, 4), (8, 8), (8, 8), [ONE / 2, 0, 0, ONE / 2]).unwrap().0).collect();
+    assert_eq!(row, [2, 2, 3, 3, 4, 4, 5, 5]);
+}
+
+/// A quarter turn, PA 0, PB 1, PC -1, PD 0: tx = dy + 4 = iy, ty = -dx + 4 = 8 - ix. Column 0
+/// samples ty 8, outside: transparent.
+#[test]
+fn a_quarter_turn() {
+    let quarter = [0, ONE, -ONE, 0];
+    let at = |ix, iy| affine_source((ix, iy), (8, 8), (8, 8), quarter);
+    assert_eq!([at(1, 0), at(7, 5), at(0, 3)], [Some((0, 7)), Some((5, 1)), None]);
+}
+
+/// PA -1: mirrored about the centre, tx = 8 - ix, so column 0 is outside and column 1 shows 7.
+#[test]
+fn a_mirror_about_the_centre() {
+    let at = |ix| affine_source((ix, 2), (8, 8), (8, 8), [-ONE, 0, 0, ONE]);
+    assert_eq!([at(0), at(1), at(7)], [None, Some((7, 2)), Some((1, 2))]);
+}
+
 /// Sprites through `Hardware`, both renderings: placed, flipped, their tiles in both mappings
 /// and colour depths, against backgrounds by priority, against each other by index (the
 /// "hole"), the OBJ window, OBJ hidden, the line-ahead timing, clipping and wrapping, and the
@@ -485,6 +535,66 @@ mod drawing {
                 hw.poke(DISPCNT, MODE_3 | SHOW_OBJ);
             });
             assert_screen(&hw, &format!("{rendering:?}: mode 3"), |x, y| tile1_at((100, 20), 0, (false, false), x, y).unwrap_or(BACKDROP_COLOR));
+        }
+    }
+
+    // Affine sprites.
+
+    /// Attribute 0 bit 8 (affine) and 9 (double size); attribute 1 bits 9–13, the group.
+    const AFFINE: u16 = 1 << 8;
+    const DOUBLE_SIZE: u16 = 1 << 9;
+    const GROUP_SHIFT: u16 = 9;
+    /// 1.0 in the 8.8 parameters.
+    const PARAM_ONE: u16 = 0x100;
+
+    /// Set parameter group `group`'s PA, PB, PC, PD: entries 4g to 4g + 3, their fourth
+    /// halfwords (OAM + 6, 8 bytes apart).
+    fn set_group(hw: &mut Hardware, group: u32, matrix: [u16; 4]) {
+        for (n, value) in matrix.into_iter().enumerate() {
+            hw.poke(OAM + (group * 4 + n as u32) * 8 + 6, value);
+        }
+    }
+
+    /// An affine sprite with the identity draws like a regular one.
+    #[test]
+    fn an_affine_sprite_with_the_identity() {
+        for rendering in RENDERINGS {
+            let hw = sprite_frame(rendering, 0, |hw| {
+                set_group(hw, 0, [PARAM_ONE, 0, 0, PARAM_ONE]);
+                set_sprite(hw, 0, [20 | AFFINE, 50, 1]);
+            });
+            assert_screen(&hw, &format!("{rendering:?}"), |x, y| tile1_at((50, 20), 0, (false, false), x, y).unwrap_or(BACKDROP_COLOR));
+        }
+    }
+
+    /// Double size: a 16 × 16 box at (50, 20), the sprite in its middle at (54, 24).
+    #[test]
+    fn double_size_centres_the_sprite() {
+        for rendering in RENDERINGS {
+            let hw = sprite_frame(rendering, 0, |hw| {
+                set_group(hw, 0, [PARAM_ONE, 0, 0, PARAM_ONE]);
+                set_sprite(hw, 0, [20 | AFFINE | DOUBLE_SIZE, 50, 1]);
+            });
+            assert_screen(&hw, &format!("{rendering:?}"), |x, y| tile1_at((54, 24), 0, (false, false), x, y).unwrap_or(BACKDROP_COLOR));
+        }
+    }
+
+    /// A quarter turn through group 3 (group 0 left all zeros, so reading the wrong group
+    /// shows): PA 0, PB 1, PC -1, PD 0, so box pixel (ix, iy) shows sprite pixel (iy, 8 - ix),
+    /// and column 0 (sprite row 8) is transparent.
+    #[test]
+    fn a_quarter_turn_through_its_own_group() {
+        for rendering in RENDERINGS {
+            let hw = sprite_frame(rendering, 0, |hw| {
+                set_group(hw, 3, [0, PARAM_ONE, PARAM_ONE.wrapping_neg(), 0]);
+                set_sprite(hw, 0, [20 | AFFINE, 50 | 3 << GROUP_SHIFT, 1]);
+            });
+            assert_screen(&hw, &format!("{rendering:?}"), |x, y| {
+                let (Some(ix), Some(iy)) = (x.checked_sub(50).filter(|&c| c < 8), y.checked_sub(20).filter(|&r| r < 8)) else {
+                    return BACKDROP_COLOR;
+                };
+                if ix == 0 { BACKDROP_COLOR } else { color(index1(iy, 8 - ix) as usize) }
+            });
         }
     }
 }

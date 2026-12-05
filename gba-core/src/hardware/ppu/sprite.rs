@@ -1,8 +1,9 @@
 //! The sprite stage: OAM's 128 sprites (OBJs), and which of them each line draws. Values from
 //! GBATEK ("LCD OBJ - OAM Attributes", "LCD OBJ - Overview").
-//! Then drawing a line's sprites into the line buffer the compositor reads. Affine sprites
-//! are queued but not drawn yet.
+//! Then drawing a line's sprites, regular and affine, into the line buffer the compositor
+//! reads.
 
+use super::affine::{FRACTION_BITS, parameter};
 use super::frame::WIDTH;
 use super::text::{Half, TILE_SIZE, TileColors, TilePixel};
 use super::{Ppu, Region};
@@ -57,6 +58,10 @@ const FIRST_BITMAP_MODE_TILE: usize = 512;
 /// OAM: 8 bytes an entry, the three attributes first.
 const OAM_ENTRY_BYTES: u32 = 8;
 const ATTRIBUTE_BYTES: u32 = 2;
+/// The affine parameter groups live in the entries' fourth halfwords: group `g`'s PA, PB, PC,
+/// PD in entries 4g to 4g + 3 ("PA=07000006, PB=0700000E, PC=07000016, PD=0700001E").
+const PARAMETER_OFFSET: u32 = 3 * ATTRIBUTE_BYTES;
+const ENTRIES_PER_GROUP: u32 = 4;
 /// `DISPCNT` bit 5, "H-Blank Interval Free" (the smaller budget, and the line drawn at
 /// HBlank start); bit 6, one-dimensional tile mapping.
 pub const HBLANK_FREE: Field<u16> = Field::bit(5);
@@ -252,6 +257,24 @@ pub fn line_sprites(sprites: &[Sprite; SPRITES], line: usize, budget: u32) -> Li
     queue
 }
 
+/// Where an affine sprite's box pixel `ix`, `iy` samples the sprite: around the box's centre
+/// by the matrix `[pa, pb, pc, pd]` (8.8, as for backgrounds), from the sprite's centre. `None`
+/// outside the sprite: transparent. `bounds` is the box (the size doubled for double size).
+pub fn affine_source((ix, iy): (usize, usize), size: (usize, usize), bounds: (usize, usize), [pa, pb, pc, pd]: [i32; 4]) -> Option<(usize, usize)> {
+    let (dx, dy) = (ix as i32 - bounds.0 as i32 / 2, iy as i32 - bounds.1 as i32 / 2);
+    let tx = ((pa * dx + pb * dy) >> FRACTION_BITS) + size.0 as i32 / 2;
+    let ty = ((pc * dx + pd * dy) >> FRACTION_BITS) + size.1 as i32 / 2;
+    let (tx, ty) = (usize::try_from(tx).ok()?, usize::try_from(ty).ok()?);
+    (tx < size.0 && ty < size.1).then_some((tx, ty))
+}
+
+/// How a sprite's box pixels sample it, for one drawing: its flips, or its affine matrix.
+#[derive(Clone, Copy)]
+enum Sampling {
+    Flips(bool, bool),
+    Matrix([i32; 4]),
+}
+
 /// One pixel of the sprite line buffer.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct ObjPixel {
@@ -277,7 +300,7 @@ impl Default for SpriteLine {
 
 impl Ppu {
     /// Draw `line`'s sprites into the sprite line buffer, from OAM, OBJ VRAM and `dispcnt` as
-    /// they are now. Affine sprites: not drawn yet.
+    /// they are now.
     pub(super) fn draw_sprite_line(&mut self, line: usize, dispcnt: u16, bitmap_mode: bool) {
         let oam: [Sprite; SPRITES] = std::array::from_fn(|index| {
             let attribute = |n: u32| self.video.read::<u16>(Region::Oam, index as u32 * OAM_ENTRY_BYTES + n * ATTRIBUTE_BYTES);
@@ -288,16 +311,30 @@ impl Ppu {
         let mut buffer = SpriteLine::default();
         for &index in queue.as_slice() {
             let sprite = &oam[index as usize];
-            let Transform::Flips { horizontal, vertical } = sprite.transform else { continue };
-            let ((width, height), top) = (sprite.size.expect("queued sprites are shown"), sprite.top().expect("shown"));
+            let (size, bounds, top) = (sprite.size.expect("queued sprites are shown"), sprite.bounds().expect("shown"), sprite.top().expect("shown"));
             let row = (line as i32 - top) as usize;
-            let row = if vertical { height - 1 - row } else { row };
-            for col in 0..width {
+            // How the box's pixels sample the sprite: flipped or not, or through the affine
+            // matrix (read once for the sprite).
+            let sampling = match sprite.transform {
+                Transform::Flips { horizontal, vertical } => Sampling::Flips(horizontal, vertical),
+                Transform::Affine { group, .. } => Sampling::Matrix(std::array::from_fn(|n| {
+                    let at = (group as u32 * ENTRIES_PER_GROUP + n as u32) * OAM_ENTRY_BYTES + PARAMETER_OFFSET;
+                    parameter(self.video.read(Region::Oam, at))
+                })),
+            };
+            let source = |col: usize| match sampling {
+                Sampling::Flips(horizontal, vertical) => {
+                    Some((if horizontal { size.0 - 1 - col } else { col }, if vertical { size.1 - 1 - row } else { row }))
+                }
+                Sampling::Matrix(matrix) => affine_source((col, row), size, bounds, matrix),
+            };
+            for col in 0..bounds.0 {
                 let Ok(x) = usize::try_from(sprite.x as i32 + col as i32) else { continue };
                 if x >= WIDTH {
                     continue;
                 }
-                let (pixel, tile) = sprite.pixel_at((if horizontal { width - 1 - col } else { col }, row), one_dimensional);
+                let Some(source) = source(col) else { continue };
+                let (pixel, tile) = sprite.pixel_at(source, one_dimensional);
                 if bitmap_mode && tile < FIRST_BITMAP_MODE_TILE {
                     continue;
                 }
