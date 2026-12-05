@@ -1,8 +1,8 @@
 //! What the PPU's tests share: time in cycles, the timing and rendering combinations, the bus
-//! addresses they write, and moving time.
+//! addresses and register values they write, and moving time.
 //!
-//! Addresses are written out here, not imported from the code under test, so a wrong value
-//! there can't agree with itself.
+//! Addresses and register values are written out here, not imported from the code under
+//! test, so a wrong value there can't agree with itself.
 
 use super::frame::CYCLES_PER_PIXEL;
 use super::{DOTS_PER_LINE, LINES_PER_FRAME, Rendering};
@@ -25,8 +25,15 @@ pub fn combinations() -> impl Iterator<Item = (Timing, Rendering)> {
 
 /// The IO registers' base address.
 pub const IO: u32 = 0x0400_0000;
+pub const DISPCNT: u32 = IO;
+pub const BG2CNT: u32 = IO + 0x00C;
 /// Palette RAM, entry 0: the backdrop.
 pub const BACKDROP: u32 = 0x0500_0000;
+pub const VRAM: u32 = 0x0600_0000;
+
+/// `DISPCNT`: mode 3, and BG2 shown (bit 10).
+pub const MODE_3: u16 = 3;
+pub const SHOW_BG2: u16 = 1 << 10;
 
 /// Move time to `t` (from power-on) without running anything: events due by then wait for
 /// the next sync point.

@@ -27,6 +27,7 @@ use registers::LcdRegisters;
 use video_memory::VideoMemory;
 pub use video_memory::Region;
 
+mod bitmap;
 mod compositor;
 mod frame;
 mod registers;

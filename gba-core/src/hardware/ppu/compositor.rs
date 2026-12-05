@@ -41,7 +41,7 @@ pub type Layers = BitSet<Layer>;
 pub const BACKGROUND_COUNT: usize = 4;
 
 /// A priority's bits: `BGnCNT` bits 0–1 (and an OAM entry's attribute 2, bits 10–11).
-const PRIORITY_BITS: Field<u16> = Field::new(0, 2);
+pub const PRIORITY_BITS: Field<u16> = Field::new(0, 2);
 /// The lowest priority, furthest back (0 is in front).
 pub const LOWEST_PRIORITY: u8 = PRIORITY_BITS.mask() as u8;
 const _: () = assert!(LOWEST_PRIORITY == 3);

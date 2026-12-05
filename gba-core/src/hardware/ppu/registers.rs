@@ -17,6 +17,13 @@ pub const LCD_LAST: u32 = 0x056;
 const HALFWORDS: usize = (LCD_LAST - LCD_FIRST) as usize / 2 + 1;
 
 pub const DISPCNT: u32 = 0x000;
+/// `BG0CNT`; BG1CNT–BG3CNT follow, one halfword each (`bgcnt`).
+const BG0CNT: u32 = 0x008;
+
+/// IO offset of background `number`'s control register, `BGnCNT`.
+pub const fn bgcnt(number: usize) -> u32 {
+    BG0CNT + (number * size_of::<u16>()) as u32
+}
 
 /// `DISPCNT` bit 3, CGB mode: "can be set only by BIOS opcodes".
 const CGB_MODE: Field<u16> = Field::bit(3);

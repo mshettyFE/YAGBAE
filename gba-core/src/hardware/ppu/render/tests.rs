@@ -1,15 +1,18 @@
-//! The two drivers, backdrop only, through `Hardware`, in both timing modes: which pixels a
-//! write reaches, nothing drawn outside the visible lines, the HBlank DMA landing after the
-//! line is drawn, and all four combinations drawing the same frames.
+//! The two drivers through `Hardware`, in both timing modes: which pixels a write reaches,
+//! nothing drawn outside the visible lines, the HBlank DMA landing after the line is drawn
+//! (on the backdrop alone), and all four combinations drawing the same frames under random
+//! writes to everything drawing reads (the backdrop, mode 3's bitmap, `DISPCNT`, `BG2CNT`).
 
 use super::super::frame::{Frame, HEIGHT, WIDTH};
-use super::super::test_support::{BACKDROP, FRAME, IO, LINE, PIXEL, TIMINGS, combinations, run_to, write_at};
+use super::super::test_support::{BACKDROP, BG2CNT, DISPCNT, FRAME, IO, LINE, MODE_3, PIXEL, SHOW_BG2, TIMINGS, VRAM, combinations, run_to, write_at};
 use super::super::{HBLANK_START_DOT, Rendering};
 use crate::bus::{Access, Bus};
 use crate::hardware::Hardware;
 use crate::hardware::clocked::Timing;
 use crate::test_rng::{RngExt, seeded};
 
+/// Mode 3's bitmap: 240 × 160 colours of 2 bytes.
+const BITMAP_BYTES: u32 = (WIDTH * HEIGHT * 2) as u32;
 const RED: u16 = 0x001F;
 const BLUE: u16 = 0x7C00;
 
@@ -101,17 +104,22 @@ fn an_hblank_dma_changes_the_next_line() {
     }
 }
 
-/// The frames drawn with `writes` (sorted by time) applied, one per frame, over `frames` frames.
-fn frames_with(timing: Timing, rendering: Rendering, writes: &[(u64, u16)], frames: u64) -> Vec<Frame> {
+/// The frames drawn over `frames` frames from `writes` (`(time, address, value)`, sorted by
+/// time), starting in mode 3 with BG2 shown and a pattern in its bitmap.
+fn frames_with(timing: Timing, rendering: Rendering, writes: &[(u64, u32, u16)], frames: u64) -> Vec<Frame> {
     let mut hw = Hardware::with_rendering(timing, rendering);
+    for offset in (0..BITMAP_BYTES).step_by(2) {
+        hw.poke(VRAM + offset, (offset * 7 % 0x7FFF) as u16);
+    }
+    hw.poke(DISPCNT, MODE_3 | SHOW_BG2);
     let mut pending = writes.iter().peekable();
     let mut drawn = Vec::new();
     for frame in 1..=frames {
         let frame_end = frame * FRAME;
-        while let Some(&(t, color)) = pending.next_if(|&&(t, _)| t < frame_end) {
+        while let Some(&(t, addr, value)) = pending.next_if(|&&(t, _, _)| t < frame_end) {
             // A write's cost moves time on, so a write due earlier lands now.
             let now = hw.scheduler.now;
-            write_at(&mut hw, t.max(now), BACKDROP, color);
+            write_at(&mut hw, t.max(now), addr, value);
         }
         let now = hw.scheduler.now;
         run_to(&mut hw, frame_end.max(now));
@@ -120,13 +128,29 @@ fn frames_with(timing: Timing, rendering: Rendering, writes: &[(u64, u16)], fram
     drawn
 }
 
-/// Random backdrop writes at random times over two frames: all four combinations draw the
-/// same frames as per pixel under scheduling, the reference.
+/// One random write to something drawing reads: the backdrop, a bitmap pixel, `DISPCNT`
+/// (mode 3 or 0, BG2 shown or not) or `BG2CNT`.
+fn random_write(rng: &mut impl RngExt) -> (u32, u16) {
+    match rng.random_range(0..8) {
+        0 | 1 => (BACKDROP, rng.random_range(0..=0x7FFF)),
+        2..=5 => (VRAM + 2 * rng.random_range(0..BITMAP_BYTES / 2), rng.random()),
+        6 => (DISPCNT, [0, MODE_3][rng.random_range(0..2)] | [0, SHOW_BG2][rng.random_range(0..2)]),
+        _ => (BG2CNT, rng.random()),
+    }
+}
+
+/// Random writes at random times over two frames: all four combinations draw the same frames
+/// as per pixel under scheduling, the reference.
 #[test]
 fn every_combination_draws_the_same_frames() {
     for seed in 0..8 {
         let mut rng = seeded(seed);
-        let mut writes: Vec<(u64, u16)> = (0..200).map(|_| (rng.random_range(0..2 * FRAME), rng.random_range(0..=0x7FFF))).collect();
+        let mut writes: Vec<(u64, u32, u16)> = (0..400)
+            .map(|_| {
+                let (addr, value) = random_write(&mut rng);
+                (rng.random_range(0..2 * FRAME), addr, value)
+            })
+            .collect();
         writes.sort();
         let reference = frames_with(Timing::Scheduling, Rendering::PerPixel, &writes, 2);
         assert!(reference[1].pixels().iter().any(|&color| color != reference[1].pixel(0, 0)), "seed {seed}: the writes show");
