@@ -30,6 +30,18 @@ const TWO_BLOCKS_DOWN: Field<u16> = Field::bit(15);
 const CHARACTER_BASE_STEP: usize = 16 * 1024;
 const SCREEN_BASE_STEP: usize = 2 * 1024;
 
+/// `BGnCNT`'s character base, as a VRAM offset: where the background's tiles start. The same
+/// for text and affine backgrounds.
+pub fn character_base(bgcnt: u16) -> usize {
+    CHARACTER_BASE.get(bgcnt) as usize * CHARACTER_BASE_STEP
+}
+
+/// `BGnCNT`'s screen base, as a VRAM offset: where the background's map starts. The same for
+/// text and affine backgrounds.
+pub fn screen_base(bgcnt: u16) -> usize {
+    SCREEN_BASE.get(bgcnt) as usize * SCREEN_BASE_STEP
+}
+
 /// A map entry's fields.
 const TILE_NUMBER: Field<u16> = Field::new(0, 10);
 const HORIZONTAL_FLIP: Field<u16> = Field::bit(10);
@@ -97,8 +109,8 @@ impl TextBackground {
     pub fn new(bgcnt: u16, horizontal_offset: u16, vertical_offset: u16) -> TextBackground {
         let blocks = |two: Field<u16>| if two.flag(bgcnt) { 2 } else { 1 };
         TextBackground {
-            character_base: CHARACTER_BASE.get(bgcnt) as usize * CHARACTER_BASE_STEP,
-            screen_base: SCREEN_BASE.get(bgcnt) as usize * SCREEN_BASE_STEP,
+            character_base: character_base(bgcnt),
+            screen_base: screen_base(bgcnt),
             colors: if COLORS.flag(bgcnt) { TileColors::TwoFiftySix } else { TileColors::Sixteen },
             blocks: (blocks(TWO_BLOCKS_ACROSS), blocks(TWO_BLOCKS_DOWN)),
             scroll: (horizontal_offset as usize, vertical_offset as usize),

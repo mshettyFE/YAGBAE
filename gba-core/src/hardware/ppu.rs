@@ -28,6 +28,7 @@ use video_memory::VideoMemory;
 pub use video_memory::Region;
 
 mod affine;
+mod affine_tiles;
 mod bitmap;
 mod compositor;
 mod frame;
