@@ -1,7 +1,8 @@
 use super::affine::AffineLine;
 use super::compositor::{BACKGROUND_COUNT, Candidate, LOWEST_PRIORITY, Layer, Layers, PRIORITY_BITS, sort_backgrounds, top_two};
 use super::frame::{CYCLES_PER_PIXEL, WIDTH};
-use super::registers::{AFFINE_BG2, DISPCNT, bgcnt};
+use super::registers::{AFFINE_BG2, DISPCNT, bgcnt, hofs, vofs};
+use super::text::TextBackground;
 use super::{Ppu, Region, Rendering, VBLANK_START_LINE, bitmap};
 use crate::field::Field;
 
@@ -14,6 +15,8 @@ const BG_MODE: Field<u16> = Field::new(0, 3);
 const LAYER_ENABLES: Field<u16> = Field::new(8, 5);
 /// `DISPCNT` bit 4: which of a bitmap mode's two frames is shown.
 const FRAME_SELECT: Field<u16> = Field::bit(4);
+/// Mode 0: four text backgrounds.
+const MODE_0: u16 = 0;
 /// The bitmap modes, as BG2.
 const MODE_3: u16 = 3;
 const MODE_4: u16 = 4;
@@ -55,7 +58,14 @@ impl Ppu {
         let priorities = std::array::from_fn(|number| PRIORITY_BITS.get(self.lcd.stored(bgcnt(number))) as u8);
         let order = sort_backgrounds(enabled, priorities);
         let backdrop: u16 = self.video.read(Region::Palette, BACKDROP);
-        let stretch = Stretch { mode, second_frame: FRAME_SELECT.flag(dispcnt), bg2: self.lcd.affine_line(AFFINE_BG2) };
+        let stretch = Stretch {
+            mode,
+            second_frame: FRAME_SELECT.flag(dispcnt),
+            bg2: self.lcd.affine_line(AFFINE_BG2),
+            text: std::array::from_fn(|number| {
+                TextBackground::new(self.lcd.stored(bgcnt(number)), self.lcd.stored(hofs(number)), self.lcd.stored(vofs(number)))
+            }),
+        };
         // No sprites yet.
         let no_sprite = Candidate { layer: Layer::Obj, priority: LOWEST_PRIORITY, color: None };
         let y = self.vcount as usize;
@@ -63,18 +73,19 @@ impl Ppu {
         let candidates = &mut candidates[..order.as_slice().len()];
         for x in from..to {
             for (candidate, &layer) in candidates.iter_mut().zip(order.as_slice()) {
-                *candidate = Candidate { layer, priority: priorities[layer as usize], color: self.background_pixel(&stretch, layer, x) };
+                *candidate = Candidate { layer, priority: priorities[layer as usize], color: self.background_pixel(&stretch, layer, x, y) };
             }
             let (top, _) = top_two(candidates, no_sprite, backdrop);
             self.frame.set_pixel(x, y, top.color);
         }
     }
 
-    /// Background `layer`'s pixel at screen pixel `x` of this line, or `None` where it's
+    /// Background `layer`'s pixel at screen pixel `x` of this line, `y`, or `None` where it's
     /// transparent. Only for the layers `drawn_backgrounds` lets through.
-    fn background_pixel(&self, stretch: &Stretch, layer: Layer, x: usize) -> Option<u16> {
+    fn background_pixel(&self, stretch: &Stretch, layer: Layer, x: usize, y: usize) -> Option<u16> {
         let bitmap = |bitmap| self.bitmap_pixel(bitmap, stretch.second_frame, &stretch.bg2, x);
         match (stretch.mode, layer) {
+            (MODE_0, Layer::Bg0) => self.text_pixel(&stretch.text[layer as usize], x, y),
             (MODE_3, Layer::Bg2) => bitmap(bitmap::MODE_3),
             (MODE_4, Layer::Bg2) => bitmap(bitmap::MODE_4),
             (MODE_5, Layer::Bg2) => bitmap(bitmap::MODE_5),
@@ -92,13 +103,16 @@ struct Stretch {
     second_frame: bool,
     /// BG2's affine line: the bitmap modes draw through it.
     bg2: AffineLine,
+    /// BG0–BG3 as text backgrounds (decoded whatever the mode; only the text modes use them).
+    text: [TextBackground; BACKGROUND_COUNT],
 }
 
-/// The backgrounds drawn in `mode`, so far: the bitmap modes' BG2. The rest of each mode's
-/// backgrounds (mode 0: BG0–BG3, 1: BG0–BG2, 2: BG2–BG3) come with their layers; until then
-/// they're left out, as if not enabled.
+/// The backgrounds drawn in `mode`, so far: mode 0's BG0, the bitmap modes' BG2. The rest of
+/// each mode's backgrounds (mode 0: BG1–BG3, 1: BG0–BG2, 2: BG2–BG3) come with their layers;
+/// until then they're left out, as if not enabled.
 fn drawn_backgrounds(mode: u16) -> Layers {
     match mode {
+        MODE_0 => [Layer::Bg0].into_iter().collect(),
         MODE_3 | MODE_4 | MODE_5 => [Layer::Bg2].into_iter().collect(),
         _ => Layers::default(),
     }

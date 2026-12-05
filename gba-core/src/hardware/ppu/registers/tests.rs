@@ -122,3 +122,12 @@ fn dispstat_and_vcount_store_only_what_can_be_written() {
     assert_eq!(read16(&mut hw, 0x006), 0, "still line 0");
     assert_eq!(read16(&mut hw, 0x004) & 0xFF38, 0xFF38, "DISPSTAT reads the stored bits back");
 }
+
+/// Each background's registers, from GBATEK's I/O map: `BG0CNT`–`BG3CNT` at 0x008–0x00E, and
+/// `BGnHOFS` / `BGnVOFS` pairs at 0x010–0x01E.
+#[test]
+fn per_background_register_offsets() {
+    assert_eq!([bgcnt(0), bgcnt(1), bgcnt(2), bgcnt(3)], [0x008, 0x00A, 0x00C, 0x00E]);
+    assert_eq!([hofs(0), hofs(1), hofs(2), hofs(3)], [0x010, 0x014, 0x018, 0x01C]);
+    assert_eq!([vofs(0), vofs(1), vofs(2), vofs(3)], [0x012, 0x016, 0x01A, 0x01E]);
+}

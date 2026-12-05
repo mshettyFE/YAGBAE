@@ -26,6 +26,19 @@ pub const fn bgcnt(number: usize) -> u32 {
     BG0CNT + (number * size_of::<u16>()) as u32
 }
 
+/// `BG0HOFS`; each background has an X then a Y offset, BG0's first (`hofs`, `vofs`).
+const BG0HOFS: u32 = 0x010;
+
+/// IO offset of background `number`'s horizontal scroll, `BGnHOFS`.
+pub const fn hofs(number: usize) -> u32 {
+    BG0HOFS + (number * 2 * size_of::<u16>()) as u32
+}
+
+/// IO offset of background `number`'s vertical scroll, `BGnVOFS`: after its `BGnHOFS`.
+pub const fn vofs(number: usize) -> u32 {
+    hofs(number) + size_of::<u16>() as u32
+}
+
 /// The affine backgrounds, BG2 and BG3: their index in `LcdRegisters`' internal reference
 /// points, and the IO offset of each one's register block (`BGnPA` first).
 pub const AFFINE_BG2: usize = 0;

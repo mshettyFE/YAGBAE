@@ -6,6 +6,7 @@
 //! to its map entry, its tile's byte, and its palette entry. Reading VRAM and the palette is
 //! the layer on top.
 
+use super::{Ppu, Region};
 use crate::field::Field;
 
 /// A tile's side, in pixels.
@@ -202,6 +203,20 @@ impl MapEntry {
             TileColors::Sixteen => self.palette * PALETTE_BANK_COLORS + index as u16,
             TileColors::TwoFiftySix => index as u16,
         })
+    }
+}
+
+impl Ppu {
+    /// Text background `background`'s pixel at screen `x`, `y`: its map entry, the tile pixel
+    /// that entry puts there (flipped), and that pixel's background palette colour, or `None`
+    /// where it's transparent (colour index 0).
+    pub(super) fn text_pixel(&self, background: &TextBackground, x: usize, y: usize) -> Option<u16> {
+        let position = background.map_position(x, y);
+        let entry = MapEntry::new(self.video.read(Region::Vram, position.entry as u32));
+        let pixel = background.tile_pixel(entry.tile, entry.flipped(position.in_tile));
+        let byte: u8 = self.video.read(Region::Vram, pixel.byte as u32);
+        let palette_entry = entry.palette_entry(background.colors, pixel.index(byte))?;
+        Some(self.video.read(Region::Palette, palette_entry as u32 * size_of::<u16>() as u32))
     }
 }
 

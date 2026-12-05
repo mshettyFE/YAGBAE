@@ -128,3 +128,195 @@ fn palette_entries() {
     assert_eq!(entry.palette_entry(TileColors::TwoFiftySix, 200), Some(200), "the palette number is ignored");
     assert_eq!(entry.palette_entry(TileColors::TwoFiftySix, 0), None);
 }
+
+/// BG0 in mode 0 through `Hardware`, both renderings: tiles where the map puts them, the
+/// flips, the palette banks, 256 colours, scrolling and wrapping, the larger maps. The map is
+/// at screen base 16 (32 KB in) and the tiles at character base 0, apart.
+mod drawing {
+    use super::super::super::Rendering;
+    use super::super::super::frame::{HEIGHT, WIDTH};
+    use super::super::super::test_support::{BACKDROP, BG0CNT, BG0HOFS, BG0VOFS, DISPCNT, FRAME, MODE_0, RENDERINGS, SHOW_BG0, VRAM, run_to};
+    use crate::hardware::Hardware;
+    use crate::hardware::clocked::Timing;
+
+    const BACKDROP_COLOR: u16 = 0x7C00;
+    /// `BG0CNT`'s screen base 16: the map at VRAM + 32 KB.
+    const SCREEN_BASE_16: u16 = 16 << 8;
+    const MAP: u32 = VRAM + 16 * 0x800;
+    /// `BG0CNT`: 256 colours, and character base 1 (tiles at VRAM + 16 KB).
+    const COLORS_256: u16 = 1 << 7;
+    const CHARACTER_BASE_1: u16 = 1 << 2;
+    /// Map entry bits: the flips, and the palette number's shift.
+    const H_FLIP: u16 = 1 << 10;
+    const V_FLIP: u16 = 1 << 11;
+    const PALETTE_SHIFT: u16 = 12;
+
+    /// Background palette entry `entry`'s colour: distinct, never the backdrop's.
+    fn color(entry: usize) -> u16 {
+        (entry * 37 % 0x7BFF + 1) as u16
+    }
+
+    /// Tile 1's 4-bit colour indices: 1–15, never 0, different across the tile.
+    fn index1(x: usize, y: usize) -> u8 {
+        ((x + 2 * y) % 15 + 1) as u8
+    }
+
+    /// Write 4-bit tile `tile` at character base 0: 32 bytes, 4 a row, the left pixel of each
+    /// byte in its low half. Halfword pokes (VRAM can't take a lone byte).
+    fn write_tile4(hw: &mut Hardware, tile: u32, index: impl Fn(usize, usize) -> u8) {
+        for y in 0..8 {
+            for x in (0..8).step_by(4) {
+                let byte = |x: usize| index(x, y) | index(x + 1, y) << 4;
+                hw.poke(VRAM + tile * 32 + (y * 4 + x / 2) as u32, u16::from_le_bytes([byte(x), byte(x + 2)]));
+            }
+        }
+    }
+
+    /// Write map entry `entry` at tile `tx`, `ty` of block `block`: 2 KB a block, 64 bytes a
+    /// row of 32 entries.
+    fn write_entry(hw: &mut Hardware, block: u32, tx: usize, ty: usize, entry: u16) {
+        hw.poke(MAP + block * 0x800 + ((ty * 32 + tx) * 2) as u32, entry);
+    }
+
+    /// Mode 0 hardware with BG0 shown, `bgcnt` (plus screen base 16), the palette and backdrop
+    /// set and tile 1 written, then `setup`; run one frame.
+    fn bg0_frame(rendering: Rendering, bgcnt: u16, setup: impl Fn(&mut Hardware)) -> Hardware {
+        let mut hw = Hardware::with_rendering(Timing::Scheduling, rendering);
+        for entry in 1..256 {
+            hw.poke(BACKDROP + 2 * entry as u32, color(entry));
+        }
+        hw.poke(BACKDROP, BACKDROP_COLOR);
+        write_tile4(&mut hw, 1, index1);
+        hw.poke(BG0CNT, bgcnt | SCREEN_BASE_16);
+        hw.poke(DISPCNT, MODE_0 | SHOW_BG0);
+        setup(&mut hw);
+        run_to(&mut hw, FRAME);
+        hw
+    }
+
+    /// The expected screen: `pixel(x, y)` gives the palette entry there, or `None` for the
+    /// backdrop.
+    fn assert_screen(hw: &Hardware, what: &str, pixel: impl Fn(usize, usize) -> Option<usize>) {
+        for y in 0..HEIGHT {
+            let expected: Vec<u16> = (0..WIDTH).map(|x| pixel(x, y).map_or(BACKDROP_COLOR, color)).collect();
+            assert_eq!(hw.ppu.frame.line(y), expected, "{what}: line {y}");
+        }
+    }
+
+    /// One map entry pointing at tile 1, at tile (2, 1): pixels 16–23 across, 8–15 down. Every
+    /// other entry is 0, tile 0, all transparent: the backdrop.
+    #[test]
+    fn a_tile_lands_where_its_map_entry_puts_it() {
+        for rendering in RENDERINGS {
+            let hw = bg0_frame(rendering, 0, |hw| write_entry(hw, 0, 2, 1, 1));
+            assert_screen(&hw, &format!("{rendering:?}"), |x, y| {
+                ((16..24).contains(&x) && (8..16).contains(&y)).then(|| index1(x - 16, y - 8) as usize)
+            });
+        }
+    }
+
+    /// Tile 1 four times along the top: as is, mirrored across, mirrored down, both.
+    #[test]
+    fn flips_mirror_the_tile() {
+        for rendering in RENDERINGS {
+            let hw = bg0_frame(rendering, 0, |hw| {
+                for (tx, flips) in [0, H_FLIP, V_FLIP, H_FLIP | V_FLIP].into_iter().enumerate() {
+                    write_entry(hw, 0, tx, 0, 1 | flips);
+                }
+            });
+            assert_screen(&hw, &format!("{rendering:?}"), |x, y| {
+                let (px, py) = (x % 8, y);
+                (y < 8 && x < 32).then(|| match x / 8 {
+                    0 => index1(px, py),
+                    1 => index1(7 - px, py),
+                    2 => index1(px, 7 - py),
+                    _ => index1(7 - px, 7 - py),
+                } as usize)
+            });
+        }
+    }
+
+    /// 16-colour tiles: the entry's palette number picks the bank, entry `bank · 16 + index`.
+    #[test]
+    fn the_palette_number_picks_the_bank() {
+        for rendering in RENDERINGS {
+            let hw = bg0_frame(rendering, 0, |hw| write_entry(hw, 0, 0, 0, 1 | 3 << PALETTE_SHIFT));
+            assert_screen(&hw, &format!("{rendering:?}"), |x, y| (x < 8 && y < 8).then(|| 3 * 16 + index1(x, y) as usize));
+        }
+    }
+
+    /// 256 colours: 64 bytes a tile, a byte a pixel, the index the palette entry itself (the
+    /// palette number ignored). Tiles at character base 1.
+    #[test]
+    fn two_fifty_six_colours() {
+        let index8 = |x: usize, y: usize| (y * 8 + x) * 3 + 1; // 1–190
+        for rendering in RENDERINGS {
+            let hw = bg0_frame(rendering, COLORS_256 | CHARACTER_BASE_1, |hw| {
+                for y in 0..8 {
+                    for x in (0..8).step_by(2) {
+                        let pair = u16::from_le_bytes([index8(x, y) as u8, index8(x + 1, y) as u8]);
+                        hw.poke(VRAM + 0x4000 + 64 + (y * 8 + x) as u32, pair); // tile 1
+                    }
+                }
+                write_entry(hw, 0, 1, 0, 1 | 7 << PALETTE_SHIFT);
+            });
+            assert_screen(&hw, &format!("{rendering:?}"), |x, y| ((8..16).contains(&x) && y < 8).then(|| index8(x - 8, y)));
+        }
+    }
+
+    /// Every entry tile 1, each tile in its own bank (`(tx + ty) % 16`), scrolled by 300, 250:
+    /// screen (x, y) shows background ((x + 300) % 256, (y + 250) % 256), wrapping both ways.
+    #[test]
+    fn scrolling_moves_and_wraps() {
+        for rendering in RENDERINGS {
+            let hw = bg0_frame(rendering, 0, |hw| {
+                for ty in 0..32 {
+                    for tx in 0..32 {
+                        write_entry(hw, 0, tx, ty, 1 | (((tx + ty) % 16) as u16) << PALETTE_SHIFT);
+                    }
+                }
+                hw.poke(BG0HOFS, 300u16);
+                hw.poke(BG0VOFS, 250u16);
+            });
+            assert_screen(&hw, &format!("{rendering:?}"), |x, y| {
+                let (bx, by) = ((x + 300) % 256, (y + 250) % 256);
+                Some(((bx / 8 + by / 8) % 16) * 16 + index1(bx % 8, by % 8) as usize)
+            });
+        }
+    }
+
+    /// The larger sizes: a block's whole area in one bank, so the screen shows which block is
+    /// there. Size 1 scrolled 256 across shows SC1; size 3 scrolled 256 down shows SC2, and
+    /// 256 both ways SC3.
+    #[test]
+    fn larger_maps_show_their_other_blocks() {
+        for rendering in RENDERINGS {
+            for (size, scroll, block) in [(1u16, (256u16, 0u16), 1u32), (3, (0, 256), 2), (3, (256, 256), 3)] {
+                let hw = bg0_frame(rendering, size << 14, |hw| {
+                    for b in 0..4 {
+                        for ty in 0..32 {
+                            for tx in 0..32 {
+                                write_entry(hw, b, tx, ty, 1 | (b as u16 + 1) << PALETTE_SHIFT);
+                            }
+                        }
+                    }
+                    hw.poke(BG0HOFS, scroll.0);
+                    hw.poke(BG0VOFS, scroll.1);
+                });
+                assert_screen(&hw, &format!("{rendering:?}, size {size}"), |x, y| Some((block as usize + 1) * 16 + index1(x % 8, y % 8) as usize));
+            }
+        }
+    }
+
+    /// BG0 not shown: the backdrop, whatever the map says.
+    #[test]
+    fn hidden_bg0_shows_the_backdrop() {
+        for rendering in RENDERINGS {
+            let hw = bg0_frame(rendering, 0, |hw| {
+                write_entry(hw, 0, 0, 0, 1);
+                hw.poke(DISPCNT, MODE_0);
+            });
+            assert_screen(&hw, &format!("{rendering:?}"), |_, _| None);
+        }
+    }
+}

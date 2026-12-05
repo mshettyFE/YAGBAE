@@ -26,7 +26,11 @@ pub fn combinations() -> impl Iterator<Item = (Timing, Rendering)> {
 /// The IO registers' base address.
 pub const IO: u32 = 0x0400_0000;
 pub const DISPCNT: u32 = IO;
+pub const BG0CNT: u32 = IO + 0x008;
 pub const BG2CNT: u32 = IO + 0x00C;
+/// BG0's scroll: X, then Y.
+pub const BG0HOFS: u32 = IO + 0x010;
+pub const BG0VOFS: u32 = IO + 0x012;
 /// BG2's affine registers: the parameters, then the reference points (low half, high half).
 pub const BG2PA: u32 = IO + 0x020;
 pub const BG2PB: u32 = IO + 0x022;
@@ -39,11 +43,13 @@ pub const BACKDROP: u32 = 0x0500_0000;
 pub const VRAM: u32 = 0x0600_0000;
 
 /// `DISPCNT`: mode 3, and BG2 shown (bit 10).
+pub const MODE_0: u16 = 0;
 pub const MODE_3: u16 = 3;
 pub const MODE_4: u16 = 4;
 pub const MODE_5: u16 = 5;
 /// `DISPCNT` bit 4: frame 1 of modes 4 and 5.
 pub const FRAME_1: u16 = 1 << 4;
+pub const SHOW_BG0: u16 = 1 << 8;
 pub const SHOW_BG2: u16 = 1 << 10;
 /// Where frame 1 of modes 4 and 5 starts.
 pub const VRAM_FRAME_1: u32 = VRAM + 0xA000;
