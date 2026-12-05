@@ -2,7 +2,8 @@ use super::affine::AffineLine;
 use super::compositor::{BACKGROUND_COUNT, Candidate, LOWEST_PRIORITY, Layer, Layers, PRIORITY_BITS, sort_backgrounds, top_two};
 use super::frame::{CYCLES_PER_PIXEL, WIDTH};
 use super::affine_tiles::AffineBackground;
-use super::registers::{AFFINE_BG2, AFFINE_BG3, DISPCNT, bgcnt, hofs, vofs};
+use super::registers::{AFFINE_BG2, AFFINE_BG3, DISPCNT, WIN0H, WIN0V, WIN1H, WIN1V, WININ, WINOUT, bgcnt, hofs, vofs};
+use super::window::Windows;
 use super::text::TextBackground;
 use super::{Ppu, Region, Rendering, VBLANK_START_LINE, bitmap};
 use crate::field::Field;
@@ -71,6 +72,12 @@ impl Ppu {
             bg2: self.lcd.affine_line(AFFINE_BG2),
             bg3: self.lcd.affine_line(AFFINE_BG3),
             affine: [BG2, BG3].map(|number| AffineBackground::new(self.lcd.stored(bgcnt(number)))),
+            windows: Windows::new(
+                dispcnt,
+                [WIN0H, WIN1H, WIN0V, WIN1V].map(|register| self.lcd.stored(register)),
+                self.lcd.stored(WININ),
+                self.lcd.stored(WINOUT),
+            ),
             text: std::array::from_fn(|number| {
                 TextBackground::new(self.lcd.stored(bgcnt(number)), self.lcd.stored(hofs(number)), self.lcd.stored(vofs(number)))
             }),
@@ -81,8 +88,12 @@ impl Ppu {
         let mut candidates = [no_sprite; BACKGROUND_COUNT];
         let candidates = &mut candidates[..order.as_slice().len()];
         for x in from..to {
+            // The pixel's window: a layer it hides is absent here, as if transparent. (No
+            // sprites yet, so no OBJ window either.)
+            let window = stretch.windows.at(x, y, false);
             for (candidate, &layer) in candidates.iter_mut().zip(order.as_slice()) {
-                *candidate = Candidate { layer, priority: priorities[layer as usize], color: self.background_pixel(&stretch, layer, x, y) };
+                let color = if window.layers.contains(layer) { self.background_pixel(&stretch, layer, x, y) } else { None };
+                *candidate = Candidate { layer, priority: priorities[layer as usize], color };
             }
             let (top, _) = top_two(candidates, no_sprite, backdrop);
             self.frame.set_pixel(x, y, top.color);
@@ -121,6 +132,8 @@ struct Stretch {
     /// BG2 and BG3 as affine tiled backgrounds, in `AFFINE_BG2` / `AFFINE_BG3` order (decoded
     /// whatever the mode, like `text`).
     affine: [AffineBackground; 2],
+    /// The windows: which layers each pixel may show.
+    windows: Windows,
     /// BG0–BG3 as text backgrounds (decoded whatever the mode; only the text modes use them).
     text: [TextBackground; BACKGROUND_COUNT],
 }

@@ -18,6 +18,14 @@ pub const LCD_LAST: u32 = 0x056;
 const HALFWORDS: usize = (LCD_LAST - LCD_FIRST) as usize / 2 + 1;
 
 pub const DISPCNT: u32 = 0x000;
+/// The window registers: the rectangles (window 0's and 1's horizontal edges, then their
+/// vertical ones), then the controls.
+pub const WIN0H: u32 = 0x040;
+pub const WIN1H: u32 = 0x042;
+pub const WIN0V: u32 = 0x044;
+pub const WIN1V: u32 = 0x046;
+pub const WININ: u32 = 0x048;
+pub const WINOUT: u32 = 0x04A;
 /// `BG0CNT`; BG1CNT–BG3CNT follow, one halfword each (`bgcnt`).
 const BG0CNT: u32 = 0x008;
 

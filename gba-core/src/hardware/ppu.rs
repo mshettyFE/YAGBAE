@@ -38,6 +38,7 @@ mod text;
 #[cfg(test)]
 mod test_support;
 mod video_memory;
+mod window;
 pub use registers::{LCD_FIRST, LCD_LAST};
 
 /// IO offsets of the PPU's registers.

@@ -5,7 +5,7 @@
 //! `DISPCNT`, `BG2CNT`, BG2's affine registers).
 
 use super::super::frame::{Frame, HEIGHT, WIDTH};
-use super::super::test_support::{BACKDROP, BG0CNT, BG0HOFS, BG2CNT, BG2PA, BG2PD, BG2X, BG2Y, BG3PA, BG3PD, DISPCNT, FRAME, FRAME_1, IO, LINE, MODE_3, MODE_5, ONE, PIXEL, SHOW_BG0, SHOW_BG2, TIMINGS, VRAM, combinations, run_to, write_at};
+use super::super::test_support::{BACKDROP, BG0CNT, BG0HOFS, BG2CNT, BG2PA, BG2PD, BG2X, BG2Y, BG3PA, BG3PD, DISPCNT, FRAME, FRAME_1, IO, LINE, MODE_3, MODE_5, ONE, PIXEL, SHOW_BG0, SHOW_BG2, TIMINGS, VRAM, WIN0H, WIN0_ON, combinations, run_to, write_at};
 use super::super::{HBLANK_START_DOT, Rendering};
 use crate::bus::{Access, Bus};
 use crate::hardware::Hardware;
@@ -143,14 +143,15 @@ fn frames_with(timing: Timing, rendering: Rendering, writes: &[(u64, u32, u16)],
 /// past the bitmap's edges), so the bitmap stays partly on screen; the halves of a reference
 /// point are written separately, as a 16-bit bus does.
 fn random_write(rng: &mut impl RngExt) -> (u32, u16) {
-    match rng.random_range(0..14) {
+    match rng.random_range(0..16) {
         0 | 1 => (BACKDROP + 2 * rng.random_range(0..BG_PALETTE_BYTES / 2), rng.random_range(0..=0x7FFF)),
         2..=5 => (VRAM + 2 * rng.random_range(0..BITMAP_BYTES / 2), rng.random()),
         6 => {
             let mode = rng.random_range(0..=MODE_5);
-            // BG0-BG3 shown or not: bits 8-11.
+            // BG0-BG3 shown or not: bits 8-11; window 0, window 1, the OBJ window: bits 13-15.
             let shown = rng.random_range(0..16) * SHOW_BG0;
-            (DISPCNT, mode | [0, FRAME_1][rng.random_range(0..2)] | shown)
+            let windows = rng.random_range(0..8) * WIN0_ON;
+            (DISPCNT, mode | [0, FRAME_1][rng.random_range(0..2)] | shown | windows)
         }
         7 => (BG2CNT, rng.random()),
         // BG2's or BG3's affine block (0x10 apart): a parameter, or a reference point's half.
@@ -158,6 +159,8 @@ fn random_write(rng: &mut impl RngExt) -> (u32, u16) {
         // Any background's BGnCNT (2 bytes apart), or its HOFS / VOFS (8 halfwords from 0x010).
         9 => (BG0CNT + 2 * rng.random_range(0..4), rng.random()),
         10 => (BG0HOFS + 2 * rng.random_range(0..8), rng.random()),
+        // A window register: WIN0H, WIN1H, WIN0V, WIN1V, WININ, WINOUT (0x040-0x04A).
+        11 | 12 => (WIN0H + 2 * rng.random_range(0..6), rng.random()),
         _ => {
             let point = rng.random_range(-40 * ONE as i32..=280 * ONE as i32) as u32;
             let register = [BG2X, BG2Y][rng.random_range(0..2)] + 0x10 * rng.random_range(0..2);

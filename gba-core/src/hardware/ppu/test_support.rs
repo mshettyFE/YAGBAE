@@ -32,6 +32,14 @@ pub const BG3CNT: u32 = IO + 0x00E;
 /// BG0's scroll: X, then Y.
 pub const BG0HOFS: u32 = IO + 0x010;
 pub const BG0VOFS: u32 = IO + 0x012;
+pub const BG1CNT: u32 = IO + 0x00A;
+/// The window registers: rectangles, then controls.
+pub const WIN0H: u32 = IO + 0x040;
+pub const WIN1H: u32 = IO + 0x042;
+pub const WIN0V: u32 = IO + 0x044;
+pub const WIN1V: u32 = IO + 0x046;
+pub const WININ: u32 = IO + 0x048;
+pub const WINOUT: u32 = IO + 0x04A;
 /// BG2's scroll (ignored by affine and bitmap backgrounds).
 pub const BG2HOFS: u32 = IO + 0x018;
 pub const BG2VOFS: u32 = IO + 0x01A;
@@ -61,8 +69,13 @@ pub const MODE_5: u16 = 5;
 /// `DISPCNT` bit 4: frame 1 of modes 4 and 5.
 pub const FRAME_1: u16 = 1 << 4;
 pub const SHOW_BG0: u16 = 1 << 8;
+pub const SHOW_BG1: u16 = 1 << 9;
 pub const SHOW_BG2: u16 = 1 << 10;
 pub const SHOW_BG3: u16 = 1 << 11;
+/// `DISPCNT` bits 13–15: window 0, window 1, the OBJ window.
+pub const WIN0_ON: u16 = 1 << 13;
+pub const WIN1_ON: u16 = 1 << 14;
+pub const OBJWIN_ON: u16 = 1 << 15;
 /// Where frame 1 of modes 4 and 5 starts.
 pub const VRAM_FRAME_1: u32 = VRAM + 0xA000;
 /// 1.0 in the affine registers' 8.8 fixed point.
