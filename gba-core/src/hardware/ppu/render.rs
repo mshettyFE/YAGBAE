@@ -1,7 +1,8 @@
 use super::affine::AffineLine;
 use super::compositor::{BACKGROUND_COUNT, Candidate, LOWEST_PRIORITY, Layer, Layers, PRIORITY_BITS, sort_backgrounds, top_two};
 use super::frame::{CYCLES_PER_PIXEL, WIDTH};
-use super::registers::{AFFINE_BG2, DISPCNT, bgcnt, hofs, vofs};
+use super::affine_tiles::AffineBackground;
+use super::registers::{AFFINE_BG2, AFFINE_BG3, DISPCNT, bgcnt, hofs, vofs};
 use super::text::TextBackground;
 use super::{Ppu, Region, Rendering, VBLANK_START_LINE, bitmap};
 use crate::field::Field;
@@ -15,9 +16,14 @@ const BG_MODE: Field<u16> = Field::new(0, 3);
 const LAYER_ENABLES: Field<u16> = Field::new(8, 5);
 /// `DISPCNT` bit 4: which of a bitmap mode's two frames is shown.
 const FRAME_SELECT: Field<u16> = Field::bit(4);
-/// Mode 0: four text backgrounds. Mode 1: BG0 and BG1 text, BG2 affine.
+/// Mode 0: four text backgrounds. Mode 1: BG0 and BG1 text, BG2 affine. Mode 2: BG2 and BG3
+/// affine.
 const MODE_0: u16 = 0;
 const MODE_1: u16 = 1;
+const MODE_2: u16 = 2;
+/// BG2 and BG3's numbers, for their `BGnCNT`.
+const BG2: usize = 2;
+const BG3: usize = 3;
 /// The bitmap modes, as BG2.
 const MODE_3: u16 = 3;
 const MODE_4: u16 = 4;
@@ -63,6 +69,8 @@ impl Ppu {
             mode,
             second_frame: FRAME_SELECT.flag(dispcnt),
             bg2: self.lcd.affine_line(AFFINE_BG2),
+            bg3: self.lcd.affine_line(AFFINE_BG3),
+            affine: [BG2, BG3].map(|number| AffineBackground::new(self.lcd.stored(bgcnt(number)))),
             text: std::array::from_fn(|number| {
                 TextBackground::new(self.lcd.stored(bgcnt(number)), self.lcd.stored(hofs(number)), self.lcd.stored(vofs(number)))
             }),
@@ -89,6 +97,8 @@ impl Ppu {
             (MODE_0, Layer::Bg0 | Layer::Bg1 | Layer::Bg2 | Layer::Bg3) | (MODE_1, Layer::Bg0 | Layer::Bg1) => {
                 self.text_pixel(&stretch.text[layer as usize], x, y)
             }
+            (MODE_1 | MODE_2, Layer::Bg2) => self.affine_tile_pixel(&stretch.affine[AFFINE_BG2], &stretch.bg2, x),
+            (MODE_2, Layer::Bg3) => self.affine_tile_pixel(&stretch.affine[AFFINE_BG3], &stretch.bg3, x),
             (MODE_3, Layer::Bg2) => bitmap(bitmap::MODE_3),
             (MODE_4, Layer::Bg2) => bitmap(bitmap::MODE_4),
             (MODE_5, Layer::Bg2) => bitmap(bitmap::MODE_5),
@@ -104,20 +114,25 @@ struct Stretch {
     mode: u16,
     /// `DISPCNT`'s frame select: frame 1 of a two-frame bitmap mode.
     second_frame: bool,
-    /// BG2's affine line: the bitmap modes draw through it.
+    /// BG2's and BG3's affine lines: the affine tiled backgrounds draw through them, and the
+    /// bitmap modes through BG2's.
     bg2: AffineLine,
+    bg3: AffineLine,
+    /// BG2 and BG3 as affine tiled backgrounds, in `AFFINE_BG2` / `AFFINE_BG3` order (decoded
+    /// whatever the mode, like `text`).
+    affine: [AffineBackground; 2],
     /// BG0–BG3 as text backgrounds (decoded whatever the mode; only the text modes use them).
     text: [TextBackground; BACKGROUND_COUNT],
 }
 
-/// The backgrounds drawn in `mode`, so far: the text backgrounds (mode 0's BG0–BG3, mode 1's
-/// BG0–BG1) and the bitmap modes' BG2. The affine tiled ones (mode 1's BG2, mode 2's BG2–BG3)
-/// come with their layer; until then they're left out, as if not enabled. A background a mode
-/// doesn't have (mode 1's BG3, say) is never drawn.
+/// The backgrounds each mode draws: mode 0 BG0–BG3 (text), mode 1 BG0–BG1 (text) and BG2
+/// (affine), mode 2 BG2–BG3 (affine), modes 3–5 BG2 (bitmap). A background a mode doesn't
+/// have (mode 1's BG3, say) is never drawn; modes 6 and 7, "prohibited", draw none.
 fn drawn_backgrounds(mode: u16) -> Layers {
     match mode {
         MODE_0 => [Layer::Bg0, Layer::Bg1, Layer::Bg2, Layer::Bg3].into_iter().collect(),
-        MODE_1 => [Layer::Bg0, Layer::Bg1].into_iter().collect(),
+        MODE_1 => [Layer::Bg0, Layer::Bg1, Layer::Bg2].into_iter().collect(),
+        MODE_2 => [Layer::Bg2, Layer::Bg3].into_iter().collect(),
         MODE_3 | MODE_4 | MODE_5 => [Layer::Bg2].into_iter().collect(),
         _ => Layers::default(),
     }

@@ -4,7 +4,9 @@
 //! Map)").
 //!
 
+use super::affine::AffineLine;
 use super::text::{MapPosition, TILE_SIZE, character_base, screen_base};
+use super::{Ppu, Region};
 use crate::field::Field;
 
 /// `BGnCNT` bit 13, "Display Area Overflow": 0 transparent outside the map, 1 wraparound.
@@ -71,6 +73,20 @@ impl AffineBackground {
 /// (transparent).
 pub fn palette_entry(index: u8) -> Option<u16> {
     (index != 0).then_some(index as u16)
+}
+
+impl Ppu {
+    /// Affine tiled background `background`'s pixel at screen pixel `x` of `line` 
+    /// the map entry the line maps it to, that tile's pixel, and its background palette
+    /// colour; or `None` where it's transparent (outside a map that doesn't wrap, or colour
+    /// index 0).
+    pub(super) fn affine_tile_pixel(&self, background: &AffineBackground, line: &AffineLine, x: usize) -> Option<u16> {
+        let position = background.map_position(line.at(x))?;
+        let tile: u8 = self.video.read(Region::Vram, position.entry as u32);
+        let index: u8 = self.video.read(Region::Vram, background.tile_pixel(tile, position.in_tile) as u32);
+        let entry = palette_entry(index)?;
+        Some(self.video.read(Region::Palette, entry as u32 * size_of::<u16>() as u32))
+    }
 }
 
 #[cfg(test)]

@@ -28,9 +28,13 @@ pub const IO: u32 = 0x0400_0000;
 pub const DISPCNT: u32 = IO;
 pub const BG0CNT: u32 = IO + 0x008;
 pub const BG2CNT: u32 = IO + 0x00C;
+pub const BG3CNT: u32 = IO + 0x00E;
 /// BG0's scroll: X, then Y.
 pub const BG0HOFS: u32 = IO + 0x010;
 pub const BG0VOFS: u32 = IO + 0x012;
+/// BG2's scroll (ignored by affine and bitmap backgrounds).
+pub const BG2HOFS: u32 = IO + 0x018;
+pub const BG2VOFS: u32 = IO + 0x01A;
 /// BG2's affine registers: the parameters, then the reference points (low half, high half).
 pub const BG2PA: u32 = IO + 0x020;
 pub const BG2PB: u32 = IO + 0x022;
@@ -38,12 +42,19 @@ pub const BG2PC: u32 = IO + 0x024;
 pub const BG2PD: u32 = IO + 0x026;
 pub const BG2X: u32 = IO + 0x028;
 pub const BG2Y: u32 = IO + 0x02C;
+/// BG3's: the same block, 0x10 on.
+pub const BG3PA: u32 = IO + 0x030;
+pub const BG3PD: u32 = IO + 0x036;
+pub const BG3X: u32 = IO + 0x038;
+pub const BG3Y: u32 = IO + 0x03C;
 /// Palette RAM, entry 0: the backdrop.
 pub const BACKDROP: u32 = 0x0500_0000;
 pub const VRAM: u32 = 0x0600_0000;
 
 /// `DISPCNT`: mode 3, and BG2 shown (bit 10).
 pub const MODE_0: u16 = 0;
+pub const MODE_1: u16 = 1;
+pub const MODE_2: u16 = 2;
 pub const MODE_3: u16 = 3;
 pub const MODE_4: u16 = 4;
 pub const MODE_5: u16 = 5;
@@ -51,6 +62,7 @@ pub const MODE_5: u16 = 5;
 pub const FRAME_1: u16 = 1 << 4;
 pub const SHOW_BG0: u16 = 1 << 8;
 pub const SHOW_BG2: u16 = 1 << 10;
+pub const SHOW_BG3: u16 = 1 << 11;
 /// Where frame 1 of modes 4 and 5 starts.
 pub const VRAM_FRAME_1: u32 = VRAM + 0xA000;
 /// 1.0 in the affine registers' 8.8 fixed point.
