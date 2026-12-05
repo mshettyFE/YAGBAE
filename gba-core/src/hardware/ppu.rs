@@ -60,10 +60,10 @@ pub const VBLANK_END_LINE: u16 = 226;
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum PpuEvent {
     /// Per-pixel rendering only: the next pixel of the line has had its cycles (see
-    /// `Rendering::PerPixel`). The last pixel (at dot 960) is drawn before
-    /// `HBlankStart` runs, and with it the HBlank DMA.
+    /// `Rendering::PerPixel`).
     Pixel,
-    /// The PPU reaches dot 960 of a line.
+    /// The PPU reaches dot 960 of a line. Catch-up finishes drawing the line here: every
+    /// pixel's time has come, and no write may come along to force it before the next line.
     HBlankStart,
     /// The PPU reaches the end of a line (dot 1232).
     LineEnd,
@@ -72,8 +72,8 @@ pub enum PpuEvent {
 /// "Rendering: one renderer, three ways to drive it".
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Rendering {
-    /// The real one: draw only when something forces it (a write to video state, the end of
-    /// the line). Not built yet: nothing is drawn in this mode.
+    /// The real one: draw only when something forces it (a write to video state, HBlank
+    /// starting): every pixel the beam has passed since the last time, in one go.
     #[default]
     CatchUp,
     /// The reference: a `Pixel` event every `CYCLES_PER_PIXEL` cycles draws one pixel from
@@ -93,6 +93,9 @@ pub struct Ppu {
     /// decide which events to push. Stays 0 in scheduling mode
     /// and nothing else may read it: not a beam position.
     poll_dot: u32,
+    /// When the current line started (cycles since power-on): where the beam is, in both
+    /// timing modes, is `now - line_start`. 
+    line_start: u64,
     /// The LCD registers as written, `DISPSTAT`'s enables and LYC included.
     lcd: LcdRegisters,
     /// Palette RAM, VRAM and OAM.
@@ -158,10 +161,12 @@ impl Ppu {
         }
     }
 
-    /// Write the LCD register at IO `offset`. `DISPSTAT`'s flags and `VCOUNT` are read-only
-    /// (`registers`' layout says so). `from_bios`: the CPU is running BIOS code (see
-    /// `registers`, `DISPCNT`).
-    pub fn write(&mut self, offset: u32, value: u16, mask: ByteMask, from_bios: bool) {
+    /// Write the LCD register at IO `offset`, at time `now`. `DISPSTAT`'s flags and `VCOUNT`
+    /// are read-only (`registers`' layout says so). `from_bios`: the CPU is running BIOS code
+    /// (see `registers`, `DISPCNT`). 
+    pub fn write(&mut self, offset: u32, value: u16, mask: ByteMask, from_bios: bool, now: u64) {
+        // Catches up first, whichever register it is.
+        self.catch_up(now);
         self.lcd.write(offset, value, mask, from_bios);
     }
 
@@ -170,8 +175,11 @@ impl Ppu {
         self.video.read(region, offset)
     }
 
-    /// Write palette RAM, VRAM or OAM, with their byte-write quirks (see `video_memory`).
-    pub fn write_video<T: Width>(&mut self, region: Region, offset: u32, data: T) {
+    /// Write palette RAM, VRAM or OAM at time `now`, with their byte-write quirks (see
+    /// `video_memory`). 
+    pub fn write_video<T: Width>(&mut self, region: Region, offset: u32, data: T, now: u64) {
+        // Catches up first, whichever register it is.
+        self.catch_up(now);
         self.video.write(region, offset, data);
     }
 
@@ -202,6 +210,7 @@ impl Clocked for Ppu {
         match event {
             PpuEvent::Pixel => self.draw_next_pixel(),
             PpuEvent::HBlankStart => {
+                self.catch_up(signals.at);
                 self.hblank = true;
                 // Every line, VBlank included.
                 if self.irq_enabled(HBLANK_IRQ) {
@@ -216,6 +225,7 @@ impl Clocked for Ppu {
             PpuEvent::LineEnd => {
                 self.hblank = false;
                 self.pixels_drawn = 0;
+                self.line_start = signals.at;
                 self.vcount = (self.vcount + 1) % LINES_PER_FRAME;
                 self.vblank = (VBLANK_START_LINE..=VBLANK_END_LINE).contains(&self.vcount);
                 if self.vcount == VBLANK_START_LINE {

@@ -42,6 +42,9 @@ pub trait Clocked {
 /// What an event handler may signal: the consumers, and one follow-up event. `Hardware` builds
 /// it by splitting borrows of its own fields.
 pub struct Signals<'a> {
+    /// When the event being handled was due: its own time, not `now` (which may be later, at
+    /// the sync point).
+    pub at: u64,
     pub interrupts: &'a mut Interrupts,
     /// For the VBlank / HBlank start triggers.
     pub dma: &'a mut Dma,
@@ -51,8 +54,8 @@ pub struct Signals<'a> {
 }
 
 impl<'a> Signals<'a> {
-    pub fn new(interrupts: &'a mut Interrupts, dma: &'a mut Dma) -> Signals<'a> {
-        Signals { interrupts, dma, follow_up: None }
+    pub fn new(at: u64, interrupts: &'a mut Interrupts, dma: &'a mut Dma) -> Signals<'a> {
+        Signals { at, interrupts, dma, follow_up: None }
     }
 
     /// Queue `event` due at the same time as the event being handled. One per handler to prevent

@@ -284,9 +284,9 @@ impl Hardware {
             Target::Ewram => store(&mut self.ewram, offset, data),
             Target::Iwram => store(&mut self.iwram, offset, data),
             Target::Io => self.io_write(offset, data),
-            Target::Palette => self.ppu.write_video(Region::Palette, offset, data),
-            Target::Vram => self.ppu.write_video(Region::Vram, offset, data),
-            Target::Oam => self.ppu.write_video(Region::Oam, offset, data),
+            Target::Palette => self.ppu.write_video(Region::Palette, offset, data, self.scheduler.now),
+            Target::Vram => self.ppu.write_video(Region::Vram, offset, data, self.scheduler.now),
+            Target::Oam => self.ppu.write_video(Region::Oam, offset, data, self.scheduler.now),
             // 8-bit bus: wider writes store the byte lane the address selects. Unverified.
             Target::Save => self.save[m.offset(addr) as usize] = lane(data, addr),
         }
@@ -451,7 +451,7 @@ impl Hardware {
             }
             // Split the borrows: the producer, the consumers it may signal, and the queue.
             let Hardware { ppu, timers, interrupts, dma, scheduler, timing, .. } = self;
-            let mut signals = Signals::new(interrupts, dma);
+            let mut signals = Signals::new(at, interrupts, dma);
             match event {
                 Event::Ppu(event) => dispatch(ppu, event, at, &mut signals, scheduler, *timing),
                 Event::Timer(event) => dispatch(timers, event, at, &mut signals, scheduler, *timing),

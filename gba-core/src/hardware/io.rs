@@ -128,7 +128,7 @@ impl Hardware {
 
     fn io_write16(&mut self, offset: u32, value: u16, mask: ByteMask) {
         match owner(offset) {
-            Some(Owner::Ppu) => self.ppu.write(offset, value, mask, self.latches.in_bios()),
+            Some(Owner::Ppu) => self.ppu.write(offset, value, mask, self.latches.in_bios(), self.scheduler.now),
             Some(Owner::Dma) => self.dma.write(offset, value, mask),
             Some(Owner::Timers) => self.timers.write(offset, value, mask, &mut self.scheduler),
             Some(Owner::SystemControl) => self.system_control.write(value, mask),
