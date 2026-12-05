@@ -27,6 +27,12 @@ pub const WIN1V: u32 = 0x046;
 pub const WININ: u32 = 0x048;
 pub const WINOUT: u32 = 0x04A;
 pub const MOSAIC: u32 = 0x04C;
+/// The colour effect registers.
+pub const BLDCNT: u32 = 0x050;
+pub const BLDALPHA: u32 = 0x052;
+pub const BLDY: u32 = 0x054;
+/// Green swap (bit 0).
+pub const GREEN_SWAP: u32 = 0x002;
 /// `BG0CNT`; BG1CNT–BG3CNT follow, one halfword each (`bgcnt`).
 const BG0CNT: u32 = 0x008;
 

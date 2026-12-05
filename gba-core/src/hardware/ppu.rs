@@ -32,6 +32,7 @@ mod affine;
 mod affine_tiles;
 mod bitmap;
 mod compositor;
+mod effects;
 mod frame;
 mod mosaic;
 mod registers;
@@ -195,7 +196,8 @@ impl Ppu {
     pub fn write_video<T: Width>(&mut self, region: Region, offset: u32, data: T, now: u64) {
         // Catches up first, whichever register it is.
         self.catch_up(now);
-        self.video.write(region, offset, data);
+        let bitmap_mode = render::bitmap_mode(self.lcd.stored(registers::DISPCNT));
+        self.video.write(region, offset, data, bitmap_mode);
     }
 
     /// `DISPSTAT`'s writable bits, as stored: the interrupt enables and LYC.

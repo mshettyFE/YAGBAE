@@ -2,8 +2,10 @@ use super::affine::AffineLine;
 use super::compositor::{BACKGROUND_COUNT, Candidate, LOWEST_PRIORITY, Layer, Layers, PRIORITY_BITS, sort_backgrounds, top_two};
 use super::frame::{CYCLES_PER_PIXEL, WIDTH};
 use super::affine_tiles::AffineBackground;
+use super::effects::Effects;
+use super::frame::COLOR_BITS;
 use super::mosaic::Mosaic;
-use super::registers::{AFFINE_BG2, AFFINE_BG3, DISPCNT, MOSAIC, WIN0H, WIN0V, WIN1H, WIN1V, WININ, WINOUT, bgcnt, hofs, vofs};
+use super::registers::{AFFINE_BG2, AFFINE_BG3, BLDALPHA, BLDCNT, BLDY, DISPCNT, GREEN_SWAP, MOSAIC, WIN0H, WIN0V, WIN1H, WIN1V, WININ, WINOUT, bgcnt, hofs, vofs};
 use super::window::Windows;
 use super::text::TextBackground;
 use super::{LINES_PER_FRAME, Ppu, Region, Rendering, VBLANK_START_LINE, bitmap};
@@ -18,6 +20,13 @@ const OBJ_PALETTE: u32 = 256 * size_of::<u16>() as u32;
 const BG_MODE: Field<u16> = Field::new(0, 3);
 /// `DISPCNT` bits 8–12: BG0–BG3 and OBJ shown, in `Layer`'s bit order once shifted down.
 const LAYER_ENABLES: Field<u16> = Field::new(8, 5);
+/// `DISPCNT` bit 7, forced blank: "the video controller ... display[s] white lines".
+const FORCED_BLANK: Field<u16> = Field::bit(7);
+const WHITE: u16 = COLOR_BITS;
+/// Green swap's bit 0: each pair of pixels (even x, odd x) has its green channels exchanged,
+/// "applied to the final picture".
+const SWAP_GREEN: Field<u16> = Field::bit(0);
+const GREEN: Field<u16> = Field::new(5, 5);
 /// `BGnCNT` bit 6: mosaic.
 const BG_MOSAIC: Field<u16> = Field::bit(6);
 /// `DISPCNT` bit 4: which of a bitmap mode's two frames is shown.
@@ -66,6 +75,13 @@ impl Ppu {
     /// across it.
     fn draw(&mut self, from: usize, to: usize) {
         let dispcnt = self.lcd.stored(DISPCNT);
+        let y = self.vcount as usize;
+        if FORCED_BLANK.flag(dispcnt) {
+            for x in from..to {
+                self.frame.set_pixel(x, y, WHITE);
+            }
+            return;
+        }
         let mode = BG_MODE.get(dispcnt);
         let shown = Layers::from_bits(LAYER_ENABLES.get(dispcnt));
         let enabled = shown.intersection(drawn_backgrounds(mode));
@@ -97,7 +113,8 @@ impl Ppu {
         };
         // Where no sprite pixel is shown: an absent OBJ candidate.
         let no_sprite = Candidate { layer: Layer::Obj, priority: LOWEST_PRIORITY, color: None };
-        let y = self.vcount as usize;
+        let effects = Effects::new(self.lcd.stored(BLDCNT), self.lcd.stored(BLDALPHA), self.lcd.stored(BLDY));
+        let green_swap = SWAP_GREEN.flag(self.lcd.stored(GREEN_SWAP));
         let mut candidates = [no_sprite; BACKGROUND_COUNT];
         let candidates = &mut candidates[..order.as_slice().len()];
         for x in from..to {
@@ -117,8 +134,15 @@ impl Ppu {
                 },
                 _ => no_sprite,
             };
-            let (top, _) = top_two(candidates, obj, backdrop);
-            self.frame.set_pixel(x, y, top.color);
+            let (top, under) = top_two(candidates, obj, backdrop);
+            let semi_transparent = top.layer == Layer::Obj && sprite.semi_transparent;
+            self.frame.set_pixel(x, y, effects.apply(top, under, semi_transparent, window.effects));
+            // Green swap, once a pair's second (odd) pixel is drawn.
+            if green_swap && x % 2 == 1 {
+                let (left, right) = (self.frame.pixel(x - 1, y), self.frame.pixel(x, y));
+                self.frame.set_pixel(x - 1, y, GREEN.put(GREEN.get(right)) | left & !GREEN.mask());
+                self.frame.set_pixel(x, y, GREEN.put(GREEN.get(left)) | right & !GREEN.mask());
+            }
         }
     }
 
@@ -145,13 +169,18 @@ impl Ppu {
     }
 }
 
+/// Whether `dispcnt` selects a bitmap mode (3–5).
+pub(super) fn bitmap_mode(dispcnt: u16) -> bool {
+    (MODE_3..=MODE_5).contains(&BG_MODE.get(dispcnt))
+}
+
 impl Ppu {
     /// Draw `line`'s sprites into the sprite line buffer, if it's a visible line: from OAM,
     /// OBJ VRAM and `DISPCNT` as they are now, a line ahead of showing them.
     pub(super) fn sprite_line_for(&mut self, line: usize) {
         if line < VBLANK_START_LINE as usize {
             let dispcnt = self.lcd.stored(DISPCNT);
-            self.draw_sprite_line(line, dispcnt, BG_MODE.get(dispcnt) >= MODE_3);
+            self.draw_sprite_line(line, dispcnt, bitmap_mode(dispcnt));
         }
     }
 

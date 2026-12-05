@@ -41,6 +41,11 @@ pub const WIN1V: u32 = IO + 0x046;
 pub const WININ: u32 = IO + 0x048;
 pub const WINOUT: u32 = IO + 0x04A;
 pub const MOSAIC: u32 = IO + 0x04C;
+/// The colour effect registers; green swap.
+pub const BLDCNT: u32 = IO + 0x050;
+pub const BLDALPHA: u32 = IO + 0x052;
+pub const BLDY: u32 = IO + 0x054;
+pub const GREEN_SWAP: u32 = IO + 0x002;
 /// BG2's scroll (ignored by affine and bitmap backgrounds).
 pub const BG2HOFS: u32 = IO + 0x018;
 pub const BG2VOFS: u32 = IO + 0x01A;

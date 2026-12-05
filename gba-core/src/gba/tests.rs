@@ -937,6 +937,7 @@ mod frame {
     use super::*;
 
     const BACKDROP: u32 = 0x0500_0000;
+    const DISPCNT: u32 = 0x0400_0000;
     const RED: u16 = 0x001F;
     const BLUE: u16 = 0x7C00;
     const WIDTH: usize = 240;
@@ -948,6 +949,7 @@ mod frame {
     #[test]
     fn complete_when_run_frame_returns() {
         let mut gba = Gba::new(rom(&[B_SELF]));
+        gba.poke16(DISPCNT, 0); // the BIOS leaves forced blank on (white): off, as a game would
         gba.poke16(BACKDROP, RED);
         gba.run_frame();
         gba.run_frame();
@@ -958,6 +960,7 @@ mod frame {
     fn mid_frame_it_shows_where_the_beam_is() {
         const STOP_LINE: u64 = 50;
         let mut gba = Gba::new(rom(&[B_SELF]));
+        gba.poke16(DISPCNT, 0); // the BIOS leaves forced blank on (white): off, as a game would
         gba.poke16(BACKDROP, RED);
         gba.run_frame();
         gba.poke16(BACKDROP, BLUE); // in VBlank: nothing visible is drawn until line 0

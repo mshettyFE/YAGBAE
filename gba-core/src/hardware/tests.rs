@@ -45,6 +45,19 @@ fn vram_folds_its_last_32k_onto_the_32k_before() {
     assert_eq!(read32(&mut hw, 0x0601_7FFC), 0x1234_5678);
 }
 
+/// In the bitmap modes (3–5) the frames take OBJ VRAM's first 16 KB: background VRAM runs to
+/// 0x14000, so a byte write up to there is doubled like background VRAM's, and only past it
+/// ignored.
+#[test]
+fn byte_writes_to_vram_in_a_bitmap_mode() {
+    let mut hw = Hardware::default();
+    hw.write16(0x0400_0000, 3, NonSeq); // DISPCNT: mode 3
+    hw.write8(0x0601_0000, 0xCD, NonSeq);
+    assert_eq!(read32(&mut hw, 0x0601_0000), 0x0000_CDCD, "frame 1's end: background");
+    hw.write8(0x0601_4000, 0xEF, NonSeq);
+    assert_eq!(read32(&mut hw, 0x0601_4000), 0, "objects: ignored");
+}
+
 #[test]
 fn byte_writes_to_video_memory() {
     let mut hw = Hardware::default();

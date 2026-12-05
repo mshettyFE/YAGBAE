@@ -5,7 +5,7 @@
 //! `DISPCNT`, `BG2CNT`, BG2's affine registers).
 
 use super::super::frame::{Frame, HEIGHT, WIDTH};
-use super::super::test_support::{BACKDROP, BG0CNT, BG0HOFS, BG2CNT, BG2PA, BG2PD, BG2X, BG2Y, BG3PA, BG3PD, DISPCNT, FRAME, FRAME_1, IO, LINE, MODE_3, MODE_5, MOSAIC, ONE, PIXEL, SHOW_BG0, SHOW_BG2, TIMINGS, VRAM, WIN0H, WIN0_ON, combinations, run_to, write_at};
+use super::super::test_support::{BACKDROP, BG0CNT, BG0HOFS, BG2CNT, BG2PA, BG2PD, BG2X, BG2Y, BG3PA, BG3PD, BLDCNT, DISPCNT, FRAME, FRAME_1, GREEN_SWAP, IO, LINE, MODE_3, MODE_5, MOSAIC, ONE, PIXEL, SHOW_BG0, SHOW_BG2, TIMINGS, VRAM, WIN0H, WIN0_ON, combinations, run_to, write_at};
 use super::super::{HBLANK_START_DOT, Rendering};
 use crate::bus::{Access, Bus};
 use crate::hardware::Hardware;
@@ -143,7 +143,7 @@ fn frames_with(timing: Timing, rendering: Rendering, writes: &[(u64, u32, u16)],
 /// past the bitmap's edges), so the bitmap stays partly on screen; the halves of a reference
 /// point are written separately, as a 16-bit bus does.
 fn random_write(rng: &mut impl RngExt) -> (u32, u16) {
-    match rng.random_range(0..19) {
+    match rng.random_range(0..22) {
         0 | 1 => (BACKDROP + 2 * rng.random_range(0..BG_PALETTE_BYTES / 2), rng.random_range(0..=0x7FFF)),
         2..=5 => (VRAM + 2 * rng.random_range(0..BITMAP_BYTES / 2), rng.random()),
         6 => {
@@ -153,7 +153,9 @@ fn random_write(rng: &mut impl RngExt) -> (u32, u16) {
             let windows = rng.random_range(0..8) * WIN0_ON;
             // Bits 5, 6 (HBlank free, one-dimensional OBJ tiles) and 12 (OBJ shown).
             let obj = rng.random_range(0..4) << 5 | rng.random_range(0..2) << 12;
-            (DISPCNT, mode | [0, FRAME_1][rng.random_range(0..2)] | shown | windows | obj)
+            // Bit 7, forced blank, now and then.
+            let forced_blank = u16::from(rng.random_range(0..8) == 0) << 7;
+            (DISPCNT, mode | [0, FRAME_1][rng.random_range(0..2)] | shown | windows | obj | forced_blank)
         }
         7 => (BG2CNT, rng.random()),
         // BG2's or BG3's affine block (0x10 apart): a parameter, or a reference point's half.
@@ -166,6 +168,9 @@ fn random_write(rng: &mut impl RngExt) -> (u32, u16) {
         // OAM: any halfword of its 1 KB.
         13 | 14 => (0x0700_0000 + 2 * rng.random_range(0..512), rng.random()),
         15 => (MOSAIC, rng.random()),
+        // BLDCNT, BLDALPHA, BLDY (0x050-0x054), or green swap.
+        16 | 17 => (BLDCNT + 2 * rng.random_range(0..3), rng.random()),
+        18 => (GREEN_SWAP, rng.random()),
         _ => {
             let point = rng.random_range(-40 * ONE as i32..=280 * ONE as i32) as u32;
             let register = [BG2X, BG2Y][rng.random_range(0..2)] + 0x10 * rng.random_range(0..2);

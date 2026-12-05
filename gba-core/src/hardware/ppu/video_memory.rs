@@ -14,9 +14,11 @@ const OAM_SIZE: u32 = KB;
 /// How much of VRAM's 128 KB period is past the end and mirrored back.
 const VRAM_MIRRORED: u32 = 128 * KB - VRAM_SIZE;
 
-/// VRAM offsets at or past this are object (sprite) tiles, where byte writes are ignored.
-/// TODO: in bitmap modes (DISPCNT mode 3-5) the background area extends to 0x14000.
+/// VRAM offsets at or past this are object (sprite) tiles, where byte writes are ignored: 64 KB
+/// in the tile modes, 80 KB in the bitmap modes, whose frames take OBJ VRAM's first 16 KB
+/// (GBATEK, "LCD VRAM Overview").
 const VRAM_OBJ_START: u32 = 0x1_0000;
+const VRAM_OBJ_START_BITMAP: u32 = 0x1_4000;
 
 /// Which of the three memories an access is for.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -55,12 +57,14 @@ impl VideoMemory {
     /// - palette RAM and background VRAM, on a 16-bit bus, can't write a single byte: a byte
     ///   write lands in both bytes of its halfword;
     /// - object VRAM and OAM ignore byte writes.
-    pub fn write<T: Width>(&mut self, region: Region, offset: u32, data: T) {
+    /// `bitmap_mode`: `DISPCNT` is in a bitmap mode (3–5), so object VRAM starts later.
+    pub fn write<T: Width>(&mut self, region: Region, offset: u32, data: T, bitmap_mode: bool) {
         match region {
             Region::Palette => store_video(&mut self.palette, offset, data),
             Region::Vram => {
                 let offset = vram_offset(offset);
-                if T::SIZE != Size::Byte || offset < VRAM_OBJ_START {
+                let objects = if bitmap_mode { VRAM_OBJ_START_BITMAP } else { VRAM_OBJ_START };
+                if T::SIZE != Size::Byte || offset < objects {
                     store_video(&mut self.vram, offset, data);
                 }
             }
