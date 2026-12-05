@@ -146,14 +146,16 @@ fn random_write(rng: &mut impl RngExt) -> (u32, u16) {
         0 | 1 => (BACKDROP + 2 * rng.random_range(0..BG_PALETTE_BYTES / 2), rng.random_range(0..=0x7FFF)),
         2..=5 => (VRAM + 2 * rng.random_range(0..BITMAP_BYTES / 2), rng.random()),
         6 => {
-            let mode = [0, MODE_3, MODE_4, MODE_5][rng.random_range(0..4)];
-            let shown = [0, SHOW_BG0][rng.random_range(0..2)] | [0, SHOW_BG2][rng.random_range(0..2)];
+            let mode = [0, 1, MODE_3, MODE_4, MODE_5][rng.random_range(0..5)];
+            // BG0-BG3 shown or not: bits 8-11.
+            let shown = rng.random_range(0..16) * SHOW_BG0;
             (DISPCNT, mode | [0, FRAME_1][rng.random_range(0..2)] | shown)
         }
         7 => (BG2CNT, rng.random()),
         8 => (BG2PA + 2 * rng.random_range(0..4), rng.random_range(-2 * ONE as i32..=2 * ONE as i32) as u16),
-        9 => (BG0CNT, rng.random()),
-        10 => (BG0HOFS + 2 * rng.random_range(0..2), rng.random()),
+        // Any background's BGnCNT (2 bytes apart), or its HOFS / VOFS (8 halfwords from 0x010).
+        9 => (BG0CNT + 2 * rng.random_range(0..4), rng.random()),
+        10 => (BG0HOFS + 2 * rng.random_range(0..8), rng.random()),
         _ => {
             let point = rng.random_range(-40 * ONE as i32..=280 * ONE as i32) as u32;
             let (register, high) = ([BG2X, BG2Y][rng.random_range(0..2)], rng.random_range(0..2));

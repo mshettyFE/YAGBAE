@@ -79,16 +79,13 @@ fn bit_15_is_ignored() {
     }
 }
 
-/// BG2 not shown, or shown in a mode that isn't drawn yet (mode 0, with no BG2 of its own
-/// drawn so far): the backdrop.
+/// BG2 not shown: the backdrop, whatever the bitmap holds.
 #[test]
-fn bg2_hidden_or_not_mode_3_shows_the_backdrop() {
+fn hidden_bg2_shows_the_backdrop() {
     for rendering in RENDERINGS {
-        for dispcnt in [MODE_3, SHOW_BG2] {
-            let mut hw = mode3(rendering, dispcnt);
-            run_to(&mut hw, FRAME);
-            assert!(hw.ppu.frame.pixels().iter().all(|&color| color == BACKDROP_COLOR), "{rendering:?}, DISPCNT {dispcnt:#06x}");
-        }
+        let mut hw = mode3(rendering, MODE_3);
+        run_to(&mut hw, FRAME);
+        assert!(hw.ppu.frame.pixels().iter().all(|&color| color == BACKDROP_COLOR), "{rendering:?}");
     }
 }
 

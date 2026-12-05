@@ -15,8 +15,9 @@ const BG_MODE: Field<u16> = Field::new(0, 3);
 const LAYER_ENABLES: Field<u16> = Field::new(8, 5);
 /// `DISPCNT` bit 4: which of a bitmap mode's two frames is shown.
 const FRAME_SELECT: Field<u16> = Field::bit(4);
-/// Mode 0: four text backgrounds.
+/// Mode 0: four text backgrounds. Mode 1: BG0 and BG1 text, BG2 affine.
 const MODE_0: u16 = 0;
+const MODE_1: u16 = 1;
 /// The bitmap modes, as BG2.
 const MODE_3: u16 = 3;
 const MODE_4: u16 = 4;
@@ -85,7 +86,9 @@ impl Ppu {
     fn background_pixel(&self, stretch: &Stretch, layer: Layer, x: usize, y: usize) -> Option<u16> {
         let bitmap = |bitmap| self.bitmap_pixel(bitmap, stretch.second_frame, &stretch.bg2, x);
         match (stretch.mode, layer) {
-            (MODE_0, Layer::Bg0) => self.text_pixel(&stretch.text[layer as usize], x, y),
+            (MODE_0, Layer::Bg0 | Layer::Bg1 | Layer::Bg2 | Layer::Bg3) | (MODE_1, Layer::Bg0 | Layer::Bg1) => {
+                self.text_pixel(&stretch.text[layer as usize], x, y)
+            }
             (MODE_3, Layer::Bg2) => bitmap(bitmap::MODE_3),
             (MODE_4, Layer::Bg2) => bitmap(bitmap::MODE_4),
             (MODE_5, Layer::Bg2) => bitmap(bitmap::MODE_5),
@@ -107,12 +110,14 @@ struct Stretch {
     text: [TextBackground; BACKGROUND_COUNT],
 }
 
-/// The backgrounds drawn in `mode`, so far: mode 0's BG0, the bitmap modes' BG2. The rest of
-/// each mode's backgrounds (mode 0: BG1–BG3, 1: BG0–BG2, 2: BG2–BG3) come with their layers;
-/// until then they're left out, as if not enabled.
+/// The backgrounds drawn in `mode`, so far: the text backgrounds (mode 0's BG0–BG3, mode 1's
+/// BG0–BG1) and the bitmap modes' BG2. The affine tiled ones (mode 1's BG2, mode 2's BG2–BG3)
+/// come with their layer; until then they're left out, as if not enabled. A background a mode
+/// doesn't have (mode 1's BG3, say) is never drawn.
 fn drawn_backgrounds(mode: u16) -> Layers {
     match mode {
-        MODE_0 => [Layer::Bg0].into_iter().collect(),
+        MODE_0 => [Layer::Bg0, Layer::Bg1, Layer::Bg2, Layer::Bg3].into_iter().collect(),
+        MODE_1 => [Layer::Bg0, Layer::Bg1].into_iter().collect(),
         MODE_3 | MODE_4 | MODE_5 => [Layer::Bg2].into_iter().collect(),
         _ => Layers::default(),
     }

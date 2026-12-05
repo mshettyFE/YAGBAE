@@ -319,4 +319,172 @@ mod drawing {
             assert_screen(&hw, &format!("{rendering:?}"), |_, _| None);
         }
     }
+
+    /// All four backgrounds, and priority: which one is in front, ties, transparent pixels
+    /// showing the layer behind, each background's own registers, and mode 1's two.
+    mod layers {
+        use super::*;
+        use crate::hardware::ppu::test_support::{IO, LINE};
+
+        const MODE_1: u16 = 1;
+
+        /// Background `n`'s map: screen base 16 + 4n, 8 KB apart (room for size 3 each).
+        fn screen_base(n: usize) -> u16 {
+            ((16 + 4 * n) << 8) as u16
+        }
+
+        fn map_base(n: usize) -> u32 {
+            VRAM + ((16 + 4 * n) * 0x800) as u32
+        }
+
+        /// `BGnCNT` at 0x008 + 2n; `BGnHOFS` at 0x010 + 4n, `BGnVOFS` 2 after it.
+        fn bgcnt(n: usize) -> u32 {
+            IO + 0x008 + 2 * n as u32
+        }
+
+        fn hofs(n: usize) -> u32 {
+            IO + 0x010 + 4 * n as u32
+        }
+
+        /// Tile 2: a checkerboard, index 0 (transparent) where `x + y` is even, tile 1's index
+        /// elsewhere.
+        fn index2(x: usize, y: usize) -> u8 {
+            if (x + y) % 2 == 0 { 0 } else { index1(x, y) }
+        }
+
+        /// The palette entry background `n` shows at screen `x`, `y` with tile 1 everywhere in
+        /// its own bank, `n + 1`: the colour says which background it is.
+        fn bg_entry(n: usize, x: usize, y: usize) -> usize {
+            (n + 1) * 16 + index1(x % 8, y % 8) as usize
+        }
+
+        /// Fill background `n`'s map (block 0) with `tile`, in palette bank `n + 1`.
+        fn fill_map(hw: &mut Hardware, n: usize, tile: u16) {
+            for entry in 0..32 * 32 {
+                hw.poke(map_base(n) + 2 * entry, tile | ((n + 1) as u16) << PALETTE_SHIFT);
+            }
+        }
+
+        /// `mode` with backgrounds `shown`, each background's priority from `priorities`, its
+        /// own map filled with tile 1, tiles 1 and 2 written, then `setup`; run one frame.
+        fn layers_frame(rendering: Rendering, mode: u16, shown: &[usize], priorities: [u16; 4], setup: impl Fn(&mut Hardware)) -> Hardware {
+            let mut hw = layers_hw(rendering, mode, shown, priorities, setup);
+            run_to(&mut hw, FRAME);
+            hw
+        }
+
+        /// `layers_frame`'s setup, not run yet.
+        fn layers_hw(rendering: Rendering, mode: u16, shown: &[usize], priorities: [u16; 4], setup: impl Fn(&mut Hardware)) -> Hardware {
+            let mut hw = Hardware::with_rendering(Timing::Scheduling, rendering);
+            for entry in 1..256 {
+                hw.poke(BACKDROP + 2 * entry as u32, color(entry));
+            }
+            hw.poke(BACKDROP, BACKDROP_COLOR);
+            write_tile4(&mut hw, 1, index1);
+            write_tile4(&mut hw, 2, index2);
+            for n in 0..4 {
+                hw.poke(bgcnt(n), priorities[n] | screen_base(n));
+                fill_map(&mut hw, n, 1);
+            }
+            hw.poke(DISPCNT, shown.iter().fold(mode, |dispcnt, n| dispcnt | 1 << (8 + n)));
+            setup(&mut hw);
+            hw
+        }
+
+        /// The better (lower) priority is in front, whichever background number it is.
+        #[test]
+        fn the_better_priority_is_in_front() {
+            for rendering in RENDERINGS {
+                let hw = layers_frame(rendering, MODE_0, &[0, 1], [2, 1, 0, 0], |_| {});
+                assert_screen(&hw, &format!("{rendering:?}: BG1 at 1 over BG0 at 2"), |x, y| Some(bg_entry(1, x, y)));
+                let hw = layers_frame(rendering, MODE_0, &[0, 1], [0, 1, 0, 0], |_| {});
+                assert_screen(&hw, &format!("{rendering:?}: BG0 at 0 over BG1 at 1"), |x, y| Some(bg_entry(0, x, y)));
+            }
+        }
+
+        /// Equal priorities: the lower background number is in front ("BG0 is having the
+        /// highest, and BG3 the lowest priority").
+        #[test]
+        fn ties_go_to_the_lower_number() {
+            for rendering in RENDERINGS {
+                for (shown, front) in [(&[0, 1, 2, 3][..], 0), (&[1, 2, 3], 1), (&[2, 3], 2), (&[3], 3)] {
+                    let hw = layers_frame(rendering, MODE_0, shown, [1; 4], |_| {});
+                    assert_screen(&hw, &format!("{rendering:?}: {shown:?} all at 1"), |x, y| Some(bg_entry(front, x, y)));
+                }
+            }
+        }
+
+        /// Every assignment of the priorities 0–3 to the four backgrounds (24): the one with
+        /// priority 0 is in front. Line 0 only: the order doesn't depend on the line, and 48
+        /// whole frames would take seconds.
+        #[test]
+        fn every_order_of_the_four() {
+            for rendering in RENDERINGS {
+                for packed in 0..4 * 4 * 4 * 4 {
+                    let priorities: [u16; 4] = std::array::from_fn(|n| (packed >> (2 * n) & 3) as u16);
+                    let mut sorted = priorities;
+                    sorted.sort();
+                    if sorted != [0, 1, 2, 3] {
+                        continue; // not a permutation
+                    }
+                    let front = priorities.iter().position(|&p| p == 0).unwrap();
+                    let mut hw = layers_hw(rendering, MODE_0, &[0, 1, 2, 3], priorities, |_| {});
+                    run_to(&mut hw, LINE);
+                    let expected: Vec<u16> = (0..WIDTH).map(|x| color(bg_entry(front, x, 0))).collect();
+                    assert_eq!(hw.ppu.frame.line(0), expected, "{rendering:?}: priorities {priorities:?}");
+                }
+            }
+        }
+
+        /// BG0 in front with a checkerboard tile: its transparent pixels (index 0) show BG1
+        /// behind, its others show BG0. (Index 0's transparency on screen, which one layer
+        /// alone can't show: the backdrop is palette entry 0.)
+        #[test]
+        fn a_transparent_pixel_shows_the_layer_behind() {
+            for rendering in RENDERINGS {
+                let hw = layers_frame(rendering, MODE_0, &[0, 1], [0, 1, 0, 0], |hw| fill_map(hw, 0, 2));
+                assert_screen(&hw, &format!("{rendering:?}"), |x, y| {
+                    Some(if index2(x % 8, y % 8) == 0 { bg_entry(1, x, y) } else { bg_entry(0, x, y) })
+                });
+            }
+        }
+
+        /// Each background scrolls by its own `BGnHOFS` / `BGnVOFS`: all four set differently,
+        /// one shown at a time, its map patterned by tile position.
+        #[test]
+        fn each_background_scrolls_by_its_own_registers() {
+            let scroll = |n: usize| (10 * n + 3, 7 * n + 1);
+            for rendering in RENDERINGS {
+                for n in 0..4 {
+                    let hw = layers_frame(rendering, MODE_0, &[n], [0; 4], |hw| {
+                        for ty in 0..32 {
+                            for tx in 0..32 {
+                                hw.poke(map_base(n) + 2 * (ty * 32 + tx) as u32, 1 | (((tx + ty) % 16) as u16) << PALETTE_SHIFT);
+                            }
+                        }
+                        for k in 0..4 {
+                            hw.poke(hofs(k), scroll(k).0 as u16);
+                            hw.poke(hofs(k) + 2, scroll(k).1 as u16);
+                        }
+                    });
+                    assert_screen(&hw, &format!("{rendering:?}: BG{n}"), |x, y| {
+                        let (bx, by) = ((x + scroll(n).0) % 256, (y + scroll(n).1) % 256);
+                        Some(((bx / 8 + by / 8) % 16) * 16 + index1(bx % 8, by % 8) as usize)
+                    });
+                }
+            }
+        }
+
+        /// Mode 1's BG0 and BG1 are text backgrounds; it has no BG3. (Its BG2 is affine, not
+        /// drawn yet.)
+        #[test]
+        fn mode_1_has_text_bg0_and_bg1() {
+            for rendering in RENDERINGS {
+                let hw = layers_frame(rendering, MODE_1, &[1, 3], [0; 4], |_| {});
+                assert_screen(&hw, &format!("{rendering:?}: BG1 shown"), |x, y| Some(bg_entry(1, x, y)));
+                let hw = layers_frame(rendering, MODE_1, &[3], [0; 4], |_| {});
+                assert_screen(&hw, &format!("{rendering:?}: BG3 alone"), |_, _| None);
+            }
+        }
+    }
 }
