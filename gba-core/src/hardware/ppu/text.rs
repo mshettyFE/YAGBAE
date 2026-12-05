@@ -72,11 +72,11 @@ impl TileColors {
         }
     }
 
-    fn tile_bytes(self) -> usize {
+    pub fn tile_bytes(self) -> usize {
         TILE_SIZE * TILE_SIZE * self.bits_per_pixel() / u8::BITS as usize
     }
 
-    fn row_bytes(self) -> usize {
+    pub fn row_bytes(self) -> usize {
         TILE_SIZE * self.bits_per_pixel() / u8::BITS as usize
     }
 }

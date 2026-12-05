@@ -1,12 +1,11 @@
 //! The sprite stage: OAM's 128 sprites (OBJs), and which of them each line draws. Values from
-//! GBATEK ("LCD OBJ - OAM Attributes", "LCD OBJ - Overview"). See `design/ppu.md`, "The sprite
-//! stage".
-//!
-//! So far pure decoding and the line's queue: an OAM entry's fields, which lines a sprite
-//! covers and what it costs, and the walk choosing a line's sprites within the cycle budget.
-//! Drawing them comes next.
+//! GBATEK ("LCD OBJ - OAM Attributes", "LCD OBJ - Overview").
+//! Then drawing a line's sprites into the line buffer the compositor reads. Affine sprites
+//! are queued but not drawn yet.
 
-use super::text::TileColors;
+use super::frame::WIDTH;
+use super::text::{Half, TILE_SIZE, TileColors, TilePixel};
+use super::{Ppu, Region};
 use crate::field::Field;
 
 /// Sprites in OAM.
@@ -45,6 +44,23 @@ const SIZES: [[(usize, usize); 4]; 3] = [
     [(16, 8), (32, 8), (32, 16), (64, 32)],
     [(8, 16), (8, 32), (16, 32), (32, 64)],
 ];
+
+/// OBJ tiles: VRAM from 64 KB on, numbered in 32-byte steps (a 256-colour tile takes two
+/// numbers), 1024 of them (*verify*: a number past the end; wrapped here).
+const OBJ_TILES: usize = 0x10000;
+const TILE_NUMBER_BYTES: usize = 32;
+const TILE_NUMBERS: usize = 1024;
+/// Two-dimensional mapping: the tiles form a sheet 32 numbers wide.
+const SHEET_TILES: usize = 32;
+/// Bitmap modes: "only tile numbers 512-1023 may be used ... tiles 0-511 are ignored".
+const FIRST_BITMAP_MODE_TILE: usize = 512;
+/// OAM: 8 bytes an entry, the three attributes first.
+const OAM_ENTRY_BYTES: u32 = 8;
+const ATTRIBUTE_BYTES: u32 = 2;
+/// `DISPCNT` bit 5, "H-Blank Interval Free" (the smaller budget, and the line drawn at
+/// HBlank start); bit 6, one-dimensional tile mapping.
+pub const HBLANK_FREE: Field<u16> = Field::bit(5);
+const ONE_DIMENSIONAL: Field<u16> = Field::bit(6);
 
 /// The OBJ cycles a line has for sprites (GBATEK: "304*4-6", or "240*4-6" with `DISPCNT`
 /// bit 5, "H-Blank Interval Free", which gives HBlank up to OAM access).
@@ -138,14 +154,50 @@ impl Sprite {
         })
     }
 
-    /// Whether its box covers `line`. Its top is Y, unless the box would reach past 256: then
-    /// it starts Y - 256, above the screen ("treated as at Y>-128 ... NOT displayed at the
-    /// bottom").
+    /// Its box's top line: Y, unless the box would reach past 256; then Y - 256, above the
+    /// screen ("treated as at Y>-128 ... NOT displayed at the bottom").
+    pub fn top(&self) -> Option<i32> {
+        let (_, height) = self.bounds()?;
+        let y = self.y as i32;
+        Some(if y + height as i32 > Y_RANGE { y - Y_RANGE } else { y })
+    }
+
+    /// Whether its box covers `line`.
     pub fn covers_line(&self, line: usize) -> bool {
-        let Some((_, height)) = self.bounds() else { return false };
-        let (height, line) = (height as i32, line as i32);
-        let top = if self.y as i32 + height > Y_RANGE { self.y as i32 - Y_RANGE } else { self.y as i32 };
-        (top..top + height).contains(&line)
+        let (Some(top), Some((_, height))) = (self.top(), self.bounds()) else { return false };
+        (top..top + height as i32).contains(&(line as i32))
+    }
+
+    /// Where its pixel `col`, `row` (within its size, after any flip) keeps its colour index,
+    /// and the tile number it's in. 
+    pub fn pixel_at(&self, (col, row): (usize, usize), one_dimensional: bool) -> (TilePixel, usize) {
+        let (width, _) = self.size.expect("only shown sprites are drawn");
+        let numbers_per_tile = self.colors.tile_bytes() / TILE_NUMBER_BYTES;
+        let (tile_x, tile_y) = (col / TILE_SIZE, row / TILE_SIZE);
+        let tile = if one_dimensional {
+            self.tile as usize + (tile_y * (width / TILE_SIZE) + tile_x) * numbers_per_tile
+        } else {
+            let first = if numbers_per_tile == 2 { self.tile as usize & !1 } else { self.tile as usize };
+            first + tile_y * SHEET_TILES + tile_x * numbers_per_tile
+        } % TILE_NUMBERS;
+        let row_start = OBJ_TILES + tile * TILE_NUMBER_BYTES + (row % TILE_SIZE) * self.colors.row_bytes();
+        let x = col % TILE_SIZE;
+        let pixel = match self.colors {
+            TileColors::Sixteen => TilePixel { byte: row_start + x / 2, half: Some(if x % 2 == 0 { Half::Low } else { Half::High }) },
+            TileColors::TwoFiftySix => TilePixel { byte: row_start + x, half: None },
+        };
+        (pixel, tile)
+    }
+
+    /// The OBJ palette entry colour index `index` shows, or `None` for 0 (transparent).
+    pub fn palette_entry(&self, index: u8) -> Option<u16> {
+        if index == 0 {
+            return None;
+        }
+        Some(match self.colors {
+            TileColors::Sixteen => self.palette as u16 * 16 + index as u16,
+            TileColors::TwoFiftySix => index as u16,
+        })
     }
 
     /// The OBJ cycles it takes on a line it's drawn on: its box's width, or 10 plus twice that
@@ -180,10 +232,8 @@ impl LineSprites {
 }
 
 /// Walk OAM in index order and queue the sprites `line` draws: those shown and covering it,
-/// each charged its cost, until `budget` runs out. GBATEK: the budget is shared in OAM order
-/// ("OBJ0 has highest priority"), and a sprite costs its full width wherever it is (a parked
-/// off-screen sprite still uses it up).
-///
+/// each charged its cost, until `budget` runs out. 
+/// 
 /// *Verify*: sprites not shown or not on the line cost nothing here (GBATEK leaves it open);
 /// the first sprite whose cost no longer fits isn't drawn, and the walk stops there (hardware
 /// may draw part of it).
@@ -200,6 +250,73 @@ pub fn line_sprites(sprites: &[Sprite; SPRITES], line: usize, budget: u32) -> Li
         queue.len += 1;
     }
     queue
+}
+
+/// One pixel of the sprite line buffer.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct ObjPixel {
+    /// The OBJ palette entry (0–255) shown here, or `None`: transparent. An entry, not a
+    /// colour: the compositor reads the palette at the pixel's time, as for backgrounds.
+    pub entry: Option<u16>,
+    pub priority: u8,
+    pub semi_transparent: bool,
+    /// An OBJ window sprite's opaque pixel is here.
+    pub window: bool,
+}
+
+/// The sprite line buffer: one line's sprites, drawn a line ahead.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SpriteLine(pub [ObjPixel; WIDTH]);
+
+/// Written by hand: `Default` isn't derived for arrays longer than 32.
+impl Default for SpriteLine {
+    fn default() -> SpriteLine {
+        SpriteLine([ObjPixel::default(); WIDTH])
+    }
+}
+
+impl Ppu {
+    /// Draw `line`'s sprites into the sprite line buffer, from OAM, OBJ VRAM and `dispcnt` as
+    /// they are now. Affine sprites: not drawn yet.
+    pub(super) fn draw_sprite_line(&mut self, line: usize, dispcnt: u16, bitmap_mode: bool) {
+        let oam: [Sprite; SPRITES] = std::array::from_fn(|index| {
+            let attribute = |n: u32| self.video.read::<u16>(Region::Oam, index as u32 * OAM_ENTRY_BYTES + n * ATTRIBUTE_BYTES);
+            Sprite::new(attribute(0), attribute(1), attribute(2))
+        });
+        let queue = line_sprites(&oam, line, line_budget(HBLANK_FREE.flag(dispcnt)));
+        let one_dimensional = ONE_DIMENSIONAL.flag(dispcnt);
+        let mut buffer = SpriteLine::default();
+        for &index in queue.as_slice() {
+            let sprite = &oam[index as usize];
+            let Transform::Flips { horizontal, vertical } = sprite.transform else { continue };
+            let ((width, height), top) = (sprite.size.expect("queued sprites are shown"), sprite.top().expect("shown"));
+            let row = (line as i32 - top) as usize;
+            let row = if vertical { height - 1 - row } else { row };
+            for col in 0..width {
+                let Ok(x) = usize::try_from(sprite.x as i32 + col as i32) else { continue };
+                if x >= WIDTH {
+                    continue;
+                }
+                let (pixel, tile) = sprite.pixel_at((if horizontal { width - 1 - col } else { col }, row), one_dimensional);
+                if bitmap_mode && tile < FIRST_BITMAP_MODE_TILE {
+                    continue;
+                }
+                let index = pixel.index(self.video.read(Region::Vram, pixel.byte as u32));
+                let Some(entry) = sprite.palette_entry(index) else { continue };
+                let shown = &mut buffer.0[x];
+                match sprite.mode {
+                    Mode::Window => shown.window = true,
+                    // A lower index's opaque pixel already here wins.
+                    _ if shown.entry.is_some() => {}
+                    _ => {
+                        let semi_transparent = sprite.mode == Mode::SemiTransparent;
+                        *shown = ObjPixel { entry: Some(entry), priority: sprite.priority, semi_transparent, ..*shown };
+                    }
+                }
+            }
+        }
+        self.sprite_line = buffer;
+    }
 }
 
 #[cfg(test)]

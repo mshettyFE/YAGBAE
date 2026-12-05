@@ -143,7 +143,7 @@ fn frames_with(timing: Timing, rendering: Rendering, writes: &[(u64, u32, u16)],
 /// past the bitmap's edges), so the bitmap stays partly on screen; the halves of a reference
 /// point are written separately, as a 16-bit bus does.
 fn random_write(rng: &mut impl RngExt) -> (u32, u16) {
-    match rng.random_range(0..16) {
+    match rng.random_range(0..18) {
         0 | 1 => (BACKDROP + 2 * rng.random_range(0..BG_PALETTE_BYTES / 2), rng.random_range(0..=0x7FFF)),
         2..=5 => (VRAM + 2 * rng.random_range(0..BITMAP_BYTES / 2), rng.random()),
         6 => {
@@ -151,7 +151,9 @@ fn random_write(rng: &mut impl RngExt) -> (u32, u16) {
             // BG0-BG3 shown or not: bits 8-11; window 0, window 1, the OBJ window: bits 13-15.
             let shown = rng.random_range(0..16) * SHOW_BG0;
             let windows = rng.random_range(0..8) * WIN0_ON;
-            (DISPCNT, mode | [0, FRAME_1][rng.random_range(0..2)] | shown | windows)
+            // Bits 5, 6 (HBlank free, one-dimensional OBJ tiles) and 12 (OBJ shown).
+            let obj = rng.random_range(0..4) << 5 | rng.random_range(0..2) << 12;
+            (DISPCNT, mode | [0, FRAME_1][rng.random_range(0..2)] | shown | windows | obj)
         }
         7 => (BG2CNT, rng.random()),
         // BG2's or BG3's affine block (0x10 apart): a parameter, or a reference point's half.
@@ -161,6 +163,8 @@ fn random_write(rng: &mut impl RngExt) -> (u32, u16) {
         10 => (BG0HOFS + 2 * rng.random_range(0..8), rng.random()),
         // A window register: WIN0H, WIN1H, WIN0V, WIN1V, WININ, WINOUT (0x040-0x04A).
         11 | 12 => (WIN0H + 2 * rng.random_range(0..6), rng.random()),
+        // OAM: any halfword of its 1 KB.
+        13 | 14 => (0x0700_0000 + 2 * rng.random_range(0..512), rng.random()),
         _ => {
             let point = rng.random_range(-40 * ONE as i32..=280 * ONE as i32) as u32;
             let register = [BG2X, BG2Y][rng.random_range(0..2)] + 0x10 * rng.random_range(0..2);

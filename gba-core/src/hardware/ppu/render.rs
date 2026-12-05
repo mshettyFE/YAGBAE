@@ -5,11 +5,13 @@ use super::affine_tiles::AffineBackground;
 use super::registers::{AFFINE_BG2, AFFINE_BG3, DISPCNT, WIN0H, WIN0V, WIN1H, WIN1V, WININ, WINOUT, bgcnt, hofs, vofs};
 use super::window::Windows;
 use super::text::TextBackground;
-use super::{Ppu, Region, Rendering, VBLANK_START_LINE, bitmap};
+use super::{LINES_PER_FRAME, Ppu, Region, Rendering, VBLANK_START_LINE, bitmap};
 use crate::field::Field;
 
 /// Palette RAM offset of the backdrop colour: background palette entry 0.
 const BACKDROP: u32 = 0;
+/// Palette RAM offset of the OBJ palette: after the 256 background colours.
+const OBJ_PALETTE: u32 = 256 * size_of::<u16>() as u32;
 
 /// `DISPCNT` bits 0–2: the background mode, 0–5.
 const BG_MODE: Field<u16> = Field::new(0, 3);
@@ -62,7 +64,9 @@ impl Ppu {
     fn draw(&mut self, from: usize, to: usize) {
         let dispcnt = self.lcd.stored(DISPCNT);
         let mode = BG_MODE.get(dispcnt);
-        let enabled = Layers::from_bits(LAYER_ENABLES.get(dispcnt)).intersection(drawn_backgrounds(mode));
+        let shown = Layers::from_bits(LAYER_ENABLES.get(dispcnt));
+        let enabled = shown.intersection(drawn_backgrounds(mode));
+        let obj_shown = shown.contains(Layer::Obj);
         let priorities = std::array::from_fn(|number| PRIORITY_BITS.get(self.lcd.stored(bgcnt(number))) as u8);
         let order = sort_backgrounds(enabled, priorities);
         let backdrop: u16 = self.video.read(Region::Palette, BACKDROP);
@@ -82,20 +86,29 @@ impl Ppu {
                 TextBackground::new(self.lcd.stored(bgcnt(number)), self.lcd.stored(hofs(number)), self.lcd.stored(vofs(number)))
             }),
         };
-        // No sprites yet.
+        // Where no sprite pixel is shown: an absent OBJ candidate.
         let no_sprite = Candidate { layer: Layer::Obj, priority: LOWEST_PRIORITY, color: None };
         let y = self.vcount as usize;
         let mut candidates = [no_sprite; BACKGROUND_COUNT];
         let candidates = &mut candidates[..order.as_slice().len()];
         for x in from..to {
-            // The pixel's window: a layer it hides is absent here, as if transparent. (No
-            // sprites yet, so no OBJ window either.)
-            let window = stretch.windows.at(x, y, false);
+            // The pixel's window: a layer it hides is absent here, as if transparent. The OBJ
+            // window needs OBJ shown too ("Both DISPCNT Bits 12 and 15 must be set").
+            let sprite = self.sprite_line.0[x];
+            let window = stretch.windows.at(x, y, obj_shown && sprite.window);
             for (candidate, &layer) in candidates.iter_mut().zip(order.as_slice()) {
                 let color = if window.layers.contains(layer) { self.background_pixel(&stretch, layer, x, y) } else { None };
                 *candidate = Candidate { layer, priority: priorities[layer as usize], color };
             }
-            let (top, _) = top_two(candidates, no_sprite, backdrop);
+            let obj = match sprite.entry {
+                Some(entry) if obj_shown && window.layers.contains(Layer::Obj) => Candidate {
+                    layer: Layer::Obj,
+                    priority: sprite.priority,
+                    color: Some(self.video.read(Region::Palette, OBJ_PALETTE + entry as u32 * size_of::<u16>() as u32)),
+                },
+                _ => no_sprite,
+            };
+            let (top, _) = top_two(candidates, obj, backdrop);
             self.frame.set_pixel(x, y, top.color);
         }
     }
@@ -115,6 +128,22 @@ impl Ppu {
             (MODE_5, Layer::Bg2) => bitmap(bitmap::MODE_5),
             (mode, _) => unreachable!("{layer:?} isn't drawn in mode {mode}"),
         }
+    }
+}
+
+impl Ppu {
+    /// Draw `line`'s sprites into the sprite line buffer, if it's a visible line: from OAM,
+    /// OBJ VRAM and `DISPCNT` as they are now, a line ahead of showing them.
+    pub(super) fn sprite_line_for(&mut self, line: usize) {
+        if line < VBLANK_START_LINE as usize {
+            let dispcnt = self.lcd.stored(DISPCNT);
+            self.draw_sprite_line(line, dispcnt, BG_MODE.get(dispcnt) >= MODE_3);
+        }
+    }
+
+    /// At HBlank start with `DISPCNT` bit 5: the next line's sprites.
+    pub(super) fn draw_next_sprite_line(&mut self) {
+        self.sprite_line_for((self.vcount as usize + 1) % LINES_PER_FRAME as usize);
     }
 }
 

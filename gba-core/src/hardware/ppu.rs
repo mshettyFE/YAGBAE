@@ -24,6 +24,7 @@ use crate::state::PpuState;
 use frame::{CYCLES_PER_PIXEL, WIDTH};
 pub use frame::Frame;
 use registers::LcdRegisters;
+use sprite::SpriteLine;
 use video_memory::VideoMemory;
 pub use video_memory::Region;
 
@@ -69,7 +70,8 @@ pub const VBLANK_END_LINE: u16 = 226;
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum PpuEvent {
     /// Per-pixel rendering only: the next pixel of the line has had its cycles (see
-    /// `Rendering::PerPixel`).
+    /// `Rendering::PerPixel`). First: the last one (dot 960) must be drawn before
+    /// `HBlankStart`, which may replace the sprite line buffer (`DISPCNT` bit 5).
     Pixel,
     /// The PPU reaches dot 960 of a line. Catch-up finishes drawing the line here: every
     /// pixel's time has come, and no write may come along to force it before the next line.
@@ -117,6 +119,9 @@ pub struct Ppu {
     pixels_drawn: usize,
     /// The picture being drawn.
     frame: Frame,
+    /// The current line's sprites, drawn at the end of the line before (or at its HBlank
+    /// start, with `DISPCNT` bit 5).
+    sprite_line: SpriteLine,
 }
 
 impl Ppu {
@@ -229,6 +234,9 @@ impl Clocked for Ppu {
             PpuEvent::Pixel => self.draw_next_pixel(),
             PpuEvent::HBlankStart => {
                 self.catch_up(signals.at);
+                if sprite::HBLANK_FREE.flag(self.lcd.stored(registers::DISPCNT)) {
+                    self.draw_next_sprite_line();
+                }
                 self.hblank = true;
                 // Every line, VBlank included.
                 if self.irq_enabled(HBLANK_IRQ) {
@@ -262,6 +270,10 @@ impl Clocked for Ppu {
                 }
                 if self.vcount_matches() && self.irq_enabled(VCOUNT_IRQ) {
                     signals.interrupts.request(Interrupt::VCount);
+                }
+                // The new line's sprites, unless bit 5 drew them at the last HBlank start.
+                if !sprite::HBLANK_FREE.flag(self.lcd.stored(registers::DISPCNT)) {
+                    self.sprite_line_for(self.vcount as usize);
                 }
             }
         }
