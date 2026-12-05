@@ -33,6 +33,7 @@ mod compositor;
 mod frame;
 mod registers;
 mod render;
+mod text;
 #[cfg(test)]
 mod test_support;
 mod video_memory;
