@@ -34,6 +34,7 @@ mod compositor;
 mod frame;
 mod registers;
 mod render;
+mod sprite;
 mod text;
 #[cfg(test)]
 mod test_support;
