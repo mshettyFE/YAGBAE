@@ -119,6 +119,15 @@ fn save_memory_is_8_bit() {
     assert_eq!(read32(&mut hw, 0x0E01_0001), 0x5A5A_5A5A, "64 KB mirror");
 }
 
+/// A wider write to save memory stores only the byte lane its address selects. *Verify*.
+#[test]
+fn a_wide_write_to_save_memory_stores_the_addressed_lane() {
+    let mut hw = Hardware::default();
+    hw.write32(0x0E00_0002, 0x4433_2211, NonSeq);
+    assert_eq!(hw.read8(0x0E00_0002, NonSeq).value, 0x33, "lane 2 of the word");
+    assert_eq!(hw.read8(0x0E00_0000, NonSeq).value, 0x00, "nothing else written");
+}
+
 /// BIOS read protection: data reads of the BIOS work only while the CPU runs it; otherwise they
 /// return the last word fetched from it (GBATEK "BIOS Memory").
 mod bios_protection {

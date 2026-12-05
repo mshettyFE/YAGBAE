@@ -2,6 +2,7 @@
 //! properly
 
 mod bus_latch;
+mod cartridge;
 mod clocked;
 mod dma;
 pub(crate) mod interrupts;
@@ -28,12 +29,13 @@ use memory_map::{Mapping, Target, decode};
 use ppu::{Ppu, Region};
 pub(crate) use ppu::Rendering;
 use bus_latch::BusLatches;
+use cartridge::Cartridge;
 use dma::{DMA_FIRST, DMA_LAST, Dma, Transfer};
 use scheduler::{Event, Scheduler};
 use system_control::{PowerDown, SystemControl};
 use timers::Timers;
 use waitstates::WaitStates;
-use crate::bits::{align, bits, lane, repeat_byte};
+use crate::bits::{align, lane, repeat_byte};
 
 const KB: u32 = 1024;
 const MB: u32 = 1024 * KB;
@@ -42,8 +44,6 @@ const BIOS_SIZE: u32 = 16 * KB;
 const EWRAM_SIZE: u32 = 256 * KB;
 const IWRAM_SIZE: u32 = 32 * KB;
 const IO_SIZE: u32 = KB;
-const MAX_ROM_SIZE: u32 = 32 * MB;
-const SAVE_SIZE: u32 = 64 * KB;
 
 /// The IO registers the BIOS's boot leaves non-zero when it jumps to the cartridge, as
 /// `(offset, value)`: `DISPCNT` forced blank; backgrounds 2 and 3's affine `PA` / `PD` at 1.0;
@@ -69,9 +69,8 @@ pub(crate) struct Hardware {
     iwram: Box<[u8]>,
     /// IO registers no device owns yet (see `io.rs`). Shrinks as devices are added.
     io_fallback: Box<[u8]>,
-    rom: Box<[u8]>,
-    /// SRAM. TODO: Flash and EEPROM saves, which are command-driven rather than memory.
-    save: Box<[u8]>,
+    /// The ROM and the backup chip (see `cartridge`).
+    cartridge: Cartridge,
     /// Consumer: `IE`, `IF`, `IME`.
     interrupts: Interrupts,
     /// Consumer: `WAITCNT`, and what accesses cost.
@@ -122,8 +121,7 @@ impl Hardware {
             ewram: zeroed(EWRAM_SIZE),
             iwram: zeroed(IWRAM_SIZE),
             io_fallback: zeroed(IO_SIZE),
-            rom: Box::new([]),
-            save: zeroed(SAVE_SIZE),
+            cartridge: Cartridge::default(),
             interrupts: Interrupts::default(),
             wait_states: WaitStates::default(),
             ppu: Ppu::new(rendering),
@@ -154,10 +152,9 @@ impl Hardware {
         self.bios[..image.len()].copy_from_slice(image);
     }
 
-    /// Insert a cartridge ROM. Panics if it's larger than 32 MB.
+    /// Insert a cartridge holding `image`. Panics if it's larger than 32 MB.
     pub fn load_rom(&mut self, image: Vec<u8>) {
-        assert!(image.len() <= MAX_ROM_SIZE as usize, "ROM is {} bytes; at most {MAX_ROM_SIZE}", image.len());
-        self.rom = image.into_boxed_slice();
+        self.cartridge = Cartridge::new(image);
     }
 
     /// The access path for every read: the value (`load`), plus the side effects of a real
@@ -231,7 +228,7 @@ impl Hardware {
         let offset = m.offset(align(addr, T::SIZE));
         match m.target {
             Target::Bios => store(&mut self.bios, offset, data),
-            Target::Rom { .. } if ((offset + T::SIZE.bytes()) as usize) <= self.rom.len() => store(&mut self.rom, offset, data),
+            Target::Rom { .. } => self.cartridge.poke_rom(offset, data),
             _ => self.store_at(m, addr, data),
         }
     }
@@ -248,9 +245,8 @@ impl Hardware {
             Target::Palette => self.ppu.read_video(Region::Palette, offset),
             Target::Vram => self.ppu.read_video(Region::Vram, offset),
             Target::Oam => self.ppu.read_video(Region::Oam, offset),
-            Target::Rom { .. } => self.load_rom_value(offset),
-            // 8-bit bus: wider reads see the addressed byte repeated across the value.
-            Target::Save => T::from_u32(repeat_byte(self.save[m.offset(addr) as usize])),
+            Target::Rom { .. } => self.cartridge.load_rom(offset),
+            Target::Save => self.cartridge.load_backup(m.offset(addr)),
         }
     }
 
@@ -287,21 +283,7 @@ impl Hardware {
             Target::Palette => self.ppu.write_video(Region::Palette, offset, data, self.scheduler.now),
             Target::Vram => self.ppu.write_video(Region::Vram, offset, data, self.scheduler.now),
             Target::Oam => self.ppu.write_video(Region::Oam, offset, data, self.scheduler.now),
-            // 8-bit bus: wider writes store the byte lane the address selects. Unverified.
-            Target::Save => self.save[m.offset(addr) as usize] = lane(data, addr),
-        }
-    }
-
-    /// ROM, or past the end of a smaller ROM, the value the cartridge bus floats to: each
-    /// halfword reads as its own offset / 2.
-    fn load_rom_value<T: Width>(&self, offset: u32) -> T {
-        if (offset + T::SIZE.bytes()) as usize <= self.rom.len() {
-            return load(&self.rom, offset);
-        }
-        let half = |offset: u32| bits(offset, 16, 1);
-        match T::SIZE {
-            Size::Word => T::from_u32(half(offset) | half(offset + 2) << 16),
-            Size::Half | Size::Byte => lane(half(offset) as u16, offset),
+            Target::Save => self.cartridge.store_backup(m.offset(addr), data),
         }
     }
 
