@@ -31,6 +31,8 @@ mod compositor;
 mod frame;
 mod registers;
 mod render;
+#[cfg(test)]
+mod test_support;
 mod video_memory;
 pub use registers::{LCD_FIRST, LCD_LAST};
 

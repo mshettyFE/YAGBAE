@@ -5,8 +5,7 @@
 use super::*;
 use crate::bus::{Access, Bus};
 use crate::hardware::Hardware;
-
-const IO: u32 = 0x0400_0000;
+use crate::hardware::ppu::test_support::IO;
 
 fn read16(hw: &mut Hardware, offset: u32) -> u16 {
     hw.read16(IO + offset, Access::NonSeq).value

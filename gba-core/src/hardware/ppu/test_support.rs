@@ -1,0 +1,54 @@
+//! What the PPU's tests share: time in cycles, the timing and rendering combinations, the bus
+//! addresses they write, and moving time.
+//!
+//! Addresses are written out here, not imported from the code under test, so a wrong value
+//! there can't agree with itself.
+
+use super::frame::CYCLES_PER_PIXEL;
+use super::{DOTS_PER_LINE, LINES_PER_FRAME, Rendering};
+use crate::bus::{Access, Bus};
+use crate::hardware::Hardware;
+use crate::hardware::clocked::Timing;
+
+/// One line, one pixel and one frame, in cycles.
+pub const LINE: u64 = DOTS_PER_LINE as u64;
+pub const PIXEL: u64 = CYCLES_PER_PIXEL as u64;
+pub const FRAME: u64 = LINE * LINES_PER_FRAME as u64;
+
+pub const TIMINGS: [Timing; 2] = [Timing::Scheduling, Timing::Polling];
+pub const RENDERINGS: [Rendering; 2] = [Rendering::PerPixel, Rendering::CatchUp];
+
+/// Every combination of timing and rendering.
+pub fn combinations() -> impl Iterator<Item = (Timing, Rendering)> {
+    TIMINGS.into_iter().flat_map(|timing| RENDERINGS.map(|rendering| (timing, rendering)))
+}
+
+/// The IO registers' base address.
+pub const IO: u32 = 0x0400_0000;
+/// Palette RAM, entry 0: the backdrop.
+pub const BACKDROP: u32 = 0x0500_0000;
+
+/// Move time to `t` (from power-on) without running anything: events due by then wait for
+/// the next sync point.
+pub fn advance_to(hw: &mut Hardware, t: u64) {
+    let mut cycles = t - hw.scheduler.now;
+    while cycles > 0 {
+        let step = cycles.min(u32::MAX as u64);
+        hw.internal_cycles(step as u32);
+        cycles -= step;
+    }
+}
+
+/// Move time to `t` and run what's due, as at a sync point.
+pub fn run_to(hw: &mut Hardware, t: u64) {
+    advance_to(hw, t);
+    hw.run_due_events();
+}
+
+/// Write `value` at `addr` at time `t` exactly (the write lands before its own cost is
+/// charged). Events due by then are left pending, so the write's own sync point has to run
+/// them first, as when a CPU instruction's write lands partway through a line.
+pub fn write_at(hw: &mut Hardware, t: u64, addr: u32, value: u16) {
+    advance_to(hw, t);
+    hw.write16(addr, value, Access::NonSeq);
+}

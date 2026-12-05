@@ -4,27 +4,18 @@
 //! enable.
 
 use super::*;
-use crate::bus::Bus;
 use crate::hardware::Hardware;
 use crate::hardware::clocked::Timing;
 use crate::hardware::interrupts::IF;
 use crate::trace::TimelineCapacity;
 use crate::test_rng::{seeded, RngExt};
 
-const LINE: u64 = DOTS_PER_LINE as u64;
-const FRAME: u64 = LINE * LINES_PER_FRAME as u64;
-const MODES: [Timing; 2] = [Timing::Scheduling, Timing::Polling];
+use super::test_support::{FRAME, LINE, TIMINGS, run_to};
 
 /// `(vblank, hblank, vcount)` at time `t` (from power-on): move time there, then run what's due,
 /// as at a sync point.
 fn state_at(hw: &mut Hardware, t: u64) -> (bool, bool, u16) {
-    let mut cycles = t - hw.scheduler.now;
-    while cycles > 0 {
-        let step = cycles.min(u32::MAX as u64);
-        hw.internal_cycles(step as u32);
-        cycles -= step;
-    }
-    hw.run_due_events();
+    run_to(hw, t);
     (hw.ppu.in_vblank(), hw.ppu.in_hblank(), hw.ppu.vcount())
 }
 
@@ -49,7 +40,7 @@ fn power_on() {
 
 #[test]
 fn hblank_starts_at_dot_960_and_ends_with_the_line() {
-    for timing in MODES {
+    for timing in TIMINGS {
         let mut hw = Hardware::new(timing);
         assert_eq!(state_at(&mut hw, 959), (false, false, 0), "{timing:?}");
         assert_eq!(state_at(&mut hw, 960), (false, true, 0), "{timing:?}");
@@ -62,7 +53,7 @@ fn hblank_starts_at_dot_960_and_ends_with_the_line() {
 #[test]
 fn vblank_spans_lines_160_to_226() {
     let line = |n: u64| n * LINE;
-    for timing in MODES {
+    for timing in TIMINGS {
         let mut hw = Hardware::new(timing);
         assert_eq!(state_at(&mut hw, line(160) - 1), (false, true, 159), "{timing:?}");
         assert_eq!(state_at(&mut hw, line(160)), (true, false, 160), "{timing:?}");
@@ -77,7 +68,7 @@ fn vblank_spans_lines_160_to_226() {
 /// frames), so an event rescheduled from `now` instead of its due time would drift and fail.
 #[test]
 fn matches_the_closed_form() {
-    for timing in MODES {
+    for timing in TIMINGS {
         let mut hw = Hardware::new(timing);
         for t in sync_times(0x00DD_0750, 20) {
             let (line, dot) = ((t / LINE) % LINES_PER_FRAME as u64, t % LINE);
@@ -116,7 +107,7 @@ fn requested(hw: &mut Hardware) -> u16 {
 /// so line 0 matches.
 #[test]
 fn dispstat_flags_and_vcount() {
-    for timing in MODES {
+    for timing in TIMINGS {
         let mut hw = Hardware::new(timing);
         state_at(&mut hw, 960);
         assert_eq!(hw.io_read::<u16>(DISPSTAT), HBLANK_FLAG.put_flag(true) | VCOUNT_FLAG.put_flag(true), "{timing:?}: line 0, HBlank");
@@ -140,7 +131,7 @@ fn register_writes() {
 
 #[test]
 fn interrupts_are_requested_only_when_enabled() {
-    for timing in MODES {
+    for timing in TIMINGS {
         let mut hw = Hardware::new(timing);
         // Nothing enabled: a whole frame passes without requests.
         state_at(&mut hw, FRAME);
