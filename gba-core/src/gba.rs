@@ -11,6 +11,7 @@ use crate::state::{CpuState, InterruptState, KeypadState, Keys, PpuState, Schedu
 use crate::profile::Profile;
 use crate::trace::{CpuStep, StepKind, TimelineCapacity, TimelineEntry};
 use crate::hardware::Hardware;
+use crate::hardware::ppu::Frame;
 use crate::watch::{Master, WatchHit, Watchpoint};
 
 /// Why `run` returned.
@@ -238,6 +239,12 @@ impl Gba {
     /// The PPU's timing and `DISPSTAT`.
     pub fn ppu_state(&self) -> PpuState {
         self.hardware.ppu_state()
+    }
+
+    /// The picture as the beam has drawn it so far
+    /// `&mut`: catch-up draws lazily, so this draws up to the beam first.
+    pub fn frame(&mut self) -> &Frame {
+        self.hardware.frame()
     }
 
     /// `IE`, `IF`, `IME`, and what's pending.

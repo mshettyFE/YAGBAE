@@ -310,6 +310,12 @@ impl Hardware {
         self.ppu.state()
     }
 
+    /// The picture up to the beam. Relies on the events due having run, so the PPU's line is
+    /// the current one: `Gba` only stops at a sync point (each step ends with one).
+    pub fn frame(&mut self) -> &ppu::Frame {
+        self.ppu.frame(self.scheduler.now)
+    }
+
     pub fn interrupt_state(&self) -> InterruptState {
         self.interrupts.state()
     }

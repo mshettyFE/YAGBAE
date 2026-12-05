@@ -21,7 +21,8 @@ use super::scheduler::Scheduler;
 use crate::bus::Width;
 use crate::field::Field;
 use crate::state::PpuState;
-use frame::{CYCLES_PER_PIXEL, Frame, WIDTH};
+use frame::{CYCLES_PER_PIXEL, WIDTH};
+pub use frame::Frame;
 use registers::LcdRegisters;
 use video_memory::VideoMemory;
 pub use video_memory::Region;
@@ -190,6 +191,15 @@ impl Ppu {
 
     fn irq_enabled(&self, irq: Field<u16>) -> bool {
         irq.flag(self.dispstat_control())
+    }
+
+    /// The picture up to the beam at `now` (see `Gba::frame`):  Safe to call
+    /// any time: nothing has changed since the last catch-up, so drawing those pixels now
+    /// gives what drawing them later would.
+    pub fn frame(&mut self, now: u64) -> &Frame {
+        // catches up first, so the pixels the beam has passed are drawn even if nothing has forced it yet.
+        self.catch_up(now);
+        &self.frame
     }
 
     /// Whether a frame has finished (VBlank started) since the last call.

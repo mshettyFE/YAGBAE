@@ -929,3 +929,52 @@ mod stop {
         assert!(!gba.stopped());
     }
 }
+
+/// `Gba::frame`: one buffer, complete when `run_frame` returns, and mid-frame showing exactly
+/// where the beam is (new above it, the previous frame below), drawn up to the beam even with
+/// nothing forcing catch-up.
+mod frame {
+    use super::*;
+
+    const BACKDROP: u32 = 0x0500_0000;
+    const RED: u16 = 0x001F;
+    const BLUE: u16 = 0x7C00;
+    const WIDTH: usize = 240;
+    const HEIGHT: usize = 160;
+    const CYCLES_PER_PIXEL: u64 = 4;
+
+    /// The second frame: the first starts before the poke can land (filling the CPU's
+    /// pipeline takes a few cycles, enough for line 0's first pixels).
+    #[test]
+    fn complete_when_run_frame_returns() {
+        let mut gba = Gba::new(rom(&[B_SELF]));
+        gba.poke16(BACKDROP, RED);
+        gba.run_frame();
+        gba.run_frame();
+        assert!(gba.frame().pixels().iter().all(|&color| color == RED));
+    }
+
+    #[test]
+    fn mid_frame_it_shows_where_the_beam_is() {
+        const STOP_LINE: u64 = 50;
+        let mut gba = Gba::new(rom(&[B_SELF]));
+        gba.poke16(BACKDROP, RED);
+        gba.run_frame();
+        gba.poke16(BACKDROP, BLUE); // in VBlank: nothing visible is drawn until line 0
+        // Into line 50 of the next frame, partway along: the CPU only spins, so nothing
+        // forces catch-up there.
+        let stop = (gba.cycles() / FRAME + 1) * FRAME + STOP_LINE * LINE + 400;
+        while gba.cycles() < stop {
+            gba.run(1);
+        }
+        let now = gba.cycles() % FRAME;
+        let (line, beam) = ((now / LINE) as usize, ((now % LINE) / CYCLES_PER_PIXEL) as usize);
+        assert_eq!(line, STOP_LINE as usize);
+        let frame = gba.frame();
+        for y in 0..HEIGHT {
+            let new = if y < line { WIDTH } else if y == line { beam.min(WIDTH) } else { 0 };
+            let expected: Vec<u16> = (0..WIDTH).map(|x| if x < new { BLUE } else { RED }).collect();
+            assert_eq!(frame.line(y), expected, "line {y} (beam at line {line}, pixel {beam})");
+        }
+    }
+}
