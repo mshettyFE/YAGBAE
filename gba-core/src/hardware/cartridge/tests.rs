@@ -241,3 +241,88 @@ mod state {
         assert!(!cartridge.state(0).save_changed);
     }
 }
+
+/// The GPIO port at ROM `C4`–`C9`, with the RTC behind it, on carts the host says have one.
+mod rtc {
+    use super::*;
+
+    const START: DateTime = DateTime { year: 2024, month: 2, day: 29, hour: 13, minute: 45, second: 30 };
+
+    /// A 256-byte ROM of `AB`s with an RTC.
+    fn with_rtc() -> Cartridge {
+        Cartridge::new(vec![0xAB; 256]).with_rtc(START, RtcSettings::default())
+    }
+
+    #[test]
+    fn only_when_the_host_says() {
+        let mut plain = Cartridge::new(vec![0xAB; 256]);
+        plain.store_rom(RomWindow::Ws0, 0xC8, 1u16, 0);
+        assert_eq!(plain.load_rom::<u16>(RomWindow::Ws0, 0xC8, 0), 0xABAB, "no port: ROM");
+        assert_eq!(plain.rtc_settings(), None);
+        assert_eq!(with_rtc().rtc_settings(), Some(RtcSettings::default()));
+    }
+
+    /// Write-only, reads show the ROM; once readable, the port, in every window. Wider reads
+    /// mix the port's bytes with the ROM's next to it.
+    #[test]
+    fn the_port_over_the_rom() {
+        let mut cartridge = with_rtc();
+        cartridge.store_rom(RomWindow::Ws0, 0xC6, 0b0101u16, 0);
+        assert_eq!(cartridge.load_rom::<u16>(RomWindow::Ws0, 0xC6, 0), 0xABAB, "write-only");
+        cartridge.store_rom(RomWindow::Ws2, 0xC8, 1u16, 0);
+        for window in [RomWindow::Ws0, RomWindow::Ws1, RomWindow::Ws2] {
+            assert_eq!(cartridge.load_rom::<u32>(window, 0xC4, 0), 0x0005_0000, "{window:?}: data, direction");
+            assert_eq!(cartridge.load_rom::<u32>(window, 0xC8, 0), 0xABAB_0001, "{window:?}: control, then ROM");
+            assert_eq!(cartridge.load_rom::<u8>(window, 0xC6, 0), 0x05, "{window:?}");
+            assert_eq!(cartridge.load_rom::<u32>(window, 0xC0, 0), 0xABAB_ABAB, "{window:?}: next to it");
+        }
+    }
+
+    /// A word write is both halfwords: data and direction.
+    #[test]
+    fn a_word_write_sets_two_registers() {
+        let mut cartridge = with_rtc();
+        cartridge.store_rom(RomWindow::Ws0, 0xC8, 1u16, 0);
+        cartridge.store_rom(RomWindow::Ws0, 0xC4, 0x0005_0005u32, 0);
+        assert_eq!(cartridge.load_rom::<u32>(RomWindow::Ws0, 0xC4, 0), 0x0005_0005);
+    }
+
+    #[cfg(not(feature = "strict"))]
+    #[test]
+    fn byte_writes_are_ignored() {
+        let mut cartridge = with_rtc();
+        cartridge.store_rom(RomWindow::Ws0, 0xC8, 1u8, 0);
+        assert_eq!(cartridge.load_rom::<u16>(RomWindow::Ws0, 0xC8, 0), 0xABAB, "still write-only");
+    }
+
+    #[cfg(feature = "strict")]
+    #[test]
+    #[should_panic(expected = "byte write to the GPIO port")]
+    fn a_byte_write_is_a_strict_violation() {
+        with_rtc().store_rom(RomWindow::Ws0, 0xC8, 1u8, 0);
+    }
+
+    /// The game setting the clock is something new to save; reading it isn't.
+    #[test]
+    fn setting_the_clock_changes_the_save() {
+        const SCK: u16 = 1;
+        const SIO: u16 = 2;
+        const CS: u16 = 4;
+        let mut cartridge = with_rtc();
+        let mut port = |offset: u32, value: u16| cartridge.store_rom(RomWindow::Ws0, offset, value, 0);
+        port(0xC6, SCK | SIO | CS);
+        port(0xC4, SCK);
+        port(0xC4, SCK | CS);
+        for byte in [0x46u8, 0x00] {
+            // write the control register: 12-hour mode
+            for bit in 0..8 {
+                let sio = if byte >> bit & 1 != 0 { SIO } else { 0 };
+                port(0xC4, CS | sio);
+                port(0xC4, CS | SCK | sio);
+            }
+        }
+        port(0xC4, SCK);
+        assert!(cartridge.take_save_changed());
+        assert_eq!(cartridge.rtc_settings().map(|settings| settings.control), Some(0x00));
+    }
+}

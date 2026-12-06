@@ -1009,6 +1009,14 @@ mod save {
     }
 
     #[test]
+    fn rtc_settings_only_with_an_rtc() {
+        let start = crate::DateTime { year: 2024, month: 2, day: 29, hour: 13, minute: 45, second: 30 };
+        assert_eq!(Gba::new(rom(&[B_SELF])).rtc_settings(), None);
+        let gba = Gba::new(Cartridge::new(rom(&[B_SELF])).with_rtc(start, crate::RtcSettings::default()));
+        assert_eq!(gba.rtc_settings(), Some(crate::RtcSettings::default()));
+    }
+
+    #[test]
     fn the_snapshot_shows_the_detected_backup() {
         let mut image = rom(&[B_SELF]);
         image.extend(b"SRAM_V113\0\0\0");

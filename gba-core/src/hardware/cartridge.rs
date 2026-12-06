@@ -2,12 +2,17 @@
 
 pub(crate) mod eeprom;
 pub(crate) mod flash;
+mod gpio;
+mod rtc;
 
 use super::{KB, MB, load, store};
 use super::memory_map::RomWindow;
 use crate::state::{BackupState, ChipState};
 use eeprom::{AddressWidth, Eeprom};
 use flash::{Flash, FlashSize};
+use gpio::Gpio;
+use rtc::Rtc;
+pub use rtc::{DateTime, RtcSettings};
 #[cfg(test)]
 pub(super) use eeprom::BUSY_CYCLES;
 use crate::bits::{bits, lane, repeat_byte};
@@ -108,6 +113,8 @@ pub struct Cartridge {
     rom: Box<[u8]>,
     kind: BackupType,
     backup: Backup,
+    /// The GPIO port, with the RTC behind it, on carts that have one (the host says).
+    gpio: Option<Gpio>,
     /// The backup was written since the host last asked (`take_save_changed`).
     save_changed: bool,
 }
@@ -131,7 +138,7 @@ impl Cartridge {
     pub fn new(rom: Vec<u8>) -> Cartridge {
         assert!(rom.len() <= MAX_ROM_SIZE as usize, "ROM is {} bytes; at most {MAX_ROM_SIZE}", rom.len());
         let kind = BackupType::detect(&rom);
-        Cartridge { rom: rom.into_boxed_slice(), kind, backup: Backup::new(kind, &[]), save_changed: false }
+        Cartridge { rom: rom.into_boxed_slice(), kind, backup: Backup::new(kind, &[]), gpio: None, save_changed: false }
     }
 
     /// With an empty `kind` backup, whatever the ROM says. Give the save after.
@@ -144,6 +151,15 @@ impl Cartridge {
     /// With a save file's contents in the backup, padded or cut to its size.
     pub fn with_save(mut self, save: &[u8]) -> Cartridge {
         self.backup = Backup::new(self.kind, save);
+        self
+    }
+
+    /// With a real-time clock (behind a GPIO port): reading `start` at power-on, plus what a game
+    /// set on it last time (`Gba::rtc_settings`; `RtcSettings::default()` for a new clock). Nothing
+    /// in the ROM says a cart has one: the host knows (Boktai, Pokémon...). Panics if `start`
+    /// isn't a valid date and time from 2000 to 2099.
+    pub fn with_rtc(mut self, start: DateTime, settings: RtcSettings) -> Cartridge {
+        self.gpio = Some(Gpio::new(Rtc::new(start, settings)));
         self
     }
 
@@ -172,7 +188,12 @@ impl Cartridge {
         self.backup.contents()
     }
 
-    /// Whether the backup was written since the last call.
+    /// What a game has set on the RTC, to keep for next time, or `None` without one.
+    pub(super) fn rtc_settings(&self) -> Option<RtcSettings> {
+        self.gpio.as_ref().map(|gpio| gpio.rtc().settings())
+    }
+
+    /// Whether the backup (or the RTC's settings) changed since the last call.
     pub(super) fn take_save_changed(&mut self) -> bool {
         std::mem::take(&mut self.save_changed)
     }
@@ -185,6 +206,17 @@ impl Cartridge {
         if let Some(eeprom) = self.eeprom_at(window, offset) {
             return T::from_u32(eeprom.data_bit(now) as u32);
         }
+        if let Some(gpio) = &self.gpio
+            && (offset..offset + T::SIZE.bytes()).any(|byte| gpio.read_byte(byte).is_some())
+        {
+            let byte = |offset| gpio.read_byte(offset).unwrap_or_else(|| self.rom_value(offset));
+            return T::from_u32((offset..offset + T::SIZE.bytes()).rev().fold(0, |value, offset| value << 8 | u32::from(byte(offset))));
+        }
+        self.rom_value(offset)
+    }
+
+    /// The ROM at aligned `offset`, or past its end, the floating value.
+    fn rom_value<T: Width>(&self, offset: u32) -> T {
         if self.rom_holds::<T>(offset) {
             return load(&self.rom, offset);
         }
@@ -202,9 +234,23 @@ impl Cartridge {
         }
     }
 
-    /// A write at `offset` in `window`: EEPROM takes bit 0 as its next command bit. The ROM
-    /// can't be written.
+    /// A write at `offset` in `window`: the GPIO port's registers take it, or EEPROM takes bit
+    /// 0 as its next command bit. The ROM can't be written.
     pub(super) fn store_rom<T: Width>(&mut self, window: RomWindow, offset: u32, data: T, now: u64) {
+        if let Some(gpio) = &mut self.gpio
+            && Gpio::covers(offset)
+        {
+            let halves = match T::SIZE {
+                Size::Byte => return Gpio::write_byte(offset),
+                Size::Half => 1,
+                Size::Word => 2,
+            };
+            for half in 0..halves {
+                let value = (data.to_u32() >> (half * u16::BITS)) as u16;
+                self.save_changed |= gpio.write(offset + half * 2, value, now);
+            }
+            return;
+        }
         if let Some(eeprom) = self.eeprom_at_mut(window, offset) {
             eeprom.write_bit(data.to_u32() & 1 != 0, now);
         }

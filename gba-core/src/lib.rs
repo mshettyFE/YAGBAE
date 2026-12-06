@@ -30,7 +30,7 @@ pub mod trace;
 pub mod watch;
 
 pub use gba::{Gba, Stop};
-pub use hardware::cartridge::{BackupType, Cartridge};
+pub use hardware::cartridge::{BackupType, Cartridge, DateTime, RtcSettings};
 pub use hardware::ppu::Frame;
 #[cfg(test)]
 mod test_rng;

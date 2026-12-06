@@ -11,7 +11,7 @@ use crate::state::{BackupState, CpuState, InterruptState, KeypadState, Keys, Ppu
 use crate::profile::Profile;
 use crate::trace::{CpuStep, StepKind, TimelineCapacity, TimelineEntry};
 use crate::hardware::Hardware;
-use crate::hardware::cartridge::Cartridge;
+use crate::hardware::cartridge::{Cartridge, RtcSettings};
 use crate::hardware::ppu::Frame;
 use crate::watch::{Master, WatchHit, Watchpoint};
 
@@ -219,8 +219,14 @@ impl Gba {
         self.hardware.save()
     }
 
-    /// Whether the backup was written since the last call: when there's something new to
-    /// save. Pokes count.
+    /// What a game has set on the RTC, to store with the save file and hand back next time
+    /// (`Cartridge::with_rtc`). `None` without an RTC.
+    pub fn rtc_settings(&self) -> Option<RtcSettings> {
+        self.hardware.rtc_settings()
+    }
+
+    /// Whether the backup was written, or a game set the RTC, since the last call: when there's
+    /// something new to save. Pokes count.
     pub fn save_changed(&mut self) -> bool {
         self.hardware.take_save_changed()
     }

@@ -24,3 +24,21 @@ pub(super) fn eeprom_invalid_command(bits: usize) {
 pub(super) fn flash_unexpected_write(offset: u32, value: u8) {
     strict_violation!("Flash write of {value:#04x} at {offset:#06x} that no command expects (unknown on hardware)");
 }
+
+/// A byte write to the GPIO port. GBATEK: "STRB opcodes are ignored", but asks "only in DS
+/// mode?". Ignored.
+pub(super) fn gpio_byte_write(offset: u32) {
+    strict_violation!("byte write to the GPIO port at ROM offset {offset:#x} (unknown on hardware)");
+}
+
+/// An RTC command byte without the fixed `0110` prefix. GBATEK doesn't say what the chip does;
+/// it ignores the rest of the transfer.
+pub(super) fn rtc_invalid_command(command: u8) {
+    strict_violation!("RTC command byte {command:#04x} without the 0110 prefix (unknown on hardware)");
+}
+
+/// A date or time written to the RTC that isn't one (a digit past 9, the 31st of April, an hour
+/// past 11 in 12-hour mode...). GBATEK doesn't say; ignored.
+pub(super) fn rtc_invalid_value(register: u8, data: &[u8]) {
+    strict_violation!("RTC register {register} written with {data:02x?}, not a valid date or time (unknown on hardware)");
+}

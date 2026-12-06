@@ -162,7 +162,12 @@ impl Hardware {
         self.cartridge.save()
     }
 
-    /// Whether the backup was written since the last call.
+    /// What a game has set on the RTC (see `Cartridge::rtc_settings`).
+    pub fn rtc_settings(&self) -> Option<cartridge::RtcSettings> {
+        self.cartridge.rtc_settings()
+    }
+
+    /// Whether the backup (or the RTC's settings) changed since the last call.
     pub fn take_save_changed(&mut self) -> bool {
         self.cartridge.take_save_changed()
     }
