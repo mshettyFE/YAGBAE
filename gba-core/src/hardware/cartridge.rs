@@ -9,6 +9,7 @@ use super::{KB, MB, load, store};
 use super::memory_map::RomWindow;
 use crate::state::{BackupState, ChipState};
 use crate::trace::BackupCommand;
+use serde::{Deserialize, Serialize};
 use eeprom::{AddressWidth, Eeprom};
 use flash::{Flash, FlashSize};
 use gpio::Gpio;
@@ -32,8 +33,10 @@ const NO_BACKUP: u8 = 0xFF;
 const EEPROM_START_SMALL_ROM: u32 = 16 * MB;
 const EEPROM_START_LARGE_ROM: u32 = 32 * MB - 256;
 
-/// The backup chip a cartridge has.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+/// The backup chip a cartridge has. Serialized in lowercase: `"none"`, `"sram"`, `"flash64k"`,
+/// `"flash128k"`, `"eeprom512"`, `"eeprom8k"`, `"eeprom"`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
 pub enum BackupType {
     None,
     /// 32 KB.

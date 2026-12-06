@@ -82,9 +82,9 @@ the register by name.
   output is a terminal.
 - **`diff` after a step** is the everyday view: only the registers and device fields that
   changed, as `name: old -> new`.
-- **Machine-readable output** (`--json`) for tools and agents. The core stays dependency-free:
-  the JSON is built in the debug crate (or by a `serde` feature on the core's state types,
-  off by default).
+- **Machine-readable output** (`--json`) for tools and agents: the core depends on `serde`
+  (its one dependency), so its state types can derive `Serialize`; the debug crate picks the
+  format (JSON).
 - **Errors are text too**, on a line of their own, and batch mode exits non-zero on one, so a
   script fails loudly.
 

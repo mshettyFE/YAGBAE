@@ -33,16 +33,24 @@ panel.
 
 ## The configuration file
 
-Every setting in one TOML file (`config.rs`; `--write-config` writes one with every default,
-explained):
+Every setting in one TOML file (`config.rs`):
+
+- **The defaults are code**: `Config::default()`, nowhere else. Serialized (serde), they're
+  the table a file is merged onto and the file `--write-config` writes. So the generated file
+  has no comments (the types' doc comments are the documentation), and settings that are
+  `None` by default (`system.bios`, `saves.directory`) aren't in it: TOML has no null.
+- **At run time, a nested table**: the defaults, with the file's tables merged in key by key
+  (the file wins). `Config` is that table checked and typed (`Config::from_table`); something
+  changing a setting at run time edits the table and checks it again.
 
 - **Where**: `--config <file>`, else `$XDG_CONFIG_HOME/gba-redux/config.toml`, else
   `~/.config/gba-redux/config.toml`. None there: the defaults, and start-up says where it
   looked. A file named with `--config` must exist.
 - **Settings only**: what the emulator produces (saves, later the RTC's settings and save
   states) lives beside the ROM, not in a hand-edited file.
-- **Strict**: an unknown key, or a value that isn't one, is an error naming it and its line.
-  Every key optional.
+- **Strict**: an unknown key, or a value that isn't one, is an error naming its key path
+  (`in video.pacing`); a syntax error gives the line. Every key optional (the defaults fill
+  in).
 - **Only what's acted on**: a key appears with the feature that uses it, so the file never
   accepts a setting that does nothing.
 - **Per game**, `[games.<code>]`, keyed by the header's four-character game code (offset

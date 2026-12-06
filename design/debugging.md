@@ -378,8 +378,9 @@ state (breakpoints, timeline). A clone is an independent copy of the whole machi
   purpose, which `strict` rejects.)
 - **Independence test**: poking, breakpointing and running the clone leaves the original
   exactly as it was.
-- **Not yet**: serialization (save states to disk). Needs a format decision (`serde`, or a
-  hand-written one) and has no user yet. In-memory snapshots for rewind need only `Clone`.
+- **Not yet**: serialization (save states to disk). The core depends on `serde`, so it's
+  deriving `Serialize` / `Deserialize` across the machine plus a format choice; no user yet.
+  In-memory snapshots for rewind need only `Clone`.
 
 ## 7. Disassembler
 

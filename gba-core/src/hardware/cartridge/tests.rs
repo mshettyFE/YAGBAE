@@ -327,3 +327,26 @@ mod rtc {
         assert_eq!(cartridge.rtc_settings().map(|settings| settings.control), Some(0x00));
     }
 }
+
+/// Each backup type by its lowercase name.
+#[test]
+fn backup_types_by_name() {
+    use serde::Deserialize;
+    use serde::de::IntoDeserializer;
+    use serde::de::value::{Error, StrDeserializer};
+    let names = [
+        ("none", BackupType::None),
+        ("sram", BackupType::Sram),
+        ("flash64k", BackupType::Flash64K),
+        ("flash128k", BackupType::Flash128K),
+        ("eeprom512", BackupType::Eeprom512),
+        ("eeprom8k", BackupType::Eeprom8K),
+        ("eeprom", BackupType::Eeprom),
+    ];
+    for (name, kind) in names {
+        let named: StrDeserializer<Error> = name.into_deserializer();
+        assert_eq!(BackupType::deserialize(named), Ok(kind), "{name}");
+    }
+    let unknown: StrDeserializer<Error> = "flash".into_deserializer();
+    assert!(BackupType::deserialize(unknown).is_err());
+}
