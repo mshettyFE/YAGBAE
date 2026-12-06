@@ -154,9 +154,9 @@ fn dma_steps_print_channel_size_and_addresses() {
 /// Input changes print the keys held from then on, in bit order, or "nothing".
 #[test]
 fn input_changes_print_the_keys_held() {
-    use crate::state::Key;
+    use crate::state::Button;
     let entry = |held: Keys| TimelineEntry { seq: 0, time: 64, kind: TimelineKind::Input(held) }.to_string();
-    assert_eq!(entry([Key::Start, Key::A].into_iter().collect()), "          64  input held A Start");
+    assert_eq!(entry([Button::Start, Button::A].into_iter().collect()), "          64  input held A Start");
     assert_eq!(entry(Keys::default()), "          64  input held nothing");
 }
 

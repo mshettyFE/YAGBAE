@@ -100,7 +100,7 @@ impl<E: Member> BitSet<E> {
     }
 }
 
-/// The set of the members given, e.g. `[Key::A, Key::Start].into_iter().collect()`.
+/// The set of the members given, e.g. `[Button::A, Button::Start].into_iter().collect()`.
 impl<E: Member> FromIterator<E> for BitSet<E> {
     fn from_iter<I: IntoIterator<Item = E>>(members: I) -> BitSet<E> {
         let mut set = BitSet::default();

@@ -37,7 +37,7 @@ Not in GBATEK, so *verify*:
 `hardware/keypad.rs`, owner of `0x130` and `0x132` (`Owner::Keypad`):
 
 ```rust
-pub enum Key { A, B, Select, Start, Right, Left, Up, Down, R, L }   // discriminant = bit
+pub enum Button { A, B, Select, Start, Right, Left, Up, Down, R, L }   // discriminant = bit
 pub struct Keys(u16);                                                 // a set of keys, bit n = key n
 
 pub(crate) struct Keypad {
@@ -67,7 +67,7 @@ impl Keypad {
   option) belongs to the frontend, not the core.
 - **The set type**: `interrupts.md` planned a generic `BitSet<E>` "when a second set-shaped
   register (the keypad) arrives". The options:
-  1. a generic `BitSet<E>` (hand-written, `E` = `Interrupt` or `Key`), with `InterruptSet`
+  1. a generic `BitSet<E>` (hand-written, `E` = `Interrupt` or `Button`), with `InterruptSet`
      becoming `BitSet<Interrupt>`. One implementation; keeps raw bits (IE's 14–15) as now.
   2. the `enumset` crate. Less code, but it's a dependency in a core that has none, and it
      doesn't keep bits outside the enum (IE's 14–15).
@@ -75,7 +75,7 @@ impl Keypad {
 
   **Chosen: 1.** `bitset.rs`: `BitSet<E: Member>` over a `u16`, `Member` giving `ALL` (in bit
   order) and `position`; `InterruptSet` is now `BitSet<Interrupt>`, behaviour unchanged. `Keys`
-  will be `BitSet<Key>`.
+  will be `BitSet<Button>`.
 
 ## The host side
 
@@ -83,9 +83,9 @@ impl Keypad {
   per frame, before `run_frame`). Takes effect at the current time, which is a sync point, so a
   resulting IRQ is seen by the next step. Deterministic: the same inputs at the same cycle counts
   replay exactly (for movies / rewind later).
-- `Keys` is public (in `state`, with `Key`), with `Keys::from_keys(&[Key])` or similar for
+- `Keys` is public (in `state`, with `Button`), with `Keys::from_keys(&[Button])` or similar for
   building sets.
-- The frontend has no window yet; mapping host keys to `Key` comes with it.
+- The frontend has no window yet; mapping host keys to `Button` comes with it.
 
 ## Stop, properly
 
@@ -135,8 +135,8 @@ With a keypad IRQ, Stop can stop being "Halt":
 
 1. The set type (if option 1: `BitSet<E>`, `InterruptSet` moved onto it, no behaviour change).
    **Done.**
-2. `Keypad`, registers and dispatch, `Key` / `Keys`, `Gba::set_keys`; register tests.
-   **Done.** `Key` and `Keys` (`BitSet<Key>`) are public, re-exported from `state`.
+2. `Keypad`, registers and dispatch, `Button` / `Keys`, `Gba::set_keys`; register tests.
+   **Done.** `Button` and `Keys` (`BitSet<Button>`) are public, re-exported from `state`.
 3. The IRQ: condition, checking on changes; tests; halted-program wake test. **Done.**
    `Keypad::condition` and `change` (false to true requests); `write` and `set_pressed` take
    `&mut Interrupts`.

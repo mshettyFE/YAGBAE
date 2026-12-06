@@ -15,9 +15,9 @@ fn read16(hw: &mut Hardware, addr: u32) -> u16 {
 /// Each key at its GBATEK bit: A, B, Select, Start, Right, Left, Up, Down, R, L.
 #[test]
 fn each_key_has_its_bit() {
-    let positions: Vec<u32> = Key::ALL.iter().map(|key| key.position()).collect();
+    let positions: Vec<u32> = Button::ALL.iter().map(|key| key.position()).collect();
     assert_eq!(positions, (0..10).collect::<Vec<u32>>());
-    assert_eq!((Key::Start as u16, Key::L as u16), (3, 9));
+    assert_eq!((Button::Start as u16, Button::L as u16), (3, 9));
 }
 
 /// Nothing held at power-on: every key reads 1 (released); bits 10–15 read 0.
@@ -30,7 +30,7 @@ fn keyinput_reads_all_released_at_power_on() {
 #[test]
 fn held_keys_read_0() {
     let mut hw = Hardware::default();
-    hw.set_keys([Key::A, Key::Start, Key::L].into_iter().collect());
+    hw.set_keys([Button::A, Button::Start, Button::L].into_iter().collect());
     assert_eq!(read16(&mut hw, KEYINPUT_ADDR), 0x03FF & !(1 << 0 | 1 << 3 | 1 << 9));
     hw.set_keys(Keys::default());
     assert_eq!(read16(&mut hw, KEYINPUT_ADDR), 0x03FF, "released again");
@@ -62,7 +62,7 @@ mod interrupt {
     const IRQ_ENABLE: u16 = 1 << 14;
     const AND: u16 = 1 << 15;
 
-    fn keys(keys: &[Key]) -> Keys {
+    fn keys(keys: &[Button]) -> Keys {
         keys.iter().copied().collect()
     }
 
@@ -85,28 +85,28 @@ mod interrupt {
     /// OR: any watched key requests it; an unwatched one doesn't.
     #[test]
     fn or_requests_on_any_watched_key() {
-        let mut hw = watching(IRQ_ENABLE | 1 << Key::A as u16 | 1 << Key::B as u16);
-        hw.set_keys(keys(&[Key::Start]));
+        let mut hw = watching(IRQ_ENABLE | 1 << Button::A as u16 | 1 << Button::B as u16);
+        hw.set_keys(keys(&[Button::Start]));
         assert!(!requested(&mut hw), "Start isn't watched");
-        hw.set_keys(keys(&[Key::Start, Key::B]));
+        hw.set_keys(keys(&[Button::Start, Button::B]));
         assert!(requested(&mut hw), "B is");
     }
 
     /// AND: only once every watched key is held.
     #[test]
     fn and_requests_only_with_all_watched_keys() {
-        let mut hw = watching(IRQ_ENABLE | AND | 1 << Key::A as u16 | 1 << Key::B as u16);
-        hw.set_keys(keys(&[Key::A, Key::Start]));
+        let mut hw = watching(IRQ_ENABLE | AND | 1 << Button::A as u16 | 1 << Button::B as u16);
+        hw.set_keys(keys(&[Button::A, Button::Start]));
         assert!(!requested(&mut hw), "B missing");
-        hw.set_keys(keys(&[Key::A, Key::B]));
+        hw.set_keys(keys(&[Button::A, Button::B]));
         assert!(requested(&mut hw));
     }
 
     /// With the IRQ enable bit off, nothing is requested.
     #[test]
     fn disabled_never_requests() {
-        let mut hw = watching(1 << Key::A as u16);
-        hw.set_keys(keys(&[Key::A]));
+        let mut hw = watching(1 << Button::A as u16);
+        hw.set_keys(keys(&[Button::A]));
         assert!(!requested(&mut hw));
     }
 
@@ -116,7 +116,7 @@ mod interrupt {
     fn watching_no_keys_never_requests() {
         for condition in [0, AND] {
             let mut hw = Hardware::default();
-            hw.set_keys(keys(&[Key::A]));
+            hw.set_keys(keys(&[Button::A]));
             hw.write16(KEYCNT_ADDR, IRQ_ENABLE | condition, Access::NonSeq);
             hw.set_keys(Keys::default());
             assert!(!requested(&mut hw), "{condition:#x}");
@@ -127,14 +127,14 @@ mod interrupt {
     /// acknowledged; releasing and pressing again does.
     #[test]
     fn holding_requests_once() {
-        let mut hw = watching(IRQ_ENABLE | 1 << Key::A as u16);
-        hw.set_keys(keys(&[Key::A]));
+        let mut hw = watching(IRQ_ENABLE | 1 << Button::A as u16);
+        hw.set_keys(keys(&[Button::A]));
         acknowledge(&mut hw);
-        hw.set_keys(keys(&[Key::A]));
-        hw.set_keys(keys(&[Key::A, Key::B]));
+        hw.set_keys(keys(&[Button::A]));
+        hw.set_keys(keys(&[Button::A, Button::B]));
         assert!(!requested(&mut hw), "still held: no new request");
         hw.set_keys(Keys::default());
-        hw.set_keys(keys(&[Key::A]));
+        hw.set_keys(keys(&[Button::A]));
         assert!(requested(&mut hw), "pressed again");
     }
 
@@ -143,9 +143,9 @@ mod interrupt {
     #[test]
     fn a_keycnt_write_with_the_keys_held_requests() {
         let mut hw = Hardware::default();
-        hw.set_keys(keys(&[Key::L]));
+        hw.set_keys(keys(&[Button::L]));
         assert!(!requested(&mut hw), "not enabled yet");
-        let control = IRQ_ENABLE | 1 << Key::L as u16;
+        let control = IRQ_ENABLE | 1 << Button::L as u16;
         hw.write16(KEYCNT_ADDR, control, Access::NonSeq);
         assert!(requested(&mut hw), "enabled with L held");
         acknowledge(&mut hw);
@@ -159,15 +159,15 @@ mod interrupt {
 /// the other's bit.
 #[test]
 fn the_snapshot_decodes_keycnt() {
-    const WATCH_A_B: u16 = 1 << Key::A as u16 | 1 << Key::B as u16;
+    const WATCH_A_B: u16 = 1 << Button::A as u16 | 1 << Button::B as u16;
     let mut hw = Hardware::default();
     hw.write16(KEYCNT_ADDR, 1 << 14 | WATCH_A_B, Access::NonSeq); // IRQ, OR
-    hw.set_keys([Key::A].into_iter().collect());
+    hw.set_keys([Button::A].into_iter().collect());
     assert_eq!(hw.keypad_state(), KeypadState {
-        held: [Key::A].into_iter().collect(),
+        held: [Button::A].into_iter().collect(),
         keyinput: 0x03FF & !1,
         control: 0x4003,
-        watched: [Key::A, Key::B].into_iter().collect(),
+        watched: [Button::A, Button::B].into_iter().collect(),
         irq: true,
         all_watched: false,
         condition: true,

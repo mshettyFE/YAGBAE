@@ -790,7 +790,7 @@ mod halt {
 /// key wakes a halted program.
 mod keypad {
     use super::*;
-    use crate::state::{Key, Keys};
+    use crate::state::{Button, Keys};
     use super::halt::halted;
     use crate::hardware::Timing;
 
@@ -802,7 +802,7 @@ mod keypad {
     #[test]
     fn a_program_reads_the_keys_the_host_set() {
         let mut gba = Gba::new(rom(&[MOV_R0_IO, ADD_R0_KEYINPUT, LDRH_R1_R0, B_SELF]));
-        gba.set_keys([Key::Up, Key::B].into_iter().collect::<Keys>());
+        gba.set_keys([Button::Up, Button::B].into_iter().collect::<Keys>());
         gba.run(3);
         assert_eq!(gba.cpu_state().registers[1], 0x03FF & !(1 << 6 | 1 << 1));
     }
@@ -814,7 +814,7 @@ mod keypad {
         use crate::trace::{TimelineCapacity, TimelineKind};
         let mut gba = Gba::new(rom(&[B_SELF]));
         gba.enable_timeline(TimelineCapacity::all(10_000));
-        let a: Keys = [Key::A].into_iter().collect();
+        let a: Keys = [Button::A].into_iter().collect();
         gba.set_keys(a);
         let pressed_at = gba.cycles();
         gba.run(10);
@@ -837,11 +837,11 @@ mod keypad {
     fn a_watched_key_wakes_a_halted_program() {
         let mut gba = halted(Timing::Scheduling);
         gba.poke16(0x0400_0200, 1 << 12); // IE: keypad
-        gba.poke16(0x0400_0132, 1 << 14 | 1 << Key::Start as u16); // KEYCNT: IRQ, OR, Start
-        gba.set_keys([Key::A].into_iter().collect::<Keys>());
+        gba.poke16(0x0400_0132, 1 << 14 | 1 << Button::Start as u16); // KEYCNT: IRQ, OR, Start
+        gba.set_keys([Button::A].into_iter().collect::<Keys>());
         gba.run_frame();
         assert!(gba.halted(), "A isn't watched");
-        gba.set_keys([Key::A, Key::Start].into_iter().collect::<Keys>());
+        gba.set_keys([Button::A, Button::Start].into_iter().collect::<Keys>());
         assert!(!gba.halted(), "Start is");
         gba.run(1);
         assert_eq!(gba.cpu_state().registers[2], 1, "the instruction after the write ran");
@@ -852,7 +852,7 @@ mod keypad {
 /// The program: `HALTCNT = 0x80`, then count in r2.
 mod stop {
     use super::*;
-    use crate::state::{Key, Keys, Mode};
+    use crate::state::{Button, Keys, Mode};
 
     const MOV_R0_IO: u32 = 0xE3A0_0301; // mov r0, #0x04000000
     const ADD_R0_SYSTEM_CONTROL: u32 = 0xE280_0C03; // add r0, r0, #0x300
@@ -870,13 +870,13 @@ mod stop {
         let mut gba = Gba::new(rom(&[MOV_R0_IO, ADD_R0_SYSTEM_CONTROL, MOV_R1_STOP, STRB_R1_HALTCNT, ADD_R2_R2_1, B_SELF]));
         gba.poke16(IE, 1 << 12);
         gba.poke16(IME, master as u16);
-        gba.poke16(KEYCNT, 1 << 14 | 1 << Key::Start as u16);
+        gba.poke16(KEYCNT, 1 << 14 | 1 << Button::Start as u16);
         gba.poke16(TIMER0 + 2, 1 << 7); // start, F/1
         assert_eq!(gba.run(100), Stop::Stopped, "returned as the strb stopped it");
         gba
     }
 
-    fn keys(keys: &[Key]) -> Keys {
+    fn keys(keys: &[Button]) -> Keys {
         keys.iter().copied().collect()
     }
 
@@ -898,9 +898,9 @@ mod stop {
     #[test]
     fn a_watched_key_wakes_it() {
         let mut gba = stopped(false);
-        gba.set_keys(keys(&[Key::A]));
+        gba.set_keys(keys(&[Button::A]));
         assert_eq!(gba.run(100), Stop::Stopped, "A isn't watched");
-        gba.set_keys(keys(&[Key::A, Key::Start]));
+        gba.set_keys(keys(&[Button::A, Button::Start]));
         assert!(!gba.stopped());
         assert_eq!(gba.run(1), Stop::StepLimit);
         assert_eq!(gba.cpu_state().registers[2], 1, "the instruction after the write");
@@ -911,7 +911,7 @@ mod stop {
     #[test]
     fn waking_takes_the_irq_when_enabled() {
         let mut gba = stopped(true);
-        gba.set_keys(keys(&[Key::Start]));
+        gba.set_keys(keys(&[Button::Start]));
         gba.run(1);
         assert_eq!(gba.cpu_state().cpsr.mode, Mode::Irq);
         assert_eq!(gba.cpu_state().registers[2], 0, "the IRQ came first");
@@ -922,7 +922,7 @@ mod stop {
     fn time_runs_again_after_waking() {
         let mut gba = stopped(false);
         let (cycles, timer) = (gba.cycles(), gba.peek16(TIMER0));
-        gba.set_keys(keys(&[Key::Start]));
+        gba.set_keys(keys(&[Button::Start]));
         gba.run_frame();
         assert!(gba.cycles() > cycles);
         assert_ne!(gba.peek16(TIMER0), timer);

@@ -21,7 +21,8 @@ panel.
   call the BIOS, so running without one isn't offered. Start-up says which BIOS is in use.
 - **The picture**: BGR555 widened to 8 bits a channel (`c << 3 | c >> 2`: 0 stays 0, 31 becomes
   255), integer scaling in physical pixels, nearest-neighbour, centred on black.
-- **Keys**: egui's key names. Left+Right and Up+Down together count as neither, unless
+- **Keys**: egui's `Key` variant names (`"X"`, `"ArrowUp"`, `"Num0"`), exact and
+  case-sensitive. Left+Right and Up+Down together count as neither, unless
   `allow_opposite_directions` (a real pad can't press both, and some games misbehave).
 - **Saves**: `<rom name>.sav` beside the ROM (or in `saves.directory`), loaded at start
   (`Cartridge::with_save`). Written once unchanged for `write_after_ms` (default a second, so a
@@ -48,6 +49,14 @@ Every setting in one TOML file (`config.rs`):
   looked. A file named with `--config` must exist.
 - **Settings only**: what the emulator produces (saves, later the RTC's settings and save
   states) lives beside the ROM, not in a hand-edited file.
+- **Key bindings in their own file**, `keys.toml` beside `config.toml` (`keys.rs`): the
+  application rewrites it when keys are rebound, so `config.toml` is only ever edited by hand.
+  The same scheme: defaults from `Bindings::default()`, the file merged on, checked strictly.
+  It holds how host keys become GBA buttons and the emulator's own keys:
+  `allow_opposite_directions` at the top, `[buttons]` (a host key per GBA button), and
+  `[hotkeys]` (fast-forward, pause, ...), empty until each hotkey's feature is built. Missing:
+  the defaults. `--write-config` writes both files, and refuses if either exists. `[input]` in
+  `config.toml` is an error.
 - **Strict**: an unknown key, or a value that isn't one, is an error naming its key path
   (`in video.pacing`); a syntax error gives the line. Every key optional (the defaults fill
   in).
@@ -61,7 +70,9 @@ Every setting in one TOML file (`config.rs`):
 
 - `main.rs`: the command line, loading the ROM, BIOS, configuration and save, building the
   `Gba`, opening the window.
-- `config.rs`: the file's structure, parsing and checking, the default file.
+- `config.rs`: the file's structure, parsing and checking, the default file; the layering
+  (defaults as a table, a file merged on, typed strictly), shared with `keys.rs`.
+- `keys.rs`: the key bindings and their file.
 - `session.rs`: the logic as plain, tested functions: colours, keys, pacing, when to write a
   save, game codes, file paths, the atomic write.
 - `app.rs`: the thin eframe layer (untested): per update, keys in, frames run, the picture
@@ -75,7 +86,7 @@ Every setting in one TOML file (`config.rs`):
    time crate in the frontend); `RtcSettings` kept in `<rom name>.rtc` beside the save.
 3. **Hotkeys**: pause, frame advance, fast-forward, screenshot (PNG, shared with the debugger's
    `dump screen`); an FPS display.
-4. **Gamepads** (`gilrs`), and LCD colour correction.
+4. **LCD colour correction.**
 5. **Sound**, with the APU (`cpal`), and pacing by the audio buffer.
 6. **The debugger's console panel** (`debugger.md`).
 7. **The browser** (WASM): files as bytes, audio after a user gesture.
@@ -86,3 +97,5 @@ Every setting in one TOML file (`config.rs`):
   that isn't emulated.
 - Config locations on macOS and Windows (only Linux's for now).
 - A per-game key by ROM hash, for hacks and revisions sharing a game code.
+- Physical gamepads (`gilrs`): not planned for now. If they come, `keys.toml` gets a table
+  per device (`[keyboard]`, `[gamepad]`), the application reading the flat form once.

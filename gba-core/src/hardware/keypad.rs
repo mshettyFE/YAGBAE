@@ -19,7 +19,7 @@ pub const KEYCNT: u32 = 0x132;
 
 /// A button. The discriminant is its bit in `KEYINPUT` and `KEYCNT`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Key {
+pub enum Button {
     A = 0,
     B = 1,
     Select = 2,
@@ -32,24 +32,24 @@ pub enum Key {
     L = 9,
 }
 
-impl Key {
+impl Button {
     /// Every button, in bit order.
-    pub const ALL: [Key; 10] = [Key::A, Key::B, Key::Select, Key::Start, Key::Right, Key::Left, Key::Up, Key::Down, Key::R, Key::L];
+    pub const ALL: [Button; 10] = [Button::A, Button::B, Button::Select, Button::Start, Button::Right, Button::Left, Button::Up, Button::Down, Button::R, Button::L];
 }
 
-impl Member for Key {
-    const ALL: &'static [Key] = &Key::ALL;
+impl Member for Button {
+    const ALL: &'static [Button] = &Button::ALL;
     fn position(self) -> u32 {
         self as u32
     }
 }
 
-/// A set of buttons, in `KEYINPUT` / `KEYCNT`'s layout: bit n = `Key::ALL[n]`. What the host
+/// A set of buttons, in `KEYINPUT` / `KEYCNT`'s layout: bit n = `Button::ALL[n]`. What the host
 /// says is held down (`Gba::set_keys`), and what `KEYCNT` watches.
-pub type Keys = BitSet<Key>;
+pub type Keys = BitSet<Button>;
 
 /// The bits that are keys, 0–9, in either register.
-const KEYS: Field<u16> = Field::new(0, Key::ALL.len() as u32);
+const KEYS: Field<u16> = Field::new(0, Button::ALL.len() as u32);
 
 /// `KEYCNT`'s other fields.
 const IRQ_ENABLE: Field<u16> = Field::bit(14);
