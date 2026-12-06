@@ -21,8 +21,9 @@ use crate::bus::{Size, Width};
 const MAX_ROM_SIZE: u32 = 32 * MB;
 /// "SRAM 32 Kbytes (256Kbit)". The 64 KB area sees it twice (*verify*).
 const SRAM_SIZE: usize = 32 * KB as usize;
-/// What a new SRAM, and the padding of a short save file, holds. *Verify*.
-const SRAM_FRESH: u8 = 0;
+/// What a new SRAM, and the padding of a short save file, holds: jsmolka's `save/sram.asm`
+/// expects "uninitialized memory" to read `FF`.
+const SRAM_FRESH: u8 = 0xFF;
 /// What the backup area reads with no chip to answer. *Verify*.
 const NO_BACKUP: u8 = 0xFF;
 /// Where EEPROM starts in the third ROM window (`0x0C00_0000`): its upper half

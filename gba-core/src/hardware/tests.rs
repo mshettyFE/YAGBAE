@@ -132,7 +132,7 @@ fn a_wide_write_to_save_memory_stores_the_addressed_lane() {
     let mut hw = with_sram();
     hw.write32(0x0E00_0002, 0x4433_2211, NonSeq);
     assert_eq!(hw.read8(0x0E00_0002, NonSeq).value, 0x33, "lane 2 of the word");
-    assert_eq!(hw.read8(0x0E00_0000, NonSeq).value, 0x00, "nothing else written");
+    assert_eq!(hw.read8(0x0E00_0000, NonSeq).value, 0xFF, "nothing else written: still new");
 }
 
 /// Flash through the bus, as games use it (byte accesses, through the 64 KB mirror too): its ID,

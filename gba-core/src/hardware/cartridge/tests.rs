@@ -56,9 +56,10 @@ mod detection {
 mod sram {
     use super::*;
 
+    /// New SRAM reads `FF` (jsmolka's `save/sram.asm`, "uninitialized memory").
     #[test]
-    fn is_32_kb_and_starts_cleared() {
-        assert_eq!(sram().save(), Some(&[0; 32 * 1024][..]));
+    fn is_32_kb_and_starts_ff() {
+        assert_eq!(sram().save(), Some(&[0xFF; 32 * 1024][..]));
     }
 
     #[test]
@@ -75,7 +76,7 @@ mod sram {
         let cartridge = sram().with_save(&[1, 2, 3]);
         assert_eq!(cartridge.load_backup::<u8>(1), 2);
         let save = cartridge.save().unwrap();
-        assert_eq!((save.len(), &save[..4]), (32 * 1024, &[1, 2, 3, 0][..]));
+        assert_eq!((save.len(), &save[..4]), (32 * 1024, &[1, 2, 3, 0xFF][..]));
     }
 
     #[test]
