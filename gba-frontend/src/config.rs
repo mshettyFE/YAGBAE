@@ -1,0 +1,192 @@
+//! The configuration file: Global settings only: what the emulator
+//! produces as it runs (save files, the RTC's settings) lives beside the ROM, not here.
+
+
+use std::path::{Path, PathBuf};
+
+use serde::{Deserialize, Serialize};
+use toml::{Table, Value};
+
+use eframe::egui;
+use gba_core::state::Button;
+
+use crate::keys::{ButtonKeys, Hotkeys, KeyTaken, KeyUse};
+
+/// The largest integer scale accepted.
+const MAX_SCALE: u32 = 16;
+
+#[derive(Clone, Debug, Default, Deserialize, Serialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct Config {
+    pub system: System,
+    pub video: Video,
+    pub input: Input,
+    pub saves: Saves,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct System {
+    /// The BIOS image to use. `None`: the built-in Cult-of-GBA BIOS.
+    pub bios: Option<PathBuf>,
+    /// Start at the game, as the BIOS leaves things after its start-up screen; false shows the
+    /// screen.
+    pub skip_boot: bool,
+}
+
+impl Default for System {
+    fn default() -> System {
+        System { bios: None, skip_boot: true }
+    }
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct Video {
+    /// Integer scaling of the 240 × 160 picture; 0: the largest that fits the window.
+    pub scale: u32,
+    pub pacing: Pacing,
+}
+
+impl Default for Video {
+    fn default() -> Video {
+        Video { scale: 0, pacing: Pacing::Timer }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+pub enum Pacing {
+    /// The GBA's own rate, by the clock: 59.73 frames a second.
+    Timer,
+    /// A frame per display refresh: smoother, but slightly fast on a 60 Hz display, and wrong on
+    /// faster ones.
+    Vsync,
+}
+
+/// How host input reaches the emulator: the GBA buttons' keys and the emulator's own.
+#[derive(Clone, Debug, Default, Deserialize, Serialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct Input {
+    /// Let Left+Right or Up+Down be held at once, which a real pad can't do.
+    pub allow_opposite_directions: bool,
+    pub buttons: ButtonKeys,
+    pub hotkeys: Hotkeys,
+}
+
+impl Input {
+    /// Whether the bindings are consistent: no key drives two buttons, and none is both a
+    /// button's and a hotkey's (pressing it would do both). In the application, `rebind_button`
+    /// refuses a taken key; this catches a file that has one.
+    pub fn check(&self) -> Result<(), String> {
+        let buttons = self.buttons.bindings();
+        for (at, &(key, button)) in buttons.iter().enumerate() {
+            if let Some(&(_, earlier)) = buttons[..at].iter().find(|&&(bound, _)| bound == key) {
+                return Err(format!("input.buttons: {key:?} is both {earlier:?}'s and {button:?}'s"));
+            }
+        }
+        for (key, hotkey) in self.hotkeys.bindings() {
+            if let Some(&(_, button)) = buttons.iter().find(|&&(bound, _)| bound == key) {
+                return Err(format!("input.hotkeys.{hotkey}: {key:?} is already {button:?}'s"));
+            }
+        }
+        Ok(())
+    }
+
+    /// Bind `button` to `key`, unless the key has another use (another button, or a hotkey):
+    /// then `Err` saying which, and nothing changes. `button`'s own key is fine (no change).
+    #[cfg_attr(not(test), expect(dead_code, reason = "no rebinding screen yet"))]
+    pub fn rebind_button(&mut self, button: Button, key: egui::Key) -> Result<(), KeyTaken> {
+        match self.use_of(key) {
+            Some(by) if by != KeyUse::Button(button) => Err(KeyTaken { key, by }),
+            _ => {
+                self.buttons.set(button, key);
+                Ok(())
+            }
+        }
+    }
+
+    /// What `key` is bound to, if anything.
+    fn use_of(&self, key: egui::Key) -> Option<KeyUse> {
+        let button = self.buttons.bindings().into_iter().find(|&(bound, _)| bound == key).map(|(_, button)| KeyUse::Button(button));
+        let hotkey = || self.hotkeys.bindings().into_iter().find(|&(bound, _)| bound == key).map(|(_, hotkey)| KeyUse::Hotkey(hotkey));
+        button.or_else(hotkey)
+    }
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct Saves {
+    /// Where save files go. `None`: beside the ROM, as `<rom name>.sav`.
+    pub directory: Option<PathBuf>,
+    /// How long a save must be left unchanged before it's written. 
+    pub write_after_ms: u64,
+}
+
+impl Default for Saves {
+    fn default() -> Saves {
+        Saves { directory: None, write_after_ms: 1000 }
+    }
+}
+
+impl Config {
+    /// The defaults as a table: what a file is merged onto.
+    pub fn defaults() -> Table {
+        match Value::try_from(Config::default()) {
+            Ok(Value::Table(table)) => table,
+            other => unreachable!("the defaults serialize to a table, not {other:?}"),
+        }
+    }
+
+    /// The defaults as a file (what `--write-config` writes). Settings that are `None` by
+    /// default (`system.bios`, `saves.directory`) aren't in it: TOML has no null.
+    pub fn default_file() -> String {
+        Config::default().file()
+    }
+
+    /// This configuration as a file: what the application writes when a setting changes.
+    pub fn file(&self) -> String {
+        toml::to_string_pretty(self).expect("plain settings serialize")
+    }
+
+    /// The configuration a file's `text` gives: its tables merged onto the defaults, then
+    /// checked. Syntax errors have their line; the rest name the key.
+    pub fn parse(text: &str) -> Result<Config, String> {
+        let file: Table = text.parse().map_err(|error: toml::de::Error| error.to_string())?;
+        let mut table = Config::defaults();
+        merge(&mut table, file);
+        Config::from_table(table)
+    }
+
+    /// The configuration `table` holds (a merged one: every key there), checked and typed.
+    pub fn from_table(table: Table) -> Result<Config, String> {
+        let config: Config = Value::Table(table).try_into().map_err(|error: toml::de::Error| error.to_string())?;
+        if config.video.scale > MAX_SCALE {
+            return Err(format!("video.scale is {}; at most {MAX_SCALE} (0 = the largest that fits)", config.video.scale));
+        }
+        config.input.check()?;
+        Ok(config)
+    }
+}
+
+/// `overlay`'s keys into `base`: tables merged key by key, anything else replaced.
+pub fn merge(base: &mut Table, overlay: Table) {
+    for (key, value) in overlay {
+        match (base.get_mut(&key), value) {
+            (Some(Value::Table(base)), Value::Table(overlay)) => merge(base, overlay),
+            (_, value) => {
+                base.insert(key, value);
+            }
+        }
+    }
+}
+
+/// Where the configuration file is looked for without `--config`: `$XDG_CONFIG_HOME`, else
+/// `~/.config`, then `gba-redux/config.toml`.
+pub fn default_path(xdg_config_home: Option<&Path>, home: Option<&Path>) -> Option<PathBuf> {
+    let base = xdg_config_home.map(Path::to_path_buf).or_else(|| home.map(|home| home.join(".config")))?;
+    Some(base.join("gba-redux").join("config.toml"))
+}
+
+#[cfg(test)]
+mod tests;
