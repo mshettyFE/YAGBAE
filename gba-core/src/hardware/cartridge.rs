@@ -1,9 +1,15 @@
 //! The Game Pak: its ROM, and the backup chip a game saves to.
 //!
-//! Only SRAM is emulated so far. Flash and EEPROM are detected, but act as no backup until
-//! they're done.
+//! SRAM and EEPROM are emulated so far. Flash is detected, but acts as no backup until it's
+//! done.
+
+mod eeprom;
 
 use super::{KB, MB, load, store};
+use super::memory_map::RomWindow;
+use eeprom::{AddressWidth, Eeprom};
+#[cfg(test)]
+pub(super) use eeprom::BUSY_CYCLES;
 use crate::bits::{bits, lane, repeat_byte};
 use crate::bus::{Size, Width};
 
@@ -14,6 +20,10 @@ const SRAM_SIZE: usize = 32 * KB as usize;
 const SRAM_FRESH: u8 = 0;
 /// What the backup area reads with no chip to answer. *Verify*.
 const NO_BACKUP: u8 = 0xFF;
+/// Where EEPROM starts in the third ROM window (`0x0C00_0000`): its upper half
+/// (`0x0D00_0000`) with a ROM of 16 MB or less, only the last 256 bytes with a larger one.
+const EEPROM_START_SMALL_ROM: u32 = 16 * MB;
+const EEPROM_START_LARGE_ROM: u32 = 32 * MB - 256;
 
 /// The backup chip a cartridge has.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -57,6 +67,7 @@ impl BackupType {
 enum Backup {
     None,
     Sram(Box<[u8]>),
+    Eeprom(Eeprom),
 }
 
 impl Backup {
@@ -69,6 +80,9 @@ impl Backup {
                 sram[..kept].copy_from_slice(&save[..kept]);
                 Backup::Sram(sram.into_boxed_slice())
             }
+            BackupType::Eeprom512 => Backup::Eeprom(Eeprom::new(Some(AddressWidth::Six), save)),
+            BackupType::Eeprom8K => Backup::Eeprom(Eeprom::new(Some(AddressWidth::Fourteen), save)),
+            BackupType::Eeprom => Backup::Eeprom(Eeprom::new(None, save)),
             // Not emulated yet.
             _ => Backup::None,
         }
@@ -79,6 +93,7 @@ impl Backup {
         match self {
             Backup::None => None,
             Backup::Sram(sram) => Some(sram),
+            Backup::Eeprom(eeprom) => eeprom.contents(),
         }
     }
 }
@@ -133,7 +148,8 @@ impl Cartridge {
         self.kind
     }
 
-    /// The backup's contents, as a save file, or `None` without one (or one not emulated yet).
+    /// The backup's contents, as a save file, or `None` without one (or one not emulated yet,
+    /// or EEPROM before its size is known).
     pub(super) fn save(&self) -> Option<&[u8]> {
         self.backup.contents()
     }
@@ -143,9 +159,14 @@ impl Cartridge {
         std::mem::take(&mut self.save_changed)
     }
 
-    /// The ROM at aligned `offset`, or past the end of a smaller ROM, the value the cartridge
-    /// bus floats to: each halfword reads as its own offset / 2.
-    pub(super) fn load_rom<T: Width>(&self, offset: u32) -> T {
+    /// What a read at aligned `offset` in ROM window `window` shows: EEPROM's data line (bit
+    /// 0; the rest 0, *verify*) where it's mapped, otherwise the ROM, or past the end of a
+    /// smaller ROM, the value the cartridge bus floats to: each halfword reads as its own
+    /// offset / 2. Pure.
+    pub(super) fn load_rom<T: Width>(&self, window: RomWindow, offset: u32, now: u64) -> T {
+        if let Some(eeprom) = self.eeprom_at(window, offset) {
+            return T::from_u32(eeprom.data_bit(now) as u32);
+        }
         if self.rom_holds::<T>(offset) {
             return load(&self.rom, offset);
         }
@@ -154,6 +175,43 @@ impl Cartridge {
             Size::Word => T::from_u32(half(offset) | half(offset + 2) << 16),
             Size::Half | Size::Byte => lane(half(offset) as u16, offset),
         }
+    }
+
+    /// A read at `offset` in `window` happened (not a peek): EEPROM moves on to its next bit.
+    pub(super) fn after_read(&mut self, window: RomWindow, offset: u32) {
+        if let Some(eeprom) = self.eeprom_at_mut(window, offset) && eeprom.after_read() {
+            self.save_changed = true;
+        }
+    }
+
+    /// A write at `offset` in `window`: EEPROM takes bit 0 as its next command bit. The ROM
+    /// can't be written.
+    pub(super) fn store_rom<T: Width>(&mut self, window: RomWindow, offset: u32, data: T, now: u64) {
+        if let Some(eeprom) = self.eeprom_at_mut(window, offset) {
+            eeprom.write_bit(data.to_u32() & 1 != 0, now);
+        }
+    }
+
+    /// The EEPROM, if this cartridge has one and `offset` in `window` reaches it.
+    fn eeprom_at(&self, window: RomWindow, offset: u32) -> Option<&Eeprom> {
+        match &self.backup {
+            Backup::Eeprom(eeprom) if self.reaches_eeprom(window, offset) => Some(eeprom),
+            _ => None,
+        }
+    }
+
+    fn eeprom_at_mut(&mut self, window: RomWindow, offset: u32) -> Option<&mut Eeprom> {
+        let reaches = self.reaches_eeprom(window, offset);
+        match &mut self.backup {
+            Backup::Eeprom(eeprom) if reaches => Some(eeprom),
+            _ => None,
+        }
+    }
+
+    /// Whether `offset` in `window` is where EEPROM would be.
+    fn reaches_eeprom(&self, window: RomWindow, offset: u32) -> bool {
+        let start = if self.rom.len() <= EEPROM_START_SMALL_ROM as usize { EEPROM_START_SMALL_ROM } else { EEPROM_START_LARGE_ROM };
+        window == RomWindow::Ws2 && offset >= start
     }
 
     /// Patch the ROM at aligned `offset` (not something the bus can do). Past its end, nothing.
@@ -166,7 +224,7 @@ impl Cartridge {
     /// The backup area at `offset`, unaligned. 8-bit bus: wider reads see the byte repeated.
     pub(super) fn load_backup<T: Width>(&self, offset: u32) -> T {
         let byte = match &self.backup {
-            Backup::None => NO_BACKUP,
+            Backup::None | Backup::Eeprom(_) => NO_BACKUP,
             Backup::Sram(sram) => sram[offset as usize % SRAM_SIZE],
         };
         T::from_u32(repeat_byte(byte))

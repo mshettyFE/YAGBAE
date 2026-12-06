@@ -202,8 +202,11 @@ impl Hardware {
             self.run_due_events();
         }
         let value: T = self.load(m, addr);
-        if m.target == Target::Io {
-            self.trace_io(IoDirection::Read, m, addr, T::SIZE, value.to_u32());
+        match m.target {
+            Target::Io => self.trace_io(IoDirection::Read, m, addr, T::SIZE, value.to_u32()),
+            // An EEPROM read strobe: the chip moves on to its next bit.
+            Target::Rom { window } => self.cartridge.after_read(window, m.offset(addr)),
+            _ => {}
         }
         let cycles = self.wait_states.cost(m, align(addr, T::SIZE), T::SIZE, access);
         self.charge(value, cycles)
@@ -255,7 +258,7 @@ impl Hardware {
             Target::Palette => self.ppu.read_video(Region::Palette, offset),
             Target::Vram => self.ppu.read_video(Region::Vram, offset),
             Target::Oam => self.ppu.read_video(Region::Oam, offset),
-            Target::Rom { .. } => self.cartridge.load_rom(offset),
+            Target::Rom { window } => self.cartridge.load_rom(window, offset, self.scheduler.now),
             Target::Save => self.cartridge.load_backup(m.offset(addr)),
         }
     }
@@ -286,7 +289,8 @@ impl Hardware {
     fn store_at<T: Width>(&mut self, m: &Mapping, addr: u32, data: T) {
         let offset = m.offset(align(addr, T::SIZE));
         match m.target {
-            Target::Bios | Target::Rom { .. } => {} // read-only
+            Target::Bios => {} // read-only
+            Target::Rom { window } => self.cartridge.store_rom(window, offset, data, self.scheduler.now),
             Target::Ewram => store(&mut self.ewram, offset, data),
             Target::Iwram => store(&mut self.iwram, offset, data),
             Target::Io => self.io_write(offset, data),

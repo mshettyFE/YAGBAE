@@ -109,11 +109,85 @@ mod no_backup {
         assert!(!cartridge.take_save_changed());
     }
 
-    /// Flash and EEPROM aren't emulated yet: no save, so a host won't overwrite a save file.
+    /// Flash isn't emulated yet: no save, so a host won't overwrite a save file.
     #[test]
     fn chips_not_emulated_yet_have_no_save() {
-        for kind in [BackupType::Flash64K, BackupType::Flash128K, BackupType::Eeprom512, BackupType::Eeprom8K, BackupType::Eeprom] {
+        for kind in [BackupType::Flash64K, BackupType::Flash128K] {
             assert_eq!(Cartridge::default().with_backup_type(kind).with_save(&[1]).save(), None, "{kind:?}");
         }
+    }
+}
+
+/// Where EEPROM is: the third ROM window's upper half, or its last 256 bytes past a 16 MB ROM.
+mod eeprom {
+    use super::*;
+
+    const MB: u32 = 1024 * 1024;
+
+    /// A read at `offset` in `window`, as the bus makes it.
+    fn read(cartridge: &mut Cartridge, window: RomWindow, offset: u32) -> u16 {
+        let value = cartridge.load_rom(window, offset, 0);
+        cartridge.after_read(window, offset);
+        value
+    }
+
+    /// (window, offset, whether it's EEPROM), for a ROM of `rom_size` zeros. EEPROM shows 1
+    /// (ready); otherwise the ROM, or past it the floating value, offset / 2.
+    fn check(rom_size: usize, cases: &[(RomWindow, u32, bool)]) {
+        let mut cartridge = Cartridge::new(vec![0; rom_size]).with_backup_type(BackupType::Eeprom);
+        for &(window, offset, eeprom) in cases {
+            let expected = match eeprom {
+                true => 1,
+                false if (offset as usize) < rom_size => 0,
+                false => (offset / 2) as u16,
+            };
+            assert_eq!(read(&mut cartridge, window, offset), expected, "{window:?} {offset:#x}, {rom_size:#x}-byte ROM");
+        }
+    }
+
+    #[test]
+    fn with_a_rom_up_to_16_mb_the_upper_half_of_the_third_window() {
+        check(MB as usize, &[
+            (RomWindow::Ws2, 16 * MB, true),
+            (RomWindow::Ws2, 32 * MB - 2, true),
+            (RomWindow::Ws2, 16 * MB - 2, false),
+            (RomWindow::Ws0, 16 * MB, false),
+            (RomWindow::Ws1, 16 * MB, false),
+        ]);
+        check(16 * MB as usize, &[(RomWindow::Ws2, 16 * MB - 2, false), (RomWindow::Ws2, 16 * MB, true)]);
+    }
+
+    #[test]
+    fn with_a_larger_rom_only_its_last_256_bytes() {
+        check(16 * MB as usize + 4, &[
+            (RomWindow::Ws2, 32 * MB - 256, true),
+            (RomWindow::Ws2, 32 * MB - 258, false),
+            (RomWindow::Ws2, 16 * MB + 4, false),
+        ]);
+    }
+
+    #[test]
+    fn a_write_command_changes_the_save() {
+        let mut cartridge = Cartridge::default().with_backup_type(BackupType::Eeprom512);
+        let command = [[1, 0].as_slice(), &[0; 6], &[0; 64], &[0]].concat(); // zeros to block 0
+        for bit in command {
+            cartridge.store_rom(RomWindow::Ws2, 16 * MB, bit as u16, 0);
+        }
+        assert!(!cartridge.take_save_changed(), "not run yet");
+        read(&mut cartridge, RomWindow::Ws2, 16 * MB);
+        assert!(cartridge.take_save_changed());
+        assert_eq!(cartridge.save().unwrap()[..9], [0, 0, 0, 0, 0, 0, 0, 0, 0xFF]);
+    }
+
+    #[test]
+    fn no_save_until_its_size_is_known() {
+        assert_eq!(Cartridge::default().with_backup_type(BackupType::Eeprom).with_save(&[1]).save(), None);
+        assert_eq!(Cartridge::default().with_backup_type(BackupType::Eeprom8K).save().map(<[u8]>::len), Some(8192));
+    }
+
+    #[test]
+    fn the_save_area_has_no_chip() {
+        let cartridge = Cartridge::default().with_backup_type(BackupType::Eeprom512);
+        assert_eq!(cartridge.load_backup::<u8>(0), 0xFF);
     }
 }

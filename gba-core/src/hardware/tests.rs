@@ -470,4 +470,37 @@ mod dma {
         let kinds: Vec<TimelineKind> = hw.timeline().iter().map(|e| e.kind).collect();
         assert!(matches!(kinds.as_slice(), [TimelineKind::Dma(_), TimelineKind::Io(_)]), "{kinds:?}");
     }
+
+    /// EEPROM as games use it, through DMA 3 in halfwords, one bit each: a write of block 2,
+    /// polling until it's done, then a read request and the 68 bits back. `peek` takes no bit.
+    #[test]
+    fn eeprom_through_dma3() {
+        const EEPROM: u32 = 0x0D00_0000;
+        const COMMAND: u32 = 0x0200_0000;
+        const READ_BACK: u32 = 0x0200_1000;
+        const DATA: u64 = 0x0123_4567_89AB_CDEF;
+        let bits = |value: u64, count: usize| (0..count).rev().map(move |bit| (value >> bit & 1) as u16);
+        let mut hw = Hardware::default();
+        hw.insert(Cartridge::default().with_backup_type(cartridge::BackupType::Eeprom));
+        let send = |hw: &mut Hardware, command: Vec<u16>| {
+            for (i, &bit) in command.iter().enumerate() {
+                hw.poke(COMMAND + 2 * i as u32, bit);
+            }
+            start_dma3(hw, COMMAND, EEPROM, command.len() as u16, 0);
+            run_dma(hw);
+        };
+
+        send(&mut hw, [vec![1, 0], bits(2, 6).collect(), bits(DATA, 64).collect(), vec![0]].concat());
+        assert_eq!(hw.read16(EEPROM, NonSeq).value, 0, "busy");
+        hw.advance(cartridge::BUSY_CYCLES as u32);
+        assert_eq!(hw.read16(EEPROM, NonSeq).value, 1, "ready");
+
+        send(&mut hw, [vec![1, 1], bits(2, 6).collect(), vec![0]].concat());
+        assert_eq!([hw.peek::<u16>(EEPROM), hw.peek::<u16>(EEPROM)], [0, 0], "a bit to ignore, twice");
+        start_dma3(&mut hw, EEPROM, READ_BACK, 68, 0);
+        run_dma(&mut hw);
+        let read: Vec<u16> = (0..68).map(|i| hw.peek(READ_BACK + 2 * i)).collect();
+        assert_eq!(read, [vec![0; 4], bits(DATA, 64).collect()].concat());
+        assert_eq!(hw.save().map(|save| &save[16..24]), Some(&DATA.to_be_bytes()[..]), "block 2, 512-byte chip");
+    }
 }

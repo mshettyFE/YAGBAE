@@ -214,7 +214,7 @@ impl Gba {
     }
 
     /// The backup's contents, as a save file: what to write to disk. `None` without a backup
-    /// (or with one not emulated yet: Flash, EEPROM).
+    /// (or with one not emulated yet, Flash, or EEPROM before its size is known).
     pub fn save(&self) -> Option<&[u8]> {
         self.hardware.save()
     }

@@ -10,3 +10,10 @@
 pub(super) fn dma_writes_dma_registers(channel: usize, addr: u32) {
     strict_violation!("DMA{channel} writing the DMA registers at {addr:#010x} (unknown on hardware)");
 }
+
+/// An EEPROM command of `bits` bits that isn't one: not 9, 17, 73 or 81 bits, the wrong start
+/// bits, or the other address width than the first command's. GBATEK doesn't say what the chip
+/// does; it's ignored, and reads show the ready line.
+pub(super) fn eeprom_invalid_command(bits: usize) {
+    strict_violation!("EEPROM command of {bits} bits that isn't one (unknown on hardware)");
+}
