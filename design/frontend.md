@@ -86,7 +86,11 @@ written (the application writes absolute ones; no `~`), and there are no comment
 - `keys.rs`: the key binding types (`ButtonKeys`, `Hotkeys`).
 - `games.rs`: the per-game overrides and their file.
 - `session.rs`: the logic as plain, tested functions: colours, keys, pacing, when to write a
-  save, game codes, file paths, the atomic write.
+  save, game codes, file paths.
+- `store.rs`: where stored data is read and written (the configuration, `games.toml`, save
+  files): the `Store` trait (`load` a key's bytes, or `None`; `save` them whole or not at
+  all), and `Files`, the native store (the atomic write; missing directories created). The ROM
+  and the BIOS aren't stored data, so `main.rs` reads them directly.
 - `app.rs`: the thin eframe layer (untested): per update, keys in, frames run, the picture
   updated, the save written when due; drawing.
 
@@ -106,7 +110,32 @@ written (the application writes absolute ones; no `~`), and there are no comment
 4. **LCD colour correction.**
 5. **Sound**, with the APU (`cpal`), and pacing by the audio buffer.
 6. **The debugger's console panel** (`debugger.md`).
-7. **The browser** (WASM): files as bytes, audio after a user gesture.
+7. **The browser** (WASM, `wasm32-unknown-unknown`, the same eframe `App` in a canvas).
+   - **Unchanged**: the core (no IO; serde is fine); `config.rs`, `keys.rs` and `games.rs`,
+     which only turn TOML text into types and back (`parse`, `file`): where the text is kept
+     is the caller's business; the egui key names; the built-in BIOS (`include_bytes!`); the
+     single-threaded loop.
+   - **Browser counterparts**: the ROM from a file picker or a dropped file (bytes for
+     `Cartridge::new`), not the command line; `config.toml` and `games.toml` as the same TOML
+     text in browser storage under a key each, no paths; save files in browser storage
+     (IndexedDB for bytes), keyed by ROM name or hash, no atomic write needed, plus export /
+     import buttons since a browser can clear its storage; a picked BIOS kept the same way;
+     `--write-config`, `--licenses` and exit codes become a settings view, an about panel, and
+     errors in the UI or the console.
+   - **Time** (done): `std::time::Instant::now()` panics on `wasm32-unknown-unknown`, so
+     `main.rs` and `app.rs` use `web-time`'s `Instant` (the same as `std`'s natively). The
+     pacing maths is unchanged.
+   - **Keys the browser keeps**: Tab moves focus, and shortcuts like Ctrl+W can't be caught.
+     The button defaults are safe; hotkey defaults (Tab is the usual fast-forward) may need to
+     differ on the web.
+   - **Speed**: WebAssembly runs somewhat slower than native; with about 7x headroom natively,
+     measure once it runs.
+   - **Audio**: only after a user gesture (a click).
+   - **Prepared natively** (done): stored data goes through `store.rs`'s `Store` (load / save
+     a key's bytes); the web needs a second implementation over browser storage, the same
+     keys as names. Native-only parts (the command line, XDG paths, reading the ROM and BIOS
+     files) stay in `main.rs`, so a web entry point (`eframe::WebRunner`) can stand in for it
+     under `#[cfg(target_arch = "wasm32")]`.
 
 ## Open
 

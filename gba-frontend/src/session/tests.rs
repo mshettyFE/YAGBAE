@@ -1,0 +1,71 @@
+use super::*;
+
+/// One frame: 280896 cycles at 2^24 a second, 16742706.3 ns.
+const FRAME_NANOS: u64 = 16_742_706;
+
+#[test]
+fn colors() {
+    let cases = [
+        (0x0000, (0, 0, 0)),
+        (0x7FFF, (255, 255, 255)),
+        (0x001F, (255, 0, 0)),
+        (0x03E0, (0, 255, 0)),
+        (0x7C00, (0, 0, 255)),
+        (0x0010, (132, 0, 0)), // 16 << 3 | 16 >> 2
+        (0x8000, (0, 0, 0)),   // bit 15 isn't a colour
+    ];
+    for (bgr555, (r, g, b)) in cases {
+        assert_eq!(color(bgr555), Color32::from_rgb(r, g, b), "{bgr555:#06x}");
+    }
+}
+
+#[test]
+fn keys() {
+    let bindings = [(egui::Key::X, Button::A), (egui::Key::ArrowLeft, Button::Left), (egui::Key::ArrowRight, Button::Right), (egui::Key::ArrowUp, Button::Up)];
+    let held = |down: &[egui::Key], allow| keys_held(&bindings, |key| down.contains(&key), allow);
+    assert_eq!(held(&[egui::Key::X, egui::Key::ArrowUp], false).bits(), 1 << Button::A as u16 | 1 << Button::Up as u16);
+    assert_eq!(held(&[egui::Key::Q], false).bits(), 0, "an unbound key");
+    let both = [egui::Key::ArrowLeft, egui::Key::ArrowRight, egui::Key::ArrowUp];
+    assert_eq!(held(&both, false).bits(), 1 << Button::Up as u16, "left and right cancel");
+    assert_eq!(held(&both, true).bits(), 1 << Button::Left as u16 | 1 << Button::Right as u16 | 1 << Button::Up as u16, "unless allowed");
+}
+
+#[test]
+fn pacing() {
+    let at = |nanos: u64| Duration::from_nanos(nanos);
+    assert_eq!(frames_due(at(0), 0), (0, 0));
+    assert_eq!(frames_due(at(FRAME_NANOS), 0), (0, 0), "just short of a frame");
+    assert_eq!(frames_due(at(FRAME_NANOS + 1), 0), (1, 0));
+    assert_eq!(frames_due(at(FRAME_NANOS + 1), 1), (0, 0), "already run");
+    assert_eq!(frames_due(Duration::from_secs(1), 57), (2, 0), "59 frames in a second");
+    assert_eq!(frames_due(Duration::from_secs(1), 50), (MAX_CATCH_UP, 9 - MAX_CATCH_UP), "at most 4 at once; the rest given up");
+}
+
+#[test]
+fn saves_are_written_once_left_alone() {
+    let ms = Duration::from_millis;
+    let mut timer = SaveTimer::new(ms(1000));
+    assert!(!timer.update(false, ms(0)), "nothing changed");
+    assert!(!timer.update(true, ms(100)));
+    assert!(!timer.update(true, ms(600)), "still changing");
+    assert!(!timer.update(false, ms(1599)));
+    assert!(timer.update(false, ms(1600)), "a second after the last change");
+    assert!(!timer.update(false, ms(5000)), "written once");
+}
+
+#[test]
+fn game_codes() {
+    let mut rom = vec![0; 0xC0];
+    rom[0xAC..0xB0].copy_from_slice(b"BPEE");
+    assert_eq!(game_code(&rom), Some("BPEE".into()));
+    rom[0xAF] = 0;
+    assert_eq!(game_code(&rom), None, "not letters and digits");
+    assert_eq!(game_code(&[0; 0xAE]), None, "too short");
+}
+
+#[test]
+fn save_paths() {
+    assert_eq!(save_path(Path::new("/games/emerald.gba"), None), Path::new("/games/emerald.sav"));
+    assert_eq!(save_path(Path::new("/games/emerald.gba"), Some(Path::new("/saves"))), Path::new("/saves/emerald.sav"));
+    assert_eq!(save_path(Path::new("emerald"), None), Path::new("emerald.sav"));
+}

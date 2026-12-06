@@ -336,12 +336,28 @@ at most, so 1024 entries by default is minutes of play. They mark when each pres
 relative to the program's `KEYINPUT` reads and the keypad IRQ, which is what replay debugging
 needs. Text form: `          64  input held A Start` (or `nothing`).
 
+### Backup entries
+
+A sixth ring, `backup`: what the game's accesses did to the cartridge's save chip, as
+`TimelineKind::Backup(BackupCommand)`, the only trace of saving (backup writes aren't IO).
+One entry per **completed command**, not per step (Flash's unlock writes and EEPROM's bits
+aren't entries): SRAM writes; Flash ID mode on / off, byte writes (with the byte **stored**,
+which differs from the one written when it wasn't erased first), sector and chip erases, the
+bank; EEPROM read and write requests, recorded when they run (at the first read after their
+bits). And writes that went nowhere: **no chip** (no backup detected or given: the usual reason
+saves don't work), a Flash write no command expects, bits that aren't an EEPROM command.
+Offsets are in the chip (Flash: across its banks). Debugger pokes aren't recorded. A burst when
+the game saves (SRAM and Flash a byte at a time), nothing otherwise: 256K entries by default,
+a whole 128 KB Flash save twice. Text form: `     1234567  backup flash write 0x00010 = 0x3c,
+stored 0x30 (not erased first)`.
+
 ### Behavior
 
 - **Off by default, and off costs nothing**: no memory, one predictable `if` per record site.
 - **Enabling allocates** the rings, each sized separately by
-  `TimelineCapacity { events, io, steps, dma }` (the kinds differ hugely in volume;
-  `default()` is about 9 frames of events, 64K IO accesses, 64K CPU steps and 64K DMA units;
+  `TimelineCapacity { events, io, steps, dma, input, backup }` (the kinds differ hugely in
+  volume; `default()` is about 9 frames of events, 64K IO accesses, 64K CPU steps, 64K DMA
+  units, 1024 input changes and 256K backup commands;
   `all(n)` one size for every ring); **disabling frees** them.
   Switchable between `run` calls at any time; recording starts from that point.
 - **Bounded**: when a ring is full, its oldest entry goes.

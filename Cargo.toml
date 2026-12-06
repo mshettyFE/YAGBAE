@@ -20,3 +20,12 @@ opt-level = 3
 opt-level = 3
 [profile.dev.package.rand]
 opt-level = 3
+
+# For playing in the frontend while developing (`cargo run --profile play -p gba-frontend -- <rom>`):
+# a dev build with the core optimized, which unoptimized can't keep full speed. Dev and test
+# builds keep the core at opt-level 0 for debugging.
+[profile.play]
+inherits = "dev"
+
+[profile.play.package.gba-core]
+opt-level = 3

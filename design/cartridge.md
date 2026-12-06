@@ -360,10 +360,9 @@ to settle now than once a frontend depends on it.
   state (idle, unlocked, ID mode, ...) and the bank; for EEPROM, the width, the bits queued in
   and out, busy / ready. `peek` already shows the contents (ROM area and `0x0E` area), except
   EEPROM's, which isn't on the bus: a `backup_peek(offset)`, or the contents in the snapshot.
-- **Timeline**: `TimelineKind::Backup(BackupCommand)` for each completed command (Flash: erase
-  sector n, write byte, bank, ID mode; EEPROM: read / write block n). The individual bus writes
-  already show nowhere (they're not IO), so this is the only trace of a save. Cheap: a few
-  per save.
+- **Timeline** (done): `TimelineKind::Backup(BackupCommand)` for each completed command, and
+  for writes that went nowhere (no chip; a Flash write no command expects; bits that aren't an
+  EEPROM command). See `debugging.md`, "Backup entries".
 
 ## Tests
 
@@ -419,7 +418,9 @@ Each a stop for review.
 5. **`BackupState`** (done): `Gba::backup_state()`, in `state.rs`: the type, the save file's
    size, `save_changed` (without clearing it), and per chip `FlashState` (the command step,
    ID mode, the bank, the chip ID) or `EepromState` (the width, the bits in and still out,
-   `ready_at`, busy). **`TimelineKind::Backup`**: deferred until something shows the timeline.
+   `ready_at`, busy). **`TimelineKind::Backup`** (done, later): see "Debugging", above. The chips note the command
+   their last access completed; `Cartridge` returns it, and `Hardware` records it from bus
+   accesses (not pokes). The ROM tests' failure dump shows the last 32.
 6. **GPIO and the RTC** (done): `hardware/cartridge/gpio.rs` (the port), `rtc.rs` (the chip and
    its calendar). Opt-in: `Cartridge::with_rtc(start, settings)`. The clock counts emulated
    cycles (2^24 a second) from the host's `DateTime`; what a game sets is an offset from that,

@@ -1,0 +1,110 @@
+//! The frontend's logic, as plain functions: colours, keys, pacing, when to write a save, where
+//! files go. No window, so all of it is tested; `app.rs` is the thin layer on top.
+
+use std::path::{Path, PathBuf};
+use std::time::Duration;
+
+use eframe::egui::{self, Color32, ColorImage};
+use gba_core::state::{Button, Keys};
+use gba_core::{Frame, SCREEN_HEIGHT, SCREEN_WIDTH};
+
+use crate::games::GAME_CODE_LENGTH;
+
+/// Cycles a frame (228 lines of 1232), at 2^24 cycles a second: 59.73 frames a second.
+const CYCLES_PER_FRAME: u128 = 280_896;
+const CYCLES_PER_SECOND: u128 = 1 << 24;
+const NANOS_PER_SECOND: u128 = 1_000_000_000;
+/// The most frames run to catch up at once; further behind (the window was dragged, the machine
+/// slept), the clock gives up on the lost time rather than racing through it.
+pub const MAX_CATCH_UP: u64 = 4;
+
+/// Where the game code is in the header.
+const GAME_CODE_OFFSET: usize = 0xAC;
+
+/// A BGR555 colour (red in bits 0–4, green 5–9, blue 10–14) as 8-bit RGB: each 5-bit channel
+/// widened by repeating its top bits, so 0 stays 0 and 31 becomes 255.
+pub fn color(bgr555: u16) -> Color32 {
+    let channel = |shift: u32| {
+        let c = (bgr555 >> shift & 0x1F) as u8;
+        c << 3 | c >> 2
+    };
+    Color32::from_rgb(channel(0), channel(5), channel(10))
+}
+
+/// The frame as an image.
+pub fn image(frame: &Frame) -> ColorImage {
+    ColorImage::new([SCREEN_WIDTH, SCREEN_HEIGHT], frame.pixels().iter().map(|&pixel| color(pixel)).collect())
+}
+
+/// The GBA buttons held, from which host keys are down. Unless allowed, Left+Right and Up+Down
+/// together count as neither, as a real pad can't press both.
+pub fn keys_held(bindings: &[(egui::Key, Button)], is_down: impl Fn(egui::Key) -> bool, allow_opposite: bool) -> Keys {
+    let mut keys = Keys::from_bits(0);
+    for &(host, button) in bindings {
+        if is_down(host) {
+            keys.insert(button);
+        }
+    }
+    if !allow_opposite {
+        for (one, other) in [(Button::Left, Button::Right), (Button::Up, Button::Down)] {
+            if keys.contains(one) && keys.contains(other) {
+                keys.remove_all(Keys::from_bits(1 << one as u16 | 1 << other as u16));
+            }
+        }
+    }
+    keys
+}
+
+/// How many frames to run after `elapsed` of real time, `run` having run already: the GBA's
+/// rate, at most `MAX_CATCH_UP` at once. Returns the frames to run, and how many to count as
+/// run without running them (the time given up on).
+pub fn frames_due(elapsed: Duration, run: u64) -> (u64, u64) {
+    let target = (elapsed.as_nanos() * CYCLES_PER_SECOND / (CYCLES_PER_FRAME * NANOS_PER_SECOND)) as u64;
+    let behind = target.saturating_sub(run);
+    (behind.min(MAX_CATCH_UP), behind.saturating_sub(MAX_CATCH_UP))
+}
+
+/// When to write a changed save: once it's been left unchanged for `delay` (so a game writing
+/// over several frames is written once).
+#[derive(Clone, Debug)]
+pub struct SaveTimer {
+    delay: Duration,
+    /// When the save last changed, if it hasn't been written since.
+    changed_at: Option<Duration>,
+}
+
+impl SaveTimer {
+    pub fn new(delay: Duration) -> SaveTimer {
+        SaveTimer { delay, changed_at: None }
+    }
+
+    /// At `now`, the save `changed` (or not) since the last call. Returns whether to write it.
+    pub fn update(&mut self, changed: bool, now: Duration) -> bool {
+        if changed {
+            self.changed_at = Some(now);
+        }
+        match self.changed_at {
+            Some(at) if now - at >= self.delay => {
+                self.changed_at = None;
+                true
+            }
+            _ => false,
+        }
+    }
+}
+
+/// The game code in `rom`'s header (four letters and digits), if it has one.
+pub fn game_code(rom: &[u8]) -> Option<String> {
+    let code = rom.get(GAME_CODE_OFFSET..GAME_CODE_OFFSET + GAME_CODE_LENGTH)?;
+    code.iter().all(u8::is_ascii_alphanumeric).then(|| String::from_utf8_lossy(code).into_owned())
+}
+
+/// Where `rom`'s save file goes: `<rom name>.sav`, in `directory`, or else beside the ROM.
+pub fn save_path(rom: &Path, directory: Option<&Path>) -> PathBuf {
+    let name = rom.file_stem().map(|stem| stem.to_os_string()).unwrap_or_else(|| "game".into());
+    let directory = directory.or_else(|| rom.parent()).unwrap_or(Path::new(""));
+    directory.join(name).with_extension("sav")
+}
+
+#[cfg(test)]
+mod tests;
