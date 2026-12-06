@@ -14,6 +14,7 @@ use super::dma::{DMA_FIRST, DMA_LAST};
 use super::interrupts::{IE, IF, IME};
 use super::keypad::{KEYCNT, KEYINPUT};
 use super::ppu::{LCD_FIRST, LCD_LAST};
+use super::serial::{JOY_FIRST, JOY_LAST, JOYCNT, RCNT, SIO_FIRST, SIO_LAST};
 use super::system_control::SYSTEM_CONTROL;
 use super::timers::{TIMERS_FIRST, TIMERS_LAST};
 use super::waitstates::WAITCNT;
@@ -59,6 +60,7 @@ enum Owner {
     Timers,
     SystemControl,
     Keypad,
+    Serial,
     Interrupts,
     WaitStates,
 }
@@ -72,6 +74,7 @@ fn owner(offset: u32) -> Option<Owner> {
         TIMERS_FIRST..=TIMERS_LAST => Some(Owner::Timers),
         SYSTEM_CONTROL => Some(Owner::SystemControl),
         KEYINPUT | KEYCNT => Some(Owner::Keypad),
+        SIO_FIRST..=SIO_LAST | RCNT | JOYCNT | JOY_FIRST..=JOY_LAST => Some(Owner::Serial),
         IE | IF | IME => Some(Owner::Interrupts),
         WAITCNT => Some(Owner::WaitStates),
         _ => None,
@@ -117,6 +120,7 @@ impl Hardware {
             Some(Owner::Timers) => self.timers.read(offset, self.scheduler.now),
             Some(Owner::SystemControl) => self.system_control.read(),
             Some(Owner::Keypad) => self.keypad.read(offset),
+            Some(Owner::Serial) => self.serial.read(offset),
             Some(Owner::Interrupts) => self.interrupts.read(offset),
             Some(Owner::WaitStates) => self.wait_states.read(),
             None => {
@@ -133,6 +137,7 @@ impl Hardware {
             Some(Owner::Timers) => self.timers.write(offset, value, mask, &mut self.scheduler),
             Some(Owner::SystemControl) => self.system_control.write(value, mask),
             Some(Owner::Keypad) => self.keypad.write(offset, value, mask, &mut self.interrupts),
+            Some(Owner::Serial) => self.serial.write(offset, value, mask, &mut self.interrupts),
             Some(Owner::Interrupts) => self.interrupts.write(offset, value, mask),
             Some(Owner::WaitStates) => self.wait_states.write(value, mask),
             None => {

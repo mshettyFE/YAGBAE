@@ -11,6 +11,7 @@ mod io;
 mod memory_map;
 pub(crate) mod ppu;
 pub(crate) mod scheduler;
+mod serial;
 mod system_control;
 pub(crate) mod timers;
 mod unpredictable;
@@ -32,6 +33,7 @@ use bus_latch::BusLatches;
 use cartridge::Cartridge;
 use dma::{DMA_FIRST, DMA_LAST, Dma, Transfer};
 use scheduler::{Event, Scheduler};
+use serial::Serial;
 use system_control::{PowerDown, SystemControl};
 use timers::Timers;
 use waitstates::WaitStates;
@@ -85,6 +87,8 @@ pub(crate) struct Hardware {
     system_control: SystemControl,
     /// The buttons, as the host last set them (see `keypad`).
     keypad: Keypad,
+    /// The link port, with nothing attached (see `serial`).
+    serial: Serial,
     scheduler: Scheduler,
     /// How producers fill the scheduler
     timing: Timing,
@@ -129,6 +133,7 @@ impl Hardware {
             timers: Timers::new(timing),
             system_control: SystemControl::default(),
             keypad: Keypad::default(),
+            serial: Serial::default(),
             scheduler: Scheduler::default(),
             timing,
             timeline: None,
