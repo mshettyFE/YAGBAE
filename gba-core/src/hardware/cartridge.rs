@@ -1,10 +1,11 @@
 //! The Game Pak: its ROM, and the backup chip a game saves to: SRAM, Flash or EEPROM.
 
-mod eeprom;
-mod flash;
+pub(crate) mod eeprom;
+pub(crate) mod flash;
 
 use super::{KB, MB, load, store};
 use super::memory_map::RomWindow;
+use crate::state::{BackupState, ChipState};
 use eeprom::{AddressWidth, Eeprom};
 use flash::{Flash, FlashSize};
 #[cfg(test)]
@@ -148,6 +149,21 @@ impl Cartridge {
 
     pub fn backup_type(&self) -> BackupType {
         self.kind
+    }
+
+    /// The backup's snapshot (see `state`). `now` says whether EEPROM is busy.
+    pub(super) fn state(&self, now: u64) -> BackupState {
+        BackupState {
+            kind: self.kind,
+            size: self.save().map(<[u8]>::len),
+            save_changed: self.save_changed,
+            chip: match &self.backup {
+                Backup::None => ChipState::None,
+                Backup::Sram(_) => ChipState::Sram,
+                Backup::Flash(flash) => ChipState::Flash(flash.state()),
+                Backup::Eeprom(eeprom) => ChipState::Eeprom(eeprom.state(now)),
+            },
+        }
     }
 
     /// The backup's contents, as a save file, or `None` without one (or EEPROM before its

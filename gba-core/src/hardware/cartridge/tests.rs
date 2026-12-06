@@ -200,3 +200,44 @@ mod eeprom {
         assert_eq!(cartridge.load_backup::<u8>(0), 0xFF);
     }
 }
+
+/// The backup's snapshot: the type, the save file's size, and the chip.
+mod state {
+    use super::*;
+    use crate::state::{AddressWidth, ChipState};
+
+    #[test]
+    fn each_type() {
+        let state = |kind| Cartridge::default().with_backup_type(kind).state(0);
+        assert_eq!((state(BackupType::None).size, state(BackupType::None).chip), (None, ChipState::None));
+        assert_eq!((state(BackupType::Sram).size, state(BackupType::Sram).chip), (Some(32 * 1024), ChipState::Sram));
+        assert!(matches!(state(BackupType::Flash128K).chip, ChipState::Flash(flash) if flash.id == 0x1362));
+        assert!(matches!(state(BackupType::Eeprom8K).chip, ChipState::Eeprom(eeprom) if eeprom.width == Some(AddressWidth::Fourteen)));
+        assert_eq!(state(BackupType::Eeprom).kind, BackupType::Eeprom);
+    }
+
+    /// EEPROM's busy, as of the time asked about.
+    #[test]
+    fn eeprom_busy_as_of_now() {
+        const EEPROM: u32 = 16 * 1024 * 1024;
+        let mut cartridge = Cartridge::default().with_backup_type(BackupType::Eeprom512);
+        for bit in [[1, 0].as_slice(), &[0; 6], &[0; 64], &[0]].concat() {
+            cartridge.store_rom(RomWindow::Ws2, EEPROM, bit as u16, 0);
+        }
+        cartridge.load_rom::<u16>(RomWindow::Ws2, EEPROM, 0);
+        cartridge.after_read(RomWindow::Ws2, EEPROM);
+        let busy = |now| matches!(cartridge.state(now).chip, ChipState::Eeprom(eeprom) if eeprom.busy);
+        assert_eq!([busy(BUSY_CYCLES - 1), busy(BUSY_CYCLES)], [true, false]);
+    }
+
+    /// It shows `save_changed` without clearing it.
+    #[test]
+    fn save_changed_is_left_for_the_host() {
+        let mut cartridge = sram();
+        cartridge.store_backup(0, 1u8);
+        assert!(cartridge.state(0).save_changed);
+        assert!(cartridge.state(0).save_changed, "still");
+        assert!(cartridge.take_save_changed());
+        assert!(!cartridge.state(0).save_changed);
+    }
+}

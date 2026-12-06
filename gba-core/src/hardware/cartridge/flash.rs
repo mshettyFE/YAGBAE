@@ -7,6 +7,7 @@
 
 use super::super::KB;
 use super::super::unpredictable;
+use crate::state::FlashState;
 
 /// One 64 KB bank: what the `0x0E` area shows.
 const BANK_SIZE: usize = 64 * KB as usize;
@@ -60,7 +61,7 @@ impl FlashSize {
 
 /// Where the chip is in a command.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum State {
+pub enum FlashStep {
     /// Reads and writes as data; waiting for an unlock.
     Ready,
     /// `AA` written: waiting for `55`. `erase`: the second unlock of an erase.
@@ -80,7 +81,7 @@ pub struct Flash {
     size: FlashSize,
     /// Every bank, in order: the save file.
     bytes: Box<[u8]>,
-    state: State,
+    state: FlashStep,
     /// Reads at 0 and 1 show the chip's ID.
     id_mode: bool,
     /// The 64 KB bank the area shows (128 KB only).
@@ -93,7 +94,11 @@ impl Flash {
         let mut bytes = vec![ERASED; size.banks() * BANK_SIZE];
         let kept = save.len().min(bytes.len());
         bytes[..kept].copy_from_slice(&save[..kept]);
-        Flash { size, bytes: bytes.into_boxed_slice(), state: State::Ready, id_mode: false, bank: 0 }
+        Flash { size, bytes: bytes.into_boxed_slice(), state: FlashStep::Ready, id_mode: false, bank: 0 }
+    }
+
+    pub fn state(&self) -> FlashState {
+        FlashState { step: self.state, id_mode: self.id_mode, bank: self.bank, id: self.size.id() }
     }
 
     /// The contents, as a save file.
@@ -117,55 +122,55 @@ impl Flash {
     pub fn write(&mut self, offset: u32, value: u8) -> bool {
         let mut changed = false;
         self.state = match (self.state, offset, value) {
-            (State::WritingByte, _, _) => {
+            (FlashStep::WritingByte, _, _) => {
                 // It can only clear bits, which is why sectors are erased first (*verify*).
                 let index = self.index(offset);
                 self.bytes[index] &= value;
                 changed = true;
-                State::Ready
+                FlashStep::Ready
             }
-            (State::SelectingBank, BANK_ADDRESS, bank) if (bank as usize) < self.size.banks() => {
+            (FlashStep::SelectingBank, BANK_ADDRESS, bank) if (bank as usize) < self.size.banks() => {
                 self.bank = bank as usize;
-                State::Ready
+                FlashStep::Ready
             }
-            (State::Ready, address, byte) if (address, byte) == UNLOCK_1 => State::Unlocking { erase: false },
-            (State::Erasing, address, byte) if (address, byte) == UNLOCK_1 => State::Unlocking { erase: true },
-            (State::Unlocking { erase }, address, byte) if (address, byte) == UNLOCK_2 => State::Unlocked { erase },
-            (State::Unlocked { erase: false }, COMMAND_ADDRESS, command) => match command {
+            (FlashStep::Ready, address, byte) if (address, byte) == UNLOCK_1 => FlashStep::Unlocking { erase: false },
+            (FlashStep::Erasing, address, byte) if (address, byte) == UNLOCK_1 => FlashStep::Unlocking { erase: true },
+            (FlashStep::Unlocking { erase }, address, byte) if (address, byte) == UNLOCK_2 => FlashStep::Unlocked { erase },
+            (FlashStep::Unlocked { erase: false }, COMMAND_ADDRESS, command) => match command {
                 ENTER_ID_MODE => {
                     self.id_mode = true;
-                    State::Ready
+                    FlashStep::Ready
                 }
                 TERMINATE => {
                     self.id_mode = false;
-                    State::Ready
+                    FlashStep::Ready
                 }
-                ERASE => State::Erasing,
-                WRITE_BYTE => State::WritingByte,
-                SELECT_BANK => State::SelectingBank,
+                ERASE => FlashStep::Erasing,
+                WRITE_BYTE => FlashStep::WritingByte,
+                SELECT_BANK => FlashStep::SelectingBank,
                 _ => self.unexpected(offset, value),
             },
-            (State::Unlocked { erase: true }, COMMAND_ADDRESS, ERASE_CHIP) => {
+            (FlashStep::Unlocked { erase: true }, COMMAND_ADDRESS, ERASE_CHIP) => {
                 self.bytes.fill(ERASED);
                 changed = true;
-                State::Ready
+                FlashStep::Ready
             }
-            (State::Unlocked { erase: true }, sector, ERASE_SECTOR) if sector as usize % SECTOR_SIZE == 0 => {
+            (FlashStep::Unlocked { erase: true }, sector, ERASE_SECTOR) if sector as usize % SECTOR_SIZE == 0 => {
                 let start = self.index(sector);
                 self.bytes[start..][..SECTOR_SIZE].fill(ERASED);
                 changed = true;
-                State::Ready
+                FlashStep::Ready
             }
-            (_, COMMAND_ADDRESS, TERMINATE) => State::Ready,
+            (_, COMMAND_ADDRESS, TERMINATE) => FlashStep::Ready,
             _ => self.unexpected(offset, value),
         };
         changed
     }
 
     /// A write no command expects: the command is dropped.
-    fn unexpected(&self, offset: u32, value: u8) -> State {
+    fn unexpected(&self, offset: u32, value: u8) -> FlashStep {
         unpredictable::flash_unexpected_write(offset, value);
-        State::Ready
+        FlashStep::Ready
     }
 
     /// Where `offset` in the area is in `bytes`: in the selected bank.

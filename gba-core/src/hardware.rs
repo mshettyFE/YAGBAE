@@ -17,7 +17,7 @@ mod unpredictable;
 mod waitstates;
 
 use crate::bus::{Access, Bus, Size, Timed, Width};
-use crate::state::{InterruptState, KeypadState, PpuState, SchedulerState, TimerState, WaitState};
+use crate::state::{BackupState, InterruptState, KeypadState, PpuState, SchedulerState, TimerState, WaitState};
 use crate::profile::{AccessKey, AccessKind, Profile, ProfileCounts};
 use crate::watch::{Watches, Watchpoint};
 use crate::trace::{CpuStep, DmaStep, IoAccess, IoDirection, Timeline, TimelineCapacity, TimelineEntry};
@@ -326,6 +326,10 @@ impl Hardware {
 
     pub fn keypad_state(&self) -> KeypadState {
         self.keypad.state()
+    }
+
+    pub fn backup_state(&self) -> BackupState {
+        self.cartridge.state(self.scheduler.now)
     }
 
     pub fn scheduler_state(&self) -> SchedulerState {

@@ -8,6 +8,9 @@
 
 // The emulator's own value types, shared rather than mirrored: small, stable, plain data.
 pub use crate::bus::Size;
+pub use crate::hardware::cartridge::BackupType;
+pub use crate::hardware::cartridge::eeprom::AddressWidth;
+pub use crate::hardware::cartridge::flash::FlashStep;
 pub use crate::cpu::psr::{Flags, Psr};
 pub use crate::cpu::registers::Mode;
 pub use crate::hardware::interrupts::Interrupt;
@@ -159,4 +162,52 @@ pub struct SchedulerState {
     pub now: u64,
     /// Pending `(time, event)`, earliest first.
     pub pending: Vec<(u64, Event)>,
+}
+
+/// The cartridge's backup chip.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct BackupState {
+    /// As detected, or as the host said (`Cartridge::with_backup_type`).
+    pub kind: BackupType,
+    /// The save file's size: `None` without a backup, or for EEPROM before its size is known.
+    pub size: Option<usize>,
+    /// Written since the host last asked: what `Gba::save_changed` would say, without clearing it.
+    pub save_changed: bool,
+    pub chip: ChipState,
+}
+
+/// What the chip is in the middle of. SRAM is plain memory: nothing.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum ChipState {
+    None,
+    Sram,
+    Flash(FlashState),
+    Eeprom(EepromState),
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct FlashState {
+    /// Where it is in a command: waiting for an unlock, the command byte, the data...
+    pub step: FlashStep,
+    /// Reads at 0 and 1 show `id` (manufacturer, then device).
+    pub id_mode: bool,
+    /// The 64 KB bank the area shows (only 0 on a 64 KB chip).
+    pub bank: usize,
+    /// The chip's ID: device code high, manufacturer low.
+    pub id: u16,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct EepromState {
+    /// `None` until the first command fixes it, unless the host said.
+    pub width: Option<AddressWidth>,
+    /// The bits written since the last read, first first: a command being sent. It runs at
+    /// the next read.
+    pub input: Vec<bool>,
+    /// A read command's bits still to be read out, next first.
+    pub output: Vec<bool>,
+    /// When the last write's busy period ends.
+    pub ready_at: u64,
+    /// Before `ready_at`: with nothing to read out, reads show 0.
+    pub busy: bool,
 }

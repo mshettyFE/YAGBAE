@@ -162,3 +162,39 @@ fn an_unexpected_write_is_a_strict_violation() {
         assert!(result.is_err(), "{name}");
     }
 }
+
+/// The snapshot follows a command step by step.
+#[test]
+fn the_state_shows_each_step() {
+    let mut flash = Flash::new(FlashSize::K128, &[]);
+    let steps = [
+        ((0x5555, 0xAA), FlashStep::Unlocking { erase: false }),
+        ((0x2AAA, 0x55), FlashStep::Unlocked { erase: false }),
+        ((0x5555, 0x80), FlashStep::Erasing),
+        ((0x5555, 0xAA), FlashStep::Unlocking { erase: true }),
+        ((0x2AAA, 0x55), FlashStep::Unlocked { erase: true }),
+        ((0x1000, 0x30), FlashStep::Ready),
+        ((0x5555, 0xAA), FlashStep::Unlocking { erase: false }),
+        ((0x2AAA, 0x55), FlashStep::Unlocked { erase: false }),
+        ((0x5555, 0xA0), FlashStep::WritingByte),
+        ((0x0000, 0x00), FlashStep::Ready),
+        ((0x5555, 0xAA), FlashStep::Unlocking { erase: false }),
+        ((0x2AAA, 0x55), FlashStep::Unlocked { erase: false }),
+        ((0x5555, 0xB0), FlashStep::SelectingBank),
+    ];
+    for ((offset, value), step) in steps {
+        flash.write(offset, value);
+        assert_eq!(flash.state().step, step, "after {value:#04x} at {offset:#06x}");
+    }
+}
+
+#[test]
+fn the_state_shows_id_mode_the_bank_and_the_chip() {
+    let mut flash = Flash::new(FlashSize::K128, &[]);
+    let state = flash.state();
+    assert_eq!((state.id_mode, state.bank, state.id), (false, 0, 0x1362));
+    command(&mut flash, 0x90);
+    select_bank(&mut flash, 1);
+    let state = flash.state();
+    assert_eq!((state.id_mode, state.bank), (true, 1));
+}

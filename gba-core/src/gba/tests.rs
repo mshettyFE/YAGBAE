@@ -1007,4 +1007,12 @@ mod save {
     fn none_without_a_backup() {
         assert_eq!(Gba::new(rom(&[B_SELF])).save(), None);
     }
+
+    #[test]
+    fn the_snapshot_shows_the_detected_backup() {
+        let mut image = rom(&[B_SELF]);
+        image.extend(b"SRAM_V113\0\0\0");
+        let state = Gba::new(image).backup_state();
+        assert_eq!((state.kind, state.size), (crate::BackupType::Sram, Some(32 * 1024)));
+    }
 }

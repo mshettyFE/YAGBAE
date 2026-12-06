@@ -182,3 +182,25 @@ fn a_command_that_isnt_one_is_a_strict_violation() {
     send(&mut eeprom, &[true; 10], 0);
     eeprom.after_read();
 }
+
+/// The snapshot shows a command being sent, the bits still to read out, and busy after a write.
+#[test]
+fn the_state_shows_the_queues_and_busy() {
+    let mut eeprom = Eeprom::new(None, &[]);
+    send(&mut eeprom, &[true, true, false], 0);
+    let state = eeprom.state(0);
+    assert_eq!((state.width, state.input, state.output), (None, vec![true, true, false], vec![]));
+
+    let mut eeprom = Eeprom::new(None, &[]);
+    send(&mut eeprom, &read_request(6, 0), 0);
+    read(&mut eeprom, 1, 0);
+    let state = eeprom.state(0);
+    assert_eq!((state.width, state.input.len(), state.output.len()), (Some(AddressWidth::Six), 0, 67), "one of 68 read");
+    assert_eq!(state.output[..4], [false, false, false, true], "3 bits to ignore left, then data");
+
+    send(&mut eeprom, &write_request(6, 0, 0), 100);
+    eeprom.after_read();
+    let state = eeprom.state(100 + BUSY_CYCLES - 1);
+    assert_eq!((state.ready_at, state.busy), (100 + BUSY_CYCLES, true));
+    assert!(!eeprom.state(100 + BUSY_CYCLES).busy);
+}

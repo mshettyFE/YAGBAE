@@ -15,6 +15,7 @@ use std::collections::VecDeque;
 
 use super::super::KB;
 use super::super::unpredictable;
+use crate::state::EepromState;
 
 /// Reads return 0 for "ca. 108368 clock cycles (ca. 6.5ms)" after a write.
 pub const BUSY_CYCLES: u64 = 108_368;
@@ -104,6 +105,16 @@ impl Eeprom {
         let kept = save.len().min(MAX_SIZE);
         bytes[..kept].copy_from_slice(&save[..kept]);
         Eeprom { bytes: bytes.into_boxed_slice(), width, input: Vec::new(), last_input_at: 0, output: VecDeque::new(), ready_at: 0 }
+    }
+
+    pub fn state(&self, now: u64) -> EepromState {
+        EepromState {
+            width: self.width,
+            input: self.input.clone(),
+            output: self.output.iter().copied().collect(),
+            ready_at: self.ready_at,
+            busy: now < self.ready_at,
+        }
     }
 
     /// The contents, as a save file, once the width is known.
