@@ -1,0 +1,80 @@
+# Frontend
+
+The program a person plays with: `gba-frontend <rom> [--config <file>]`. A window showing the
+game, the keyboard as the pad, saves kept on disk. The core does no IO; everything here is the
+frontend's. The debugger (`debugger.md`) is separate, and meets the frontend later in a console
+panel.
+
+## Decisions
+
+- **eframe (egui)**: one codebase for native and, later, the browser; egui gives the debugger's
+  panels when they come. Heavier than a bare window (pixels, softbuffer), accepted for that.
+- **Single-threaded**: the console runs in the UI's update. A release build runs about 7x full
+  speed (`thumb.gba`, 2026-12), so there's room; a separate thread only if that changes.
+- **Pacing by timer, by default**: the GBA's own rate, 280896 cycles a frame at 2^24 Hz
+  (59.73 frames a second), by the clock, catching up at most 4 frames at once and giving up on
+  time lost beyond that (a dragged window, a sleeping machine). `pacing = "vsync"` runs a
+  frame per display refresh instead: smoother, 0.45% fast at 60 Hz, wrong on faster displays.
+  Later, with sound, the audio buffer should drive pacing.
+- **The BIOS**: `system.bios` (an official dump the user owns), else the built-in Cult-of-GBA
+  BIOS (MIT: its licence must travel with the program, so `--licenses` prints it). Most games
+  call the BIOS, so running without one isn't offered. Start-up says which BIOS is in use.
+- **The picture**: BGR555 widened to 8 bits a channel (`c << 3 | c >> 2`: 0 stays 0, 31 becomes
+  255), integer scaling in physical pixels, nearest-neighbour, centred on black.
+- **Keys**: egui's key names. Left+Right and Up+Down together count as neither, unless
+  `allow_opposite_directions` (a real pad can't press both, and some games misbehave).
+- **Saves**: `<rom name>.sav` beside the ROM (or in `saves.directory`), loaded at start
+  (`Cartridge::with_save`). Written once unchanged for `write_after_ms` (default a second, so a
+  game writing over several frames is written once) and on exit, atomically (a temporary file
+  renamed over the old), so a crash never leaves half a save.
+- **Development builds**: `cargo run --profile play -p gba-frontend -- <rom>`, a dev build with
+  the core optimized; unoptimized it can't keep full speed. Dev and test builds keep the core
+  at opt-level 0 for debugging.
+
+## The configuration file
+
+Every setting in one TOML file (`config.rs`; `--write-config` writes one with every default,
+explained):
+
+- **Where**: `--config <file>`, else `$XDG_CONFIG_HOME/gba-redux/config.toml`, else
+  `~/.config/gba-redux/config.toml`. None there: the defaults, and start-up says where it
+  looked. A file named with `--config` must exist.
+- **Settings only**: what the emulator produces (saves, later the RTC's settings and save
+  states) lives beside the ROM, not in a hand-edited file.
+- **Strict**: an unknown key, or a value that isn't one, is an error naming it and its line.
+  Every key optional.
+- **Only what's acted on**: a key appears with the feature that uses it, so the file never
+  accepts a setting that does nothing.
+- **Per game**, `[games.<code>]`, keyed by the header's four-character game code (offset
+  `0xAC`), which survives renaming: `save_type` so far.
+- **Not reloaded** while running.
+
+## Layout
+
+- `main.rs`: the command line, loading the ROM, BIOS, configuration and save, building the
+  `Gba`, opening the window.
+- `config.rs`: the file's structure, parsing and checking, the default file.
+- `session.rs`: the logic as plain, tested functions: colours, keys, pacing, when to write a
+  save, game codes, file paths, the atomic write.
+- `app.rs`: the thin eframe layer (untested): per update, keys in, frames run, the picture
+  updated, the save written when due; drawing.
+
+## Order of work
+
+1. **Play** (done): window, scaling, keyboard, timer pacing, BIOS, saves, the configuration
+   file.
+2. **The RTC**: `rtc = true` per game; the start time from the system clock (local time, a
+   time crate in the frontend); `RtcSettings` kept in `<rom name>.rtc` beside the save.
+3. **Hotkeys**: pause, frame advance, fast-forward, screenshot (PNG, shared with the debugger's
+   `dump screen`); an FPS display.
+4. **Gamepads** (`gilrs`), and LCD colour correction.
+5. **Sound**, with the APU (`cpal`), and pacing by the audio buffer.
+6. **The debugger's console panel** (`debugger.md`).
+7. **The browser** (WASM): files as bytes, audio after a user gesture.
+
+## Open
+
+- Whether `missing_hardware()` should be reported at exit, as a hint about what a game used
+  that isn't emulated.
+- Config locations on macOS and Windows (only Linux's for now).
+- A per-game key by ROM hash, for hacks and revisions sharing a game code.
