@@ -65,6 +65,8 @@ pub(crate) struct Timeline {
     dma: Ring<Record<DmaStep>>,
     /// Each change in the keys held, as the host set them.
     input: Ring<Record<Keys>>,
+    /// What the cartridge's backup chip was told to do.
+    backup: Ring<Record<BackupCommand>>,
 }
 
 impl Timeline {
@@ -77,6 +79,7 @@ impl Timeline {
             steps: Ring::new(capacity.steps),
             dma: Ring::new(capacity.dma),
             input: Ring::new(capacity.input),
+            backup: Ring::new(capacity.backup),
         }
     }
 
@@ -108,10 +111,17 @@ impl Timeline {
         record(&mut self.next_seq, &mut self.input, time, held);
     }
 
+    /// The game's access completed a backup command (or one that went nowhere). `time` is when
+    /// the access started.
+    pub fn backup(&mut self, time: u64, command: BackupCommand) {
+        record(&mut self.next_seq, &mut self.backup, time, command);
+    }
+
     /// Every ring's entries, merged into the order they happened in, oldest first.
     pub fn merged(&self) -> Vec<TimelineEntry> {
         let mut entries: Vec<TimelineEntry> = public(&self.events).chain(public(&self.io)).chain(public(&self.steps)).chain(public(&self.dma))
             .chain(public(&self.input))
+            .chain(public(&self.backup))
             .collect();
         entries.sort_by_key(|entry| entry.seq);
         entries
@@ -121,8 +131,9 @@ impl Timeline {
 /// How many entries each of the timeline's rings keeps. Separate because the kinds differ so
 /// much in volume: events are ~2 per scanline, a game polling `DISPSTAT` makes an IO access
 /// every ~10 cycles, the CPU steps every few cycles, and a DMA moves a unit every few cycles
-/// while it runs (up to 64K units in one transfer), and the keys held change a few times a
-/// second at most. Each must be at least 1.
+/// while it runs (up to 64K units in one transfer), the keys held change a few times a
+/// second at most, and the backup chip sees a burst when the game saves (a byte at a time for
+/// SRAM and Flash) and nothing otherwise. Each must be at least 1.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct TimelineCapacity {
     pub events: usize,
@@ -130,22 +141,24 @@ pub struct TimelineCapacity {
     pub steps: usize,
     pub dma: usize,
     pub input: usize,
+    pub backup: usize,
 }
 
 impl TimelineCapacity {
     /// The same capacity for every ring.
     pub const fn all(capacity: usize) -> TimelineCapacity {
-        TimelineCapacity { events: capacity, io: capacity, steps: capacity, dma: capacity, input: capacity }
+        TimelineCapacity { events: capacity, io: capacity, steps: capacity, dma: capacity, input: capacity, backup: capacity }
     }
 }
 
 /// About 9 frames of events (456 per frame), 64K IO accesses (a couple of frames of a polling
 /// loop, much longer for most code), 64K CPU steps (a fraction of a frame: the last stretch of
 /// code, which is what "how did it get here?" needs), 64K DMA units (the largest transfer),
-/// and 1024 input changes (minutes of play).
+/// 1024 input changes (minutes of play), and 256K backup commands (a whole 128 KB Flash save
+/// written byte by byte, twice).
 impl Default for TimelineCapacity {
     fn default() -> TimelineCapacity {
-        TimelineCapacity { events: 4096, io: 65536, steps: 65536, dma: 65536, input: 1024 }
+        TimelineCapacity { events: 4096, io: 65536, steps: 65536, dma: 65536, input: 1024, backup: 262_144 }
     }
 }
 
@@ -187,6 +200,8 @@ pub enum TimelineKind {
     Dma(DmaStep),
     /// The host changed the keys held (`Gba::set_keys`): these, from now on.
     Input(Keys),
+    /// The game's access to the backup chip completed a command (or went nowhere).
+    Backup(BackupCommand),
 }
 
 impl From<Event> for TimelineKind {
@@ -210,6 +225,12 @@ impl From<CpuStep> for TimelineKind {
 impl From<DmaStep> for TimelineKind {
     fn from(step: DmaStep) -> TimelineKind {
         TimelineKind::Dma(step)
+    }
+}
+
+impl From<BackupCommand> for TimelineKind {
+    fn from(command: BackupCommand) -> TimelineKind {
+        TimelineKind::Backup(command)
     }
 }
 
@@ -276,6 +297,73 @@ pub enum IoDirection {
     Write,
 }
 
+/// What a game's access to the backup chip did: a command completed, or a write that went
+/// nowhere. The steps on the way (Flash's unlock writes, EEPROM's bits) aren't entries; the
+/// command they make is. Offsets are in the chip (Flash: across its banks).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum BackupCommand {
+    /// A write to the save area (`0x0E00_0000`) with no chip to take it: no backup detected
+    /// (no ID string in the ROM), and none given. The usual reason saves don't work.
+    NoChip { offset: u32, value: u8 },
+    /// A byte written to SRAM.
+    SramWrite { offset: u32, value: u8 },
+    /// Flash's ID mode switched on (reads at 0 and 1 show the chip's ID) or off.
+    FlashIdMode { on: bool },
+    /// A byte written to Flash: `value` written, `stored` what the byte holds after (a write
+    /// can only clear bits, so they differ if the byte wasn't erased first).
+    FlashWrite { offset: u32, value: u8, stored: u8 },
+    /// A 4 KB sector erased: `offset` its first byte.
+    FlashEraseSector { offset: u32 },
+    FlashEraseChip,
+    /// The 64 KB bank the save area shows (128 KB chips).
+    FlashBank { bank: u8 },
+    /// A write to Flash that no command expects (a broken unlock sequence, data written as if to
+    /// SRAM): ignored.
+    FlashUnexpected { offset: u32, value: u8 },
+    /// An EEPROM read request ran: the block's 64 bits are being read out.
+    EepromRead { block: u16 },
+    /// An EEPROM write ran: the block's 8 bytes stored.
+    EepromWrite { block: u16 },
+    /// Bits written to EEPROM that weren't a command (the length, the start bits, or the other
+    /// address width than the first command's): ignored.
+    EepromInvalid { bits: u16 },
+}
+
+impl BackupCommand {
+    /// Whether it changed what the chip holds (what a save file would).
+    pub fn changes_save(self) -> bool {
+        matches!(
+            self,
+            BackupCommand::SramWrite { .. }
+                | BackupCommand::FlashWrite { .. }
+                | BackupCommand::FlashEraseSector { .. }
+                | BackupCommand::FlashEraseChip
+                | BackupCommand::EepromWrite { .. }
+        )
+    }
+}
+
+impl fmt::Display for BackupCommand {
+    fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
+        match *self {
+            BackupCommand::NoChip { offset, value } => write!(f, "no chip: write {value:#04x} at {offset:#07x} ignored"),
+            BackupCommand::SramWrite { offset, value } => write!(f, "sram write {offset:#07x} = {value:#04x}"),
+            BackupCommand::FlashIdMode { on } => write!(f, "flash id mode {}", if on { "on" } else { "off" }),
+            BackupCommand::FlashWrite { offset, value, stored } if value == stored => write!(f, "flash write {offset:#07x} = {value:#04x}"),
+            BackupCommand::FlashWrite { offset, value, stored } => {
+                write!(f, "flash write {offset:#07x} = {value:#04x}, stored {stored:#04x} (not erased first)")
+            }
+            BackupCommand::FlashEraseSector { offset } => write!(f, "flash erase sector {offset:#07x}"),
+            BackupCommand::FlashEraseChip => write!(f, "flash erase chip"),
+            BackupCommand::FlashBank { bank } => write!(f, "flash bank {bank}"),
+            BackupCommand::FlashUnexpected { offset, value } => write!(f, "flash: write {value:#04x} at {offset:#06x} no command expects, ignored"),
+            BackupCommand::EepromRead { block } => write!(f, "eeprom read block {block:#05x}"),
+            BackupCommand::EepromWrite { block } => write!(f, "eeprom write block {block:#05x}"),
+            BackupCommand::EepromInvalid { bits } => write!(f, "eeprom: {bits} bits that aren't a command, ignored"),
+        }
+    }
+}
+
 /// One line per entry: the time, then what happened.
 impl fmt::Display for TimelineEntry {
     fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
@@ -314,6 +402,7 @@ impl fmt::Display for TimelineEntry {
                 let held = if names.is_empty() { "nothing".to_string() } else { names.join(" ") };
                 write!(f, "{:>12}  input held {held}", self.time)
             }
+            TimelineKind::Backup(command) => write!(f, "{:>12}  backup {command}", self.time),
         }
     }
 }

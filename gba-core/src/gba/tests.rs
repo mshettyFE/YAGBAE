@@ -578,7 +578,7 @@ mod dma {
             TimelineKind::Cpu(step) => Some(format!("cpu {:#x}", step.address)),
             TimelineKind::Io(access) => Some(format!("io {:#x}", access.offset)),
             TimelineKind::Dma(DmaStep { channel, source, destination, .. }) => Some(format!("dma{channel} {source:#x} -> {destination:#x}")),
-            TimelineKind::Event(_) | TimelineKind::Input(_) => None,
+            TimelineKind::Event(_) | TimelineKind::Input(_) | TimelineKind::Backup(_) => None,
         }).collect();
         let cpu = |offset: u32| format!("cpu {:#x}", CARTRIDGE_ENTRY + offset);
         let unit = |n: u32| format!("dma3 {:#x} -> {:#x}", IWRAM + 2 * n, COPY + 2 * n);

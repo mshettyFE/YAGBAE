@@ -8,6 +8,7 @@ mod rtc;
 use super::{KB, MB, load, store};
 use super::memory_map::RomWindow;
 use crate::state::{BackupState, ChipState};
+use crate::trace::BackupCommand;
 use eeprom::{AddressWidth, Eeprom};
 use flash::{Flash, FlashSize};
 use gpio::Gpio;
@@ -229,10 +230,13 @@ impl Cartridge {
     }
 
     /// A read at `offset` in `window` happened (not a peek): EEPROM moves on to its next bit.
-    pub(super) fn after_read(&mut self, window: RomWindow, offset: u32) {
-        if let Some(eeprom) = self.eeprom_at_mut(window, offset) && eeprom.after_read() {
-            self.save_changed = true;
-        }
+    /// Returns the command that read ran, if any (for the timeline).
+    pub(super) fn after_read(&mut self, window: RomWindow, offset: u32) -> Option<BackupCommand> {
+        let eeprom = self.eeprom_at_mut(window, offset)?;
+        let changed = eeprom.after_read();
+        let command = eeprom.take_command();
+        self.save_changed |= changed;
+        command
     }
 
     /// A write at `offset` in `window`: the GPIO port's registers take it, or EEPROM takes bit
@@ -298,15 +302,22 @@ impl Cartridge {
 
     /// The backup area at `offset`, unaligned. 8-bit bus: wider writes store the byte lane the
     /// address selects. Unverified.
-    pub(super) fn store_backup<T: Width>(&mut self, offset: u32, data: T) {
-        let byte = lane(data, offset);
+    /// Returns what the write did, for the timeline: a command, or nothing to take it.
+    pub(super) fn store_backup<T: Width>(&mut self, offset: u32, data: T) -> Option<BackupCommand> {
+        let value = lane(data, offset);
         match &mut self.backup {
             Backup::Sram(sram) => {
-                sram[offset as usize % SRAM_SIZE] = byte;
+                let offset = offset as usize % SRAM_SIZE;
+                sram[offset] = value;
                 self.save_changed = true;
+                Some(BackupCommand::SramWrite { offset: offset as u32, value })
             }
-            Backup::Flash(flash) => self.save_changed |= flash.write(offset, byte),
-            Backup::None | Backup::Eeprom(_) => {}
+            Backup::Flash(flash) => {
+                self.save_changed |= flash.write(offset, value);
+                flash.take_command()
+            }
+            // EEPROM is in the ROM area, not here.
+            Backup::None | Backup::Eeprom(_) => Some(BackupCommand::NoChip { offset, value }),
         }
     }
 

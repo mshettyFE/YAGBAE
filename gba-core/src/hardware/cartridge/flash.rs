@@ -8,6 +8,7 @@
 use super::super::KB;
 use super::super::unpredictable;
 use crate::state::FlashState;
+use crate::trace::BackupCommand;
 
 /// One 64 KB bank: what the `0x0E` area shows.
 const BANK_SIZE: usize = 64 * KB as usize;
@@ -86,6 +87,8 @@ pub struct Flash {
     id_mode: bool,
     /// The 64 KB bank the area shows (128 KB only).
     bank: usize,
+    /// The command the last write completed, for the timeline (`take_command`).
+    command: Option<BackupCommand>,
 }
 
 impl Flash {
@@ -94,7 +97,7 @@ impl Flash {
         let mut bytes = vec![ERASED; size.banks() * BANK_SIZE];
         let kept = save.len().min(bytes.len());
         bytes[..kept].copy_from_slice(&save[..kept]);
-        Flash { size, bytes: bytes.into_boxed_slice(), state: FlashStep::Ready, id_mode: false, bank: 0 }
+        Flash { size, bytes: bytes.into_boxed_slice(), state: FlashStep::Ready, id_mode: false, bank: 0, command: None }
     }
 
     pub fn state(&self) -> FlashState {
@@ -118,59 +121,63 @@ impl Flash {
     }
 
     /// A write of `value` at `offset`: the next step of a command. Returns whether the
-    /// contents changed.
+    /// contents changed; the command it completed, if any, is kept for `take_command`.
     pub fn write(&mut self, offset: u32, value: u8) -> bool {
-        let mut changed = false;
-        self.state = match (self.state, offset, value) {
+        use BackupCommand as C;
+        let (next, command) = match (self.state, offset, value) {
             (FlashStep::WritingByte, _, _) => {
                 // It can only clear bits, which is why sectors are erased first (*verify*).
                 let index = self.index(offset);
                 self.bytes[index] &= value;
-                changed = true;
-                FlashStep::Ready
+                (FlashStep::Ready, Some(C::FlashWrite { offset: index as u32, value, stored: self.bytes[index] }))
             }
             (FlashStep::SelectingBank, BANK_ADDRESS, bank) if (bank as usize) < self.size.banks() => {
                 self.bank = bank as usize;
-                FlashStep::Ready
+                (FlashStep::Ready, Some(C::FlashBank { bank }))
             }
-            (FlashStep::Ready, address, byte) if (address, byte) == UNLOCK_1 => FlashStep::Unlocking { erase: false },
-            (FlashStep::Erasing, address, byte) if (address, byte) == UNLOCK_1 => FlashStep::Unlocking { erase: true },
-            (FlashStep::Unlocking { erase }, address, byte) if (address, byte) == UNLOCK_2 => FlashStep::Unlocked { erase },
+            (FlashStep::Ready, address, byte) if (address, byte) == UNLOCK_1 => (FlashStep::Unlocking { erase: false }, None),
+            (FlashStep::Erasing, address, byte) if (address, byte) == UNLOCK_1 => (FlashStep::Unlocking { erase: true }, None),
+            (FlashStep::Unlocking { erase }, address, byte) if (address, byte) == UNLOCK_2 => (FlashStep::Unlocked { erase }, None),
             (FlashStep::Unlocked { erase: false }, COMMAND_ADDRESS, command) => match command {
                 ENTER_ID_MODE => {
                     self.id_mode = true;
-                    FlashStep::Ready
+                    (FlashStep::Ready, Some(C::FlashIdMode { on: true }))
                 }
                 TERMINATE => {
                     self.id_mode = false;
-                    FlashStep::Ready
+                    (FlashStep::Ready, Some(C::FlashIdMode { on: false }))
                 }
-                ERASE => FlashStep::Erasing,
-                WRITE_BYTE => FlashStep::WritingByte,
-                SELECT_BANK => FlashStep::SelectingBank,
+                ERASE => (FlashStep::Erasing, None),
+                WRITE_BYTE => (FlashStep::WritingByte, None),
+                SELECT_BANK => (FlashStep::SelectingBank, None),
                 _ => self.unexpected(offset, value),
             },
             (FlashStep::Unlocked { erase: true }, COMMAND_ADDRESS, ERASE_CHIP) => {
                 self.bytes.fill(ERASED);
-                changed = true;
-                FlashStep::Ready
+                (FlashStep::Ready, Some(C::FlashEraseChip))
             }
             (FlashStep::Unlocked { erase: true }, sector, ERASE_SECTOR) if sector as usize % SECTOR_SIZE == 0 => {
                 let start = self.index(sector);
                 self.bytes[start..][..SECTOR_SIZE].fill(ERASED);
-                changed = true;
-                FlashStep::Ready
+                (FlashStep::Ready, Some(C::FlashEraseSector { offset: start as u32 }))
             }
-            (_, COMMAND_ADDRESS, TERMINATE) => FlashStep::Ready,
+            (_, COMMAND_ADDRESS, TERMINATE) => (FlashStep::Ready, None),
             _ => self.unexpected(offset, value),
         };
-        changed
+        self.state = next;
+        self.command = command;
+        command.is_some_and(BackupCommand::changes_save)
+    }
+
+    /// The command the last write completed, if any (once: taking it clears it).
+    pub fn take_command(&mut self) -> Option<BackupCommand> {
+        self.command.take()
     }
 
     /// A write no command expects: the command is dropped.
-    fn unexpected(&self, offset: u32, value: u8) -> FlashStep {
+    fn unexpected(&self, offset: u32, value: u8) -> (FlashStep, Option<BackupCommand>) {
         unpredictable::flash_unexpected_write(offset, value);
-        FlashStep::Ready
+        (FlashStep::Ready, Some(BackupCommand::FlashUnexpected { offset, value }))
     }
 
     /// Where `offset` in the area is in `bytes`: in the selected bank.

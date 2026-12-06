@@ -16,6 +16,7 @@ use std::collections::VecDeque;
 use super::super::KB;
 use super::super::unpredictable;
 use crate::state::EepromState;
+use crate::trace::BackupCommand;
 
 /// Reads return 0 for "ca. 108368 clock cycles (ca. 6.5ms)" after a write.
 pub const BUSY_CYCLES: u64 = 108_368;
@@ -95,6 +96,8 @@ pub struct Eeprom {
     output: VecDeque<bool>,
     /// The end of the busy period after the last write.
     ready_at: u64,
+    /// The command the last read ran, for the timeline (`take_command`).
+    command: Option<BackupCommand>,
 }
 
 impl Eeprom {
@@ -104,7 +107,7 @@ impl Eeprom {
         let mut bytes = vec![FRESH; MAX_SIZE];
         let kept = save.len().min(MAX_SIZE);
         bytes[..kept].copy_from_slice(&save[..kept]);
-        Eeprom { bytes: bytes.into_boxed_slice(), width, input: Vec::new(), last_input_at: 0, output: VecDeque::new(), ready_at: 0 }
+        Eeprom { bytes: bytes.into_boxed_slice(), width, input: Vec::new(), last_input_at: 0, output: VecDeque::new(), ready_at: 0, command: None }
     }
 
     pub fn state(&self, now: u64) -> EepromState {
@@ -151,6 +154,11 @@ impl Eeprom {
         written
     }
 
+    /// The command the last read ran, if any (once: taking it clears it).
+    pub fn take_command(&mut self) -> Option<BackupCommand> {
+        self.command.take()
+    }
+
     /// The command the bits written make, if any were written.
     fn pending(&self) -> Option<Command> {
         if self.input.is_empty() {
@@ -191,6 +199,7 @@ impl Eeprom {
         self.input.clear();
         match command {
             Command::Read { width, block } => {
+                self.command = Some(BackupCommand::EepromRead { block: block as u16 });
                 self.width = Some(width);
                 let data = &self.bytes[block * BLOCK_BYTES..][..BLOCK_BYTES];
                 let data_bits = data.iter().flat_map(|byte| (0..u8::BITS).rev().map(move |bit| byte >> bit & 1 != 0));
@@ -198,12 +207,14 @@ impl Eeprom {
                 false
             }
             Command::Write { width, block, data } => {
+                self.command = Some(BackupCommand::EepromWrite { block: block as u16 });
                 self.width = Some(width);
                 self.bytes[block * BLOCK_BYTES..][..BLOCK_BYTES].copy_from_slice(&data);
                 self.ready_at = self.last_input_at + BUSY_CYCLES;
                 true
             }
             Command::Invalid => {
+                self.command = Some(BackupCommand::EepromInvalid { bits: bits as u16 });
                 unpredictable::eeprom_invalid_command(bits);
                 false
             }

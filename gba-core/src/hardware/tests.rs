@@ -158,6 +158,88 @@ fn flash_through_the_bus() {
     assert!(hw.take_save_changed());
 }
 
+/// The timeline's backup entries, from the game's bus accesses (not pokes).
+mod backup_timeline {
+    use super::*;
+    use crate::trace::{BackupCommand as C, TimelineCapacity, TimelineKind};
+
+    fn traced(cartridge: Cartridge) -> Hardware {
+        let mut hw = Hardware::default();
+        hw.insert(cartridge);
+        hw.enable_timeline(TimelineCapacity::all(64));
+        hw
+    }
+
+    fn backups(hw: &Hardware) -> Vec<C> {
+        hw.timeline().iter().filter_map(|entry| if let TimelineKind::Backup(command) = entry.kind { Some(command) } else { None }).collect()
+    }
+
+    /// `[5555] = AA`, `[2AAA] = 55`, then `command` at `address`.
+    fn flash_command(hw: &mut Hardware, address: u32, command: u8) {
+        hw.write8(0x0E00_5555, 0xAA, NonSeq);
+        hw.write8(0x0E00_2AAA, 0x55, NonSeq);
+        hw.write8(0x0E00_0000 + address, command, NonSeq);
+    }
+
+    /// An SRAM write, through the mirror, at its offset in the chip; a poke isn't recorded.
+    #[test]
+    fn sram_writes() {
+        let mut hw = traced(Cartridge::default().with_backup_type(cartridge::BackupType::Sram));
+        hw.write8(0x0E00_8005, 0x77, NonSeq);
+        hw.poke(0x0E00_0001, 0x12u8);
+        assert_eq!(backups(&hw), [C::SramWrite { offset: 0x0005, value: 0x77 }]);
+    }
+
+    /// No backup detected: the game's writes go nowhere, and say so. The wider write's byte is
+    /// its addressed lane.
+    #[test]
+    fn writes_with_no_chip() {
+        let mut hw = traced(Cartridge::default());
+        hw.write16(0x0E00_0002, 0xAABB, NonSeq);
+        assert_eq!(backups(&hw), [C::NoChip { offset: 0x0002, value: 0xBB }]);
+    }
+
+    /// A Flash session: ID mode on and off, a write, a second write ANDed into the first (not
+    /// erased), a sector erase, the bank, and a write in bank 1 at its offset in the chip. The
+    /// unlock writes aren't entries.
+    #[test]
+    fn flash_commands() {
+        let mut hw = traced(Cartridge::default().with_backup_type(cartridge::BackupType::Flash128K));
+        flash_command(&mut hw, 0x5555, 0x90);
+        flash_command(&mut hw, 0x5555, 0xF0);
+        flash_command(&mut hw, 0x5555, 0xA0);
+        hw.write8(0x0E00_0010, 0x3C, NonSeq);
+        flash_command(&mut hw, 0x5555, 0xA0);
+        hw.write8(0x0E00_0010, 0xC3, NonSeq);
+        flash_command(&mut hw, 0x5555, 0x80);
+        flash_command(&mut hw, 0x3000, 0x30);
+        flash_command(&mut hw, 0x5555, 0xB0);
+        hw.write8(0x0E00_0000, 1, NonSeq);
+        flash_command(&mut hw, 0x5555, 0xA0);
+        hw.write8(0x0E00_0020, 0x11, NonSeq);
+        assert_eq!(
+            backups(&hw),
+            [
+                C::FlashIdMode { on: true },
+                C::FlashIdMode { on: false },
+                C::FlashWrite { offset: 0x10, value: 0x3C, stored: 0x3C },
+                C::FlashWrite { offset: 0x10, value: 0xC3, stored: 0x00 },
+                C::FlashEraseSector { offset: 0x3000 },
+                C::FlashBank { bank: 1 },
+                C::FlashWrite { offset: 0x1_0020, value: 0x11, stored: 0x11 },
+            ]
+        );
+    }
+
+    #[cfg(not(feature = "strict"))]
+    #[test]
+    fn a_stray_flash_write() {
+        let mut hw = traced(Cartridge::default().with_backup_type(cartridge::BackupType::Flash64K));
+        hw.write8(0x0E00_0010, 0x00, NonSeq);
+        assert_eq!(backups(&hw), [C::FlashUnexpected { offset: 0x10, value: 0x00 }]);
+    }
+}
+
 /// BIOS read protection: data reads of the BIOS work only while the CPU runs it; otherwise they
 /// return the last word fetched from it (GBATEK "BIOS Memory").
 mod bios_protection {
@@ -492,6 +574,51 @@ mod dma {
         hw.dma_step();
         let kinds: Vec<TimelineKind> = hw.timeline().iter().map(|e| e.kind).collect();
         assert!(matches!(kinds.as_slice(), [TimelineKind::Dma(_), TimelineKind::Io(_)]), "{kinds:?}");
+    }
+
+    /// EEPROM's commands in the timeline, each when it runs (at the first read after its
+    /// bits): a write of block 5, then a read request for it.
+    #[test]
+    fn eeprom_commands_in_the_timeline() {
+        use crate::trace::{BackupCommand as C, TimelineCapacity, TimelineKind};
+        const EEPROM: u32 = 0x0D00_0000;
+        const COMMAND: u32 = 0x0200_0000;
+        let bits = |value: u64, count: usize| (0..count).rev().map(move |bit| (value >> bit & 1) as u16);
+        let mut hw = Hardware::default();
+        hw.insert(Cartridge::default().with_backup_type(cartridge::BackupType::Eeprom));
+        hw.enable_timeline(TimelineCapacity::all(1024));
+        let send = |hw: &mut Hardware, command: Vec<u16>| {
+            for (i, &bit) in command.iter().enumerate() {
+                hw.poke(COMMAND + 2 * i as u32, bit);
+            }
+            start_dma3(hw, COMMAND, EEPROM, command.len() as u16, 0);
+            run_dma(hw);
+            hw.read16(EEPROM, NonSeq);
+        };
+        send(&mut hw, [vec![1, 0], bits(5, 6).collect(), bits(0, 64).collect(), vec![0]].concat());
+        send(&mut hw, [vec![1, 1], bits(5, 6).collect(), vec![0]].concat());
+        for _ in 0..4 {
+            hw.read16(EEPROM, NonSeq); // reading the block out runs no command
+        }
+        let backups: Vec<C> = hw.timeline().iter().filter_map(|e| if let TimelineKind::Backup(c) = e.kind { Some(c) } else { None }).collect();
+        assert_eq!(backups, [C::EepromWrite { block: 5 }, C::EepromRead { block: 5 }]);
+    }
+
+    /// Bits that aren't an EEPROM command show up, with their count, at the read that drops them.
+    #[cfg(not(feature = "strict"))]
+    #[test]
+    fn eeprom_bits_that_arent_a_command_in_the_timeline() {
+        use crate::trace::{BackupCommand as C, TimelineCapacity, TimelineKind};
+        const EEPROM: u32 = 0x0D00_0000;
+        let mut hw = Hardware::default();
+        hw.insert(Cartridge::default().with_backup_type(cartridge::BackupType::Eeprom));
+        hw.enable_timeline(TimelineCapacity::all(64));
+        for _ in 0..10 {
+            hw.write16(EEPROM, 1, NonSeq);
+        }
+        hw.read16(EEPROM, NonSeq);
+        let backups: Vec<C> = hw.timeline().iter().filter_map(|e| if let TimelineKind::Backup(c) = e.kind { Some(c) } else { None }).collect();
+        assert_eq!(backups, [C::EepromInvalid { bits: 10 }]);
     }
 
     /// EEPROM as games use it, through DMA 3 in halfwords, one bit each: a write of block 2,

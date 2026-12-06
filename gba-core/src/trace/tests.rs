@@ -116,7 +116,7 @@ fn io_entries_print_address_and_value_at_their_size() {
 /// Each ring is sized on its own.
 #[test]
 fn capacities_are_per_ring() {
-    let mut timeline = Timeline::new(TimelineCapacity { events: 1, io: 3, steps: 2, dma: 1, input: 1 });
+    let mut timeline = Timeline::new(TimelineCapacity { events: 1, io: 3, steps: 2, dma: 1, input: 1, backup: 1 });
     for time in 0..5 {
         timeline.event(time, LINE_END);
         timeline.io(time, io(IoDirection::Read, 0x006, Size::Half, time as u32));
@@ -158,4 +158,45 @@ fn input_changes_print_the_keys_held() {
     let entry = |held: Keys| TimelineEntry { seq: 0, time: 64, kind: TimelineKind::Input(held) }.to_string();
     assert_eq!(entry([Key::Start, Key::A].into_iter().collect()), "          64  input held A Start");
     assert_eq!(entry(Keys::default()), "          64  input held nothing");
+}
+
+/// Each backup entry's line: what happened to the save, in words.
+#[test]
+fn backup_entries_print() {
+    use BackupCommand as C;
+    let cases = [
+        (C::NoChip { offset: 0x123, value: 0x5A }, "no chip: write 0x5a at 0x00123 ignored"),
+        (C::SramWrite { offset: 0x7FFF, value: 0x01 }, "sram write 0x07fff = 0x01"),
+        (C::FlashIdMode { on: true }, "flash id mode on"),
+        (C::FlashWrite { offset: 0x1_0010, value: 0x5A, stored: 0x5A }, "flash write 0x10010 = 0x5a"),
+        (C::FlashWrite { offset: 0x10, value: 0x3C, stored: 0x30 }, "flash write 0x00010 = 0x3c, stored 0x30 (not erased first)"),
+        (C::FlashEraseSector { offset: 0x3000 }, "flash erase sector 0x03000"),
+        (C::FlashEraseChip, "flash erase chip"),
+        (C::FlashBank { bank: 1 }, "flash bank 1"),
+        (C::FlashUnexpected { offset: 0x10, value: 0x00 }, "flash: write 0x00 at 0x0010 no command expects, ignored"),
+        (C::EepromRead { block: 2 }, "eeprom read block 0x002"),
+        (C::EepromWrite { block: 0x3FF }, "eeprom write block 0x3ff"),
+        (C::EepromInvalid { bits: 10 }, "eeprom: 10 bits that aren't a command, ignored"),
+    ];
+    for (command, text) in cases {
+        let entry = TimelineEntry { seq: 0, time: 5000, kind: TimelineKind::Backup(command) };
+        assert_eq!(entry.to_string(), format!("        5000  backup {text}"));
+    }
+}
+
+/// Only what changes the chip's contents changes the save.
+#[test]
+fn which_backup_commands_change_the_save() {
+    use BackupCommand as C;
+    let changes = [C::SramWrite { offset: 0, value: 0 }, C::FlashWrite { offset: 0, value: 0, stored: 0 }, C::FlashEraseSector { offset: 0 }, C::FlashEraseChip, C::EepromWrite { block: 0 }];
+    let leaves = [
+        C::NoChip { offset: 0, value: 0 },
+        C::FlashIdMode { on: true },
+        C::FlashBank { bank: 1 },
+        C::FlashUnexpected { offset: 0, value: 0 },
+        C::EepromRead { block: 0 },
+        C::EepromInvalid { bits: 3 },
+    ];
+    assert!(changes.iter().all(|command| command.changes_save()));
+    assert!(leaves.iter().all(|command| !command.changes_save()));
 }

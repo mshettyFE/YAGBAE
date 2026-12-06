@@ -21,7 +21,7 @@ use crate::bus::{Access, Bus, Size, Timed, Width};
 use crate::state::{BackupState, InterruptState, KeypadState, PpuState, SchedulerState, TimerState, WaitState};
 use crate::profile::{AccessKey, AccessKind, Profile, ProfileCounts};
 use crate::watch::{Watches, Watchpoint};
-use crate::trace::{CpuStep, DmaStep, IoAccess, IoDirection, Timeline, TimelineCapacity, TimelineEntry};
+use crate::trace::{BackupCommand, CpuStep, DmaStep, IoAccess, IoDirection, Timeline, TimelineCapacity, TimelineEntry};
 use clocked::{Clocked, Signals, dispatch};
 pub(crate) use clocked::Timing;
 use interrupts::Interrupts;
@@ -215,7 +215,13 @@ impl Hardware {
         match m.target {
             Target::Io => self.trace_io(IoDirection::Read, m, addr, T::SIZE, value.to_u32()),
             // An EEPROM read strobe: the chip moves on to its next bit.
-            Target::Rom { window } => self.cartridge.after_read(window, m.offset(addr)),
+            Target::Rom { window } => {
+                if let Some(command) = self.cartridge.after_read(window, m.offset(addr))
+                    && let Some(timeline) = &mut self.timeline
+                {
+                    timeline.backup(self.scheduler.now, command);
+                }
+            }
             _ => {}
         }
         let cycles = self.wait_states.cost(m, align(addr, T::SIZE), T::SIZE, access);
@@ -252,7 +258,10 @@ impl Hardware {
         match m.target {
             Target::Bios => store(&mut self.bios, offset, data),
             Target::Rom { .. } => self.cartridge.poke_rom(offset, data),
-            _ => self.store_at(m, addr, data),
+            // Not a bus access: a backup command it completes isn't recorded.
+            _ => {
+                self.store_at(m, addr, data);
+            }
         }
     }
 
@@ -289,15 +298,23 @@ impl Hardware {
         if m.target == Target::Io {
             self.trace_io(IoDirection::Write, m, addr, T::SIZE, data.to_u32());
         }
-        self.store_at(m, addr, data);
+        if let Some(command) = self.store_at(m, addr, data)
+            && let Some(timeline) = &mut self.timeline
+        {
+            timeline.backup(self.scheduler.now, command);
+        }
         let cycles = self.wait_states.cost(m, align(addr, T::SIZE), T::SIZE, access);
         self.charge((), cycles)
     }
 
     /// Store `data` at `addr` in `m` as the bus would (read-only regions ignore it, byte-write
-    /// quirks apply). Forced down to alignment like reads.
-    fn store_at<T: Width>(&mut self, m: &Mapping, addr: u32, data: T) {
+    /// quirks apply). Forced down to alignment like reads. Returns what a write to the save area
+    /// did, for the timeline (which `poke` doesn't record).
+    fn store_at<T: Width>(&mut self, m: &Mapping, addr: u32, data: T) -> Option<BackupCommand> {
         let offset = m.offset(align(addr, T::SIZE));
+        if m.target == Target::Save {
+            return self.cartridge.store_backup(m.offset(addr), data);
+        }
         match m.target {
             Target::Bios => {} // read-only
             Target::Rom { window } => self.cartridge.store_rom(window, offset, data, self.scheduler.now),
@@ -307,8 +324,9 @@ impl Hardware {
             Target::Palette => self.ppu.write_video(Region::Palette, offset, data, self.scheduler.now),
             Target::Vram => self.ppu.write_video(Region::Vram, offset, data, self.scheduler.now),
             Target::Oam => self.ppu.write_video(Region::Oam, offset, data, self.scheduler.now),
-            Target::Save => self.cartridge.store_backup(m.offset(addr), data),
+            Target::Save => unreachable!("handled above"),
         }
+        None
     }
 
     /// Device snapshots (see `state`).

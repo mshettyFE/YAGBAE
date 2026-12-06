@@ -18,7 +18,7 @@ const FRAMES: u32 = 10;
 const FLASH_FRAMES: u32 = 120;
 
 /// What a failure dump shows: the last stretch of code, and the device activity around it.
-const DUMP: TimelineCapacity = TimelineCapacity { events: 16, io: 32, steps: 48, dma: 16, input: 1 };
+const DUMP: TimelineCapacity = TimelineCapacity { events: 16, io: 32, steps: 48, dma: 16, input: 1, backup: 32 };
 
 /// Where an SWI and an IRQ jump: into the BIOS, which isn't there. A failing ROM prints its
 /// result through a BIOS call, so the harness stops at these, before running into empty memory,
