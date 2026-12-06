@@ -70,7 +70,7 @@ fn byte_writes_reach_registers_with_a_mask() {
 #[test]
 fn waitcnt_routes_to_wait_states_and_changes_rom_timing() {
     let mut hw = Hardware::default();
-    hw.load_rom(vec![0; 0x100]);
+    hw.insert(vec![0; 0x100]);
     assert_eq!(hw.read16(0x0800_0002, Seq).cycles, 3, "reset: window 0 sequential = 2 wait states");
     hw.write16(WAITCNT, 0x4317, NonSeq);
     assert_eq!(read16(&mut hw, WAITCNT), 0x4317);

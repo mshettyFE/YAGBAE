@@ -2,7 +2,7 @@
 //! properly
 
 mod bus_latch;
-mod cartridge;
+pub(crate) mod cartridge;
 mod clocked;
 mod dma;
 pub(crate) mod interrupts;
@@ -152,9 +152,19 @@ impl Hardware {
         self.bios[..image.len()].copy_from_slice(image);
     }
 
-    /// Insert a cartridge holding `image`. Panics if it's larger than 32 MB.
-    pub fn load_rom(&mut self, image: Vec<u8>) {
-        self.cartridge = Cartridge::new(image);
+    /// Insert `cartridge` (or a ROM, with its backup detected).
+    pub fn insert(&mut self, cartridge: impl Into<Cartridge>) {
+        self.cartridge = cartridge.into();
+    }
+
+    /// The backup's contents, as a save file (see `Cartridge::save`).
+    pub fn save(&self) -> Option<&[u8]> {
+        self.cartridge.save()
+    }
+
+    /// Whether the backup was written since the last call.
+    pub fn take_save_changed(&mut self) -> bool {
+        self.cartridge.take_save_changed()
     }
 
     /// The access path for every read: the value (`load`), plus the side effects of a real

@@ -11,6 +11,7 @@ use crate::state::{CpuState, InterruptState, KeypadState, Keys, PpuState, Schedu
 use crate::profile::Profile;
 use crate::trace::{CpuStep, StepKind, TimelineCapacity, TimelineEntry};
 use crate::hardware::Hardware;
+use crate::hardware::cartridge::Cartridge;
 use crate::hardware::ppu::Frame;
 use crate::watch::{Master, WatchHit, Watchpoint};
 
@@ -43,28 +44,28 @@ pub struct Gba {
 }
 
 impl Gba {
-    /// A console with `rom` inserted, started without a BIOS: as if the BIOS had just jumped to
-    /// the cartridge. The BIOS area is zeros, so an `swi` runs nothing useful.
-    pub fn new(rom: Vec<u8>) -> Gba {
-        Gba::skipping_boot(rom, Hardware::default())
+    /// A console with `cartridge` (or a ROM) inserted, started without a BIOS: as if the BIOS
+    /// had just jumped to the cartridge. The BIOS area is zeros, so an `swi` runs nothing useful.
+    pub fn new(cartridge: impl Into<Cartridge>) -> Gba {
+        Gba::skipping_boot(cartridge.into(), Hardware::default())
     }
 
-    /// A console with `rom` inserted and `bios` as its BIOS (at most 16 KB), started as if the
-    /// BIOS had just booted it: the same start as `new`, but `swi` runs the BIOS's code. See
-    /// `design/bios.md`.
-    pub fn with_bios(rom: Vec<u8>, bios: &[u8]) -> Gba {
+    /// A console with `cartridge` inserted and `bios` as its BIOS (at most 16 KB), started as
+    /// if the BIOS had just booted it: the same start as `new`, but `swi` runs the BIOS's code.
+    /// See `design/bios.md`.
+    pub fn with_bios(cartridge: impl Into<Cartridge>, bios: &[u8]) -> Gba {
         let mut hardware = Hardware::default();
         hardware.load_bios(bios);
-        Gba::skipping_boot(rom, hardware)
+        Gba::skipping_boot(cartridge.into(), hardware)
     }
 
-    /// A console with `rom` inserted and `bios` as its BIOS, at power-on: the CPU starts at the
-    /// reset vector, and the BIOS boots the cartridge itself (its boot screen, then a jump to
-    /// `0x0800_0000`).
-    pub fn boot(rom: Vec<u8>, bios: &[u8]) -> Gba {
+    /// A console with `cartridge` inserted and `bios` as its BIOS, at power-on: the CPU starts
+    /// at the reset vector, and the BIOS boots the cartridge itself (its boot screen, then a
+    /// jump to `0x0800_0000`).
+    pub fn boot(cartridge: impl Into<Cartridge>, bios: &[u8]) -> Gba {
         let mut hardware = Hardware::default();
         hardware.load_bios(bios);
-        hardware.load_rom(rom);
+        hardware.insert(cartridge);
         let mut cpu = CPU::default();
         cpu.reset(&mut hardware);
         Gba { cpu, hardware, breakpoints: BTreeSet::new() }
@@ -73,13 +74,13 @@ impl Gba {
     /// `new`, with the hardware's timers and PPU filling the scheduler as `timing` says: for
     /// checking the two modes against each other on whole programs.
     #[cfg(test)]
-    pub(crate) fn with_timing(rom: Vec<u8>, timing: crate::hardware::Timing) -> Gba {
-        Gba::skipping_boot(rom, Hardware::new(timing))
+    pub(crate) fn with_timing(cartridge: impl Into<Cartridge>, timing: crate::hardware::Timing) -> Gba {
+        Gba::skipping_boot(cartridge.into(), Hardware::new(timing))
     }
 
-    /// `rom` in `hardware`, both started as the BIOS leaves them when it jumps to the cartridge.
-    fn skipping_boot(rom: Vec<u8>, mut hardware: Hardware) -> Gba {
-        hardware.load_rom(rom);
+    /// `cartridge` in `hardware`, both started as the BIOS leaves them when it jumps to it.
+    fn skipping_boot(cartridge: Cartridge, mut hardware: Hardware) -> Gba {
+        hardware.insert(cartridge);
         let mut cpu = CPU::default();
         hardware.skip_bios();
         cpu.skip_bios(&mut hardware);
@@ -210,6 +211,18 @@ impl Gba {
             let address = self.cpu.next_instruction_address();
             self.hardware.trace_step(CpuStep { kind, address, opcode: self.cpu.next_opcode(), cpsr: self.cpu.cpsr() });
         }
+    }
+
+    /// The backup's contents, as a save file: what to write to disk. `None` without a backup
+    /// (or with one not emulated yet: Flash, EEPROM).
+    pub fn save(&self) -> Option<&[u8]> {
+        self.hardware.save()
+    }
+
+    /// Whether the backup was written since the last call: when there's something new to
+    /// save. Pokes count.
+    pub fn save_changed(&mut self) -> bool {
+        self.hardware.take_save_changed()
     }
 
     /// The keys held down from now on, until the next call: the player's input. Call between

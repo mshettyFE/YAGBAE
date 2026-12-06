@@ -12,7 +12,7 @@ const HBLANK_FLAG: u16 = 1 << 1;
 fn filled() -> Hardware {
     let mut hw = Hardware::default();
     hw.load_bios(&[0x11, 0x22, 0x33, 0x44]);
-    hw.load_rom(vec![0x55, 0x66, 0x77, 0x88]);
+    hw.insert(Cartridge::new(vec![0x55, 0x66, 0x77, 0x88]).with_backup_type(cartridge::BackupType::Sram));
     for (addr, value) in [(0x0200_0010, 0xAABB_CCDD), (0x0300_0020, 0x1234_5678), (0x0500_0000, 0x7FFF_001F), (0x0600_0100, 0xCAFE_F00D), (0x0700_0008, 0x0102_0304)] {
         hw.write32(addr, value, NonSeq);
     }

@@ -981,3 +981,30 @@ mod frame {
         }
     }
 }
+
+/// A save goes in with the cartridge, a game's store reaches it, and it comes back out.
+mod save {
+    use super::*;
+    use crate::Cartridge;
+
+    const MOV_R0_SRAM: u32 = 0xE3A0_040E; // mov r0, #0x0E000000
+    const MOV_R1_0X42: u32 = 0xE3A0_1042; // mov r1, #0x42
+    const STRB_R1_R0_1: u32 = 0xE5C0_1001; // strb r1, [r0, #1]
+
+    #[test]
+    fn round_trips_through_a_game() {
+        let mut image = rom(&[MOV_R0_SRAM, MOV_R1_0X42, STRB_R1_R0_1, B_SELF]);
+        image.extend(b"SRAM_V113\0\0\0"); // the ID, word-aligned
+        let mut gba = Gba::new(Cartridge::new(image).with_save(&[0x11, 0x22]));
+        assert_eq!(gba.peek8(0x0E00_0000), 0x11, "the save handed in");
+        assert!(!gba.save_changed());
+        gba.run(4);
+        assert!(gba.save_changed());
+        assert_eq!(gba.save().map(|save| &save[..2]), Some(&[0x11, 0x42][..]));
+    }
+
+    #[test]
+    fn none_without_a_backup() {
+        assert_eq!(Gba::new(rom(&[B_SELF])).save(), None);
+    }
+}

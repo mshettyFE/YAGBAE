@@ -7,6 +7,13 @@ fn read32(hw: &mut Hardware, addr: u32) -> u32 {
     hw.read32(addr, NonSeq).value
 }
 
+/// No ROM, and SRAM as the backup.
+fn with_sram() -> Hardware {
+    let mut hw = Hardware::default();
+    hw.insert(Cartridge::default().with_backup_type(cartridge::BackupType::Sram));
+    hw
+}
+
 /// Every writable RAM keeps what's written to it, at its first and last word and through a
 /// mirror.
 #[test]
@@ -80,7 +87,7 @@ fn byte_writes_to_video_memory() {
 fn bios_and_rom_are_read_only() {
     let mut hw = Hardware::default();
     hw.load_bios(&[0x11, 0x22, 0x33, 0x44]);
-    hw.load_rom(vec![0x55, 0x66, 0x77, 0x88]);
+    hw.insert(vec![0x55, 0x66, 0x77, 0x88]);
     hw.write32(0x0000_0000, 0, NonSeq);
     hw.write32(0x0800_0000, 0, NonSeq);
     hw.fetch32(0x0000_0000, NonSeq); // running the BIOS, so it can be read (see `bios_protection`)
@@ -91,7 +98,7 @@ fn bios_and_rom_are_read_only() {
 #[test]
 fn every_rom_window_sees_the_same_rom() {
     let mut hw = Hardware::default();
-    hw.load_rom(vec![0x55, 0x66, 0x77, 0x88]);
+    hw.insert(vec![0x55, 0x66, 0x77, 0x88]);
     for window in [0x0800_0000, 0x0A00_0000, 0x0C00_0000] {
         assert_eq!(read32(&mut hw, window), 0x8877_6655, "{window:#x}");
     }
@@ -101,7 +108,7 @@ fn every_rom_window_sees_the_same_rom() {
 #[test]
 fn reads_past_the_rom_return_the_address() {
     let mut hw = Hardware::default();
-    hw.load_rom(vec![0; 0x100]);
+    hw.insert(vec![0; 0x100]);
     assert_eq!(hw.read16(0x0800_0100, NonSeq).value, 0x0080);
     assert_eq!(read32(&mut hw, 0x0800_0200), 0x0101_0100);
     assert_eq!(hw.read8(0x0800_0201, NonSeq).value, 0x01, "high byte of the halfword 0x0100");
@@ -111,7 +118,7 @@ fn reads_past_the_rom_return_the_address() {
 
 #[test]
 fn save_memory_is_8_bit() {
-    let mut hw = Hardware::default();
+    let mut hw = with_sram();
     hw.write8(0x0E00_0001, 0x5A, NonSeq);
     assert_eq!(hw.read8(0x0E00_0001, NonSeq).value, 0x5A);
     assert_eq!(hw.read16(0x0E00_0001, NonSeq).value, 0x5A5A, "the byte repeated");
@@ -122,7 +129,7 @@ fn save_memory_is_8_bit() {
 /// A wider write to save memory stores only the byte lane its address selects. *Verify*.
 #[test]
 fn a_wide_write_to_save_memory_stores_the_addressed_lane() {
-    let mut hw = Hardware::default();
+    let mut hw = with_sram();
     hw.write32(0x0E00_0002, 0x4433_2211, NonSeq);
     assert_eq!(hw.read8(0x0E00_0002, NonSeq).value, 0x33, "lane 2 of the word");
     assert_eq!(hw.read8(0x0E00_0000, NonSeq).value, 0x00, "nothing else written");
@@ -237,7 +244,7 @@ mod open_bus {
     #[test]
     fn a_thumb_fetch_on_a_16_bit_bus_repeats_the_halfword() {
         let mut hw = Hardware::default();
-        hw.load_rom(vec![0x11, 0x11, 0x22, 0x22]);
+        hw.insert(vec![0x11, 0x11, 0x22, 0x22]);
         hw.write32(0x0200_0000, 0x4444_3333, NonSeq);
         hw.write32(0x0500_0000, 0x6666_5555, NonSeq);
         hw.write32(0x0600_0000, 0x8888_7777, NonSeq);
