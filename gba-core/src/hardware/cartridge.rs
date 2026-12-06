@@ -1,13 +1,12 @@
-//! The Game Pak: its ROM, and the backup chip a game saves to.
-//!
-//! SRAM and EEPROM are emulated so far. Flash is detected, but acts as no backup until it's
-//! done.
+//! The Game Pak: its ROM, and the backup chip a game saves to: SRAM, Flash or EEPROM.
 
 mod eeprom;
+mod flash;
 
 use super::{KB, MB, load, store};
 use super::memory_map::RomWindow;
 use eeprom::{AddressWidth, Eeprom};
+use flash::{Flash, FlashSize};
 #[cfg(test)]
 pub(super) use eeprom::BUSY_CYCLES;
 use crate::bits::{bits, lane, repeat_byte};
@@ -67,6 +66,7 @@ impl BackupType {
 enum Backup {
     None,
     Sram(Box<[u8]>),
+    Flash(Flash),
     Eeprom(Eeprom),
 }
 
@@ -80,11 +80,12 @@ impl Backup {
                 sram[..kept].copy_from_slice(&save[..kept]);
                 Backup::Sram(sram.into_boxed_slice())
             }
+            BackupType::Flash64K => Backup::Flash(Flash::new(FlashSize::K64, save)),
+            BackupType::Flash128K => Backup::Flash(Flash::new(FlashSize::K128, save)),
             BackupType::Eeprom512 => Backup::Eeprom(Eeprom::new(Some(AddressWidth::Six), save)),
             BackupType::Eeprom8K => Backup::Eeprom(Eeprom::new(Some(AddressWidth::Fourteen), save)),
             BackupType::Eeprom => Backup::Eeprom(Eeprom::new(None, save)),
-            // Not emulated yet.
-            _ => Backup::None,
+            BackupType::None => Backup::None,
         }
     }
 
@@ -93,6 +94,7 @@ impl Backup {
         match self {
             Backup::None => None,
             Backup::Sram(sram) => Some(sram),
+            Backup::Flash(flash) => Some(flash.contents()),
             Backup::Eeprom(eeprom) => eeprom.contents(),
         }
     }
@@ -148,8 +150,8 @@ impl Cartridge {
         self.kind
     }
 
-    /// The backup's contents, as a save file, or `None` without one (or one not emulated yet,
-    /// or EEPROM before its size is known).
+    /// The backup's contents, as a save file, or `None` without one (or EEPROM before its
+    /// size is known).
     pub(super) fn save(&self) -> Option<&[u8]> {
         self.backup.contents()
     }
@@ -226,6 +228,7 @@ impl Cartridge {
         let byte = match &self.backup {
             Backup::None | Backup::Eeprom(_) => NO_BACKUP,
             Backup::Sram(sram) => sram[offset as usize % SRAM_SIZE],
+            Backup::Flash(flash) => flash.read(offset),
         };
         T::from_u32(repeat_byte(byte))
     }
@@ -233,9 +236,14 @@ impl Cartridge {
     /// The backup area at `offset`, unaligned. 8-bit bus: wider writes store the byte lane the
     /// address selects. Unverified.
     pub(super) fn store_backup<T: Width>(&mut self, offset: u32, data: T) {
-        if let Backup::Sram(sram) = &mut self.backup {
-            sram[offset as usize % SRAM_SIZE] = lane(data, offset);
-            self.save_changed = true;
+        let byte = lane(data, offset);
+        match &mut self.backup {
+            Backup::Sram(sram) => {
+                sram[offset as usize % SRAM_SIZE] = byte;
+                self.save_changed = true;
+            }
+            Backup::Flash(flash) => self.save_changed |= flash.write(offset, byte),
+            Backup::None | Backup::Eeprom(_) => {}
         }
     }
 

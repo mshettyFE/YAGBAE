@@ -109,11 +109,20 @@ mod no_backup {
         assert!(!cartridge.take_save_changed());
     }
 
-    /// Flash isn't emulated yet: no save, so a host won't overwrite a save file.
+    /// Each type's save file size: `None` without a backup, or for EEPROM of unknown size.
     #[test]
-    fn chips_not_emulated_yet_have_no_save() {
-        for kind in [BackupType::Flash64K, BackupType::Flash128K] {
-            assert_eq!(Cartridge::default().with_backup_type(kind).with_save(&[1]).save(), None, "{kind:?}");
+    fn every_backup_types_save_size() {
+        let cases = [
+            (BackupType::None, None),
+            (BackupType::Sram, Some(32 * 1024)),
+            (BackupType::Flash64K, Some(64 * 1024)),
+            (BackupType::Flash128K, Some(128 * 1024)),
+            (BackupType::Eeprom512, Some(512)),
+            (BackupType::Eeprom8K, Some(8 * 1024)),
+            (BackupType::Eeprom, None),
+        ];
+        for (kind, size) in cases {
+            assert_eq!(Cartridge::default().with_backup_type(kind).save().map(<[u8]>::len), size, "{kind:?}");
         }
     }
 }

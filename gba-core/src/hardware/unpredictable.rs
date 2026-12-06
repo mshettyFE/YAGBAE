@@ -17,3 +17,10 @@ pub(super) fn dma_writes_dma_registers(channel: usize, addr: u32) {
 pub(super) fn eeprom_invalid_command(bits: usize) {
     strict_violation!("EEPROM command of {bits} bits that isn't one (unknown on hardware)");
 }
+
+/// A write to Flash that no command expects: data written as if to SRAM, a broken unlock
+/// sequence, an unknown command byte, a bank on a 64 KB chip. GBATEK doesn't say what the chip
+/// does; the write is ignored, and the chip waits for a new command.
+pub(super) fn flash_unexpected_write(offset: u32, value: u8) {
+    strict_violation!("Flash write of {value:#04x} at {offset:#06x} that no command expects (unknown on hardware)");
+}

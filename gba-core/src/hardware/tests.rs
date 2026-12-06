@@ -135,6 +135,29 @@ fn a_wide_write_to_save_memory_stores_the_addressed_lane() {
     assert_eq!(hw.read8(0x0E00_0000, NonSeq).value, 0x00, "nothing else written");
 }
 
+/// Flash through the bus, as games use it (byte accesses, through the 64 KB mirror too): its ID,
+/// then a byte written.
+#[test]
+fn flash_through_the_bus() {
+    const FLASH: u32 = 0x0E00_0000;
+    const MIRROR: u32 = 0x0E01_0000;
+    let mut hw = Hardware::default();
+    hw.insert(Cartridge::default().with_backup_type(cartridge::BackupType::Flash64K));
+    let command = |hw: &mut Hardware, base: u32, command: u8| {
+        hw.write8(base + 0x5555, 0xAA, NonSeq);
+        hw.write8(base + 0x2AAA, 0x55, NonSeq);
+        hw.write8(base + 0x5555, command, NonSeq);
+    };
+    command(&mut hw, FLASH, 0x90);
+    assert_eq!([hw.read8(FLASH, NonSeq).value, hw.read8(FLASH + 1, NonSeq).value], [0x32, 0x1B], "Panasonic");
+    command(&mut hw, MIRROR, 0xF0);
+    command(&mut hw, MIRROR, 0xA0);
+    hw.write8(FLASH + 0x0100, 0x5A, NonSeq);
+    assert_eq!(hw.read8(FLASH + 0x0100, NonSeq).value, 0x5A);
+    assert_eq!(hw.save().map(|save| save[0x0100]), Some(0x5A));
+    assert!(hw.take_save_changed());
+}
+
 /// BIOS read protection: data reads of the BIOS work only while the CPU runs it; otherwise they
 /// return the last word fetched from it (GBATEK "BIOS Memory").
 mod bios_protection {
