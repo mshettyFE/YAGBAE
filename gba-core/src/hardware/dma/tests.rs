@@ -130,6 +130,30 @@ fn immediate_channels_are_active_when_enabled() {
     assert!(!dma.active(), "disabled");
 }
 
+/// The debugger's snapshot: visible registers, the internal copies, and decoded `CNT_H`.
+#[test]
+fn state_shows_registers_and_internal_copies() {
+    let mut dma = Dma::default();
+    write32(&mut dma, at(2, Source(Half::Low)), 0x0300_0000);
+    write32(&mut dma, at(2, Destination(Half::Low)), 0x0400_0000);
+    dma.write(at(2, Count), 4, ByteMask::Both);
+    dma.write(at(2, Control), ENABLE.mask() | VBLANK | WORD_UNITS.mask() | IRQ_AT_END.mask(), ByteMask::Both);
+
+    let channel = dma.state().channels[2];
+    assert_eq!((channel.source, channel.destination, channel.count), (0x0300_0000, 0x0400_0000, 4));
+    assert_eq!(
+        (channel.internal.source, channel.internal.destination, channel.internal.count),
+        (0x0300_0000, 0x0400_0000, 4),
+        "latched on enable"
+    );
+    assert_eq!(channel.start_timing, StartTiming::VBlank);
+    assert_eq!(channel.unit, crate::bus::Size::Word);
+    assert!(channel.enabled && channel.irq && !channel.repeat);
+    assert!(!channel.active, "waits for VBlank");
+    assert!(channel.starting, "the first unit pays the startup cost");
+    assert!(!channel.sequential);
+}
+
 /// Moving units: `next` / `done`, without memory. Triggers come later (step 4), so triggered
 /// channels are made active by hand here.
 mod transfers {

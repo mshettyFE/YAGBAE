@@ -7,7 +7,7 @@
 use std::collections::BTreeSet;
 
 use crate::cpu::CPU;
-use crate::state::{BackupState, CpuState, InterruptState, KeypadState, Keys, PpuState, SchedulerState, TimerState, WaitState, TIMERS};
+use crate::state::{BackupState, CpuState, DmaState, InterruptState, KeypadState, Keys, PpuState, SchedulerState, TimerState, WaitState, TIMERS};
 use crate::profile::Profile;
 use crate::trace::{CpuStep, StepKind, TimelineCapacity, TimelineEntry};
 use crate::hardware::Hardware;
@@ -322,6 +322,11 @@ impl Gba {
     /// Time and the pending events.
     pub fn scheduler_state(&self) -> SchedulerState {
         self.hardware.scheduler_state()
+    }
+
+    /// The four DMA channels: their registers, internal copies, and whether they want the bus.
+    pub fn dma_state(&self) -> DmaState {
+        self.hardware.dma_state()
     }
 
     /// Start recording the hardware timeline (handled events and IO accesses), each kind's ring

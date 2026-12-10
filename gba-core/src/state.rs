@@ -18,6 +18,8 @@ pub use crate::hardware::keypad::{Button, Keys};
 pub use crate::hardware::ppu::PpuEvent;
 pub use crate::hardware::scheduler::Event;
 pub use crate::hardware::timers::{TimerEvent, TIMERS};
+pub use crate::hardware::dma::StartTiming;
+use crate::hardware::dma::CHANNELS;
 
 /// Every mode's own copy of the banked registers. User and System mode share theirs.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -153,6 +155,54 @@ pub struct WaitState {
     pub save: u32,
     /// `WAITCNT` bit 14. Stored and reported; the prefetch buffer isn't modelled yet.
     pub prefetch: bool,
+}
+
+/// One DMA channel: its visible registers as last written, the copies a running transfer works
+/// on, and how `CNT_H` sets it up.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct DmaChannelState {
+    /// `SAD`, as last written (masked to the channel's width).
+    pub source: u32,
+    /// `DAD`.
+    pub destination: u32,
+    /// `CNT_L`, as last written.
+    pub count: u16,
+    /// `CNT_H`.
+    pub control: u16,
+    /// The internal copies: latched from the visible registers when the channel was enabled,
+    /// stepped as units finish. What a running transfer actually uses.
+    pub internal: DmaInternalState,
+    /// Started and not yet finished: the channel wants the bus.
+    pub active: bool,
+    /// Enabled (`CNT_H` bit 15).
+    pub enabled: bool,
+    /// When the channel starts (`CNT_H` bits 12–13).
+    pub start_timing: StartTiming,
+    /// The unit size: halfword or word (`CNT_H` bit 10).
+    pub unit: Size,
+    /// Repeat (`CNT_H` bit 9).
+    pub repeat: bool,
+    /// Interrupt at the end (`CNT_H` bit 14).
+    pub irq: bool,
+    /// This channel's last unit used the bus, so its next one is sequential.
+    pub sequential: bool,
+    /// The next unit is a transfer's first: it pays the startup cost.
+    pub starting: bool,
+}
+
+/// A DMA channel's internal registers (GBATEK's "latched copies").
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct DmaInternalState {
+    pub source: u32,
+    pub destination: u32,
+    /// Units left.
+    pub count: u32,
+}
+
+/// The four DMA channels.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct DmaState {
+    pub channels: [DmaChannelState; CHANNELS],
 }
 
 /// Time, and the work scheduled for later.

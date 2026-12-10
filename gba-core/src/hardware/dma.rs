@@ -12,6 +12,7 @@ use super::io::ByteMask;
 use crate::bits::align;
 use crate::bus::{Access, Size};
 use crate::field::Field;
+use crate::state::{DmaChannelState, DmaInternalState, DmaState};
 
 /// The number of DMA channels, DMA0 (highest priority) to DMA3.
 pub const CHANNELS: usize = 4;
@@ -287,6 +288,34 @@ impl Dma {
     /// Whether any channel wants the bus.
     pub fn active(&self) -> bool {
         self.channels.iter().any(|c| c.active)
+    }
+
+    /// The channels as plain data, for a debugger (`state::DmaState`).
+    pub fn state(&self) -> DmaState {
+        DmaState {
+            channels: std::array::from_fn(|n| {
+                let channel = &self.channels[n];
+                DmaChannelState {
+                    source: channel.source,
+                    destination: channel.destination,
+                    count: channel.count,
+                    control: channel.control,
+                    internal: DmaInternalState {
+                        source: channel.internal.source,
+                        destination: channel.internal.destination,
+                        count: channel.internal.count,
+                    },
+                    active: channel.active,
+                    enabled: ENABLE.flag(channel.control),
+                    start_timing: channel.start_timing(),
+                    unit: channel.unit(),
+                    repeat: REPEAT.flag(channel.control),
+                    irq: IRQ_AT_END.flag(channel.control),
+                    sequential: channel.sequential,
+                    starting: channel.starting,
+                }
+            }),
+        }
     }
 
     /// a `timing` event has happened (VBlank or HBlank start, from the PPU): every enabled channel waiting

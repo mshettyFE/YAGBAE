@@ -194,6 +194,7 @@ fn device_snapshots_at_power_on() {
     assert!(gba.interrupt_state().pending.is_empty());
     assert_eq!(gba.wait_state().waitcnt, 0);
     assert!(gba.timer_state().iter().all(|timer| !timer.running && timer.counter == 0));
+    assert!(gba.dma_state().channels.iter().all(|c| !c.active && !c.enabled && c.internal.count == 0));
     let scheduler = gba.scheduler_state();
     assert_eq!(scheduler.pending.first(), Some(&(960, Event::Ppu(PpuEvent::HBlankStart))));
     assert_eq!(scheduler.now, gba.cycles());
@@ -341,6 +342,7 @@ mod clone {
             gba.interrupt_state(),
             gba.wait_state(),
             gba.scheduler_state(),
+            gba.dma_state(),
             gba.cycles(),
             gba.timeline(),
             [memory(0x0300_0000, 0x8000), memory(0x0500_0000, 0x400), memory(0x0600_0000, 0x1_8000), memory(0x0700_0000, 0x400)],

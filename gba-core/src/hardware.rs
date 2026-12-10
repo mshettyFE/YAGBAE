@@ -4,7 +4,7 @@
 mod bus_latch;
 pub(crate) mod cartridge;
 mod clocked;
-mod dma;
+pub(crate) mod dma;
 pub(crate) mod interrupts;
 pub(crate) mod keypad;
 mod io;
@@ -18,7 +18,7 @@ mod unpredictable;
 mod waitstates;
 
 use crate::bus::{Access, Bus, Size, Timed, Width};
-use crate::state::{BackupState, InterruptState, KeypadState, PpuState, SchedulerState, TimerState, WaitState};
+use crate::state::{BackupState, DmaState, InterruptState, KeypadState, PpuState, SchedulerState, TimerState, WaitState};
 use crate::profile::{AccessKey, AccessKind, Profile, ProfileCounts};
 use crate::watch::{Watches, Watchpoint};
 use crate::trace::{BackupCommand, CpuStep, DmaStep, IoAccess, IoDirection, Timeline, TimelineCapacity, TimelineEntry};
@@ -362,6 +362,11 @@ impl Hardware {
 
     pub fn scheduler_state(&self) -> SchedulerState {
         self.scheduler.state()
+    }
+
+    /// The four DMA channels: their registers, internal copies, and whether they want the bus.
+    pub fn dma_state(&self) -> DmaState {
+        self.dma.state()
     }
 
     /// Cycles since power-on.
