@@ -84,6 +84,41 @@ fn set_cpu_registers_writes_registers_and_pc() {
     assert_eq!(gba.cpu_state().registers[0], 0x1234_5679, "the add ran, not the mov");
 }
 
+/// `run_until` stops with `Stop::Condition` on the step after which the predicate holds.
+#[test]
+fn run_until_stops_when_the_condition_holds() {
+    let mut gba = Gba::new(rom(&[MOV_R0_1, ADD_R0_R0_1, ADD_R0_R0_1, B_SELF]));
+    assert_eq!(gba.run_until(u64::MAX, |g| g.cpu_state().registers[0] == 3), Stop::Condition);
+    assert_eq!(gba.cpu_state().registers[0], 3);
+}
+
+/// A predicate that never holds leaves `run_until` like `run`: a step limit.
+#[test]
+fn run_until_gives_up_at_the_step_limit() {
+    let mut gba = Gba::new(rom(&[B_SELF]));
+    assert_eq!(gba.run_until(5, |_| false), Stop::StepLimit);
+}
+
+/// A `vcount` condition: stop on the requested scanline, checked in the core's loop.
+#[test]
+fn run_until_stops_on_a_scanline() {
+    let mut gba = Gba::new(rom(&[B_SELF]));
+    assert_eq!(gba.run_until(u64::MAX, |g| g.ppu_state().line == 50), Stop::Condition);
+    assert_eq!(gba.ppu_state().line, 50);
+}
+
+/// An `irq` condition: stop on the step that takes an enabled interrupt.
+#[test]
+fn run_until_stops_when_an_interrupt_is_taken() {
+    let mut gba = Gba::new(rom(&[B_SELF]));
+    gba.poke16(0x0400_0200, 1 << 3); // IE: timer 0
+    gba.poke16(0x0400_0208, 1); // IME
+    gba.poke16(0x0400_0100, 0xFF00); // TM0CNT_L: reload
+    gba.poke16(0x0400_0102, 1 << 7 | 1 << 6); // TM0CNT_H: start, IRQ
+    assert_eq!(gba.run_until(u64::MAX, |g| g.took_interrupt()), Stop::Condition);
+    assert_eq!(gba.cpu_state().cpsr.mode, crate::state::Mode::Irq);
+}
+
 /// A load from unmapped memory gets the prefetched opcode: `[$+8]` in ARM; in THUMB from the
 /// cartridge (a 16-bit bus), `[$+4]` on both halves. GBATEK, "Unpredictable Things".
 #[test]

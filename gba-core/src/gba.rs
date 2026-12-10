@@ -32,6 +32,8 @@ pub enum Stop {
     /// passes. Only the host can wake it, by pressing keys that request an enabled keypad
     /// interrupt (`set_keys`); until then every `run` returns this at once.
     Stopped,
+    /// `run_until`'s condition held.
+    Condition,
 }
 
 /// Clone trait forms the basis for save states and rewind later.
@@ -41,6 +43,8 @@ pub struct Gba {
     hardware: Hardware,
     /// Instruction addresses to stop before.
     breakpoints: BTreeSet<u32>,
+    /// Whether the last `step` took an interrupt, for `run_until`'s `irq` condition.
+    took_interrupt: bool,
 }
 
 impl Gba {
@@ -68,7 +72,7 @@ impl Gba {
         hardware.insert(cartridge);
         let mut cpu = CPU::default();
         cpu.reset(&mut hardware);
-        Gba { cpu, hardware, breakpoints: BTreeSet::new() }
+        Gba { cpu, hardware, breakpoints: BTreeSet::new(), took_interrupt: false }
     }
 
     /// `new`, with the hardware's timers and PPU filling the scheduler as `timing` says: for
@@ -84,7 +88,7 @@ impl Gba {
         let mut cpu = CPU::default();
         hardware.skip_bios();
         cpu.skip_bios(&mut hardware);
-        Gba { cpu, hardware, breakpoints: BTreeSet::new() }
+        Gba { cpu, hardware, breakpoints: BTreeSet::new(), took_interrupt: false }
     }
 
     /// Run until something stops it: the end of a frame, a breakpoint, a watchpoint, or
@@ -94,6 +98,13 @@ impl Gba {
     /// time passing to the next event. While the CPU is stopped there are no steps at all:
     /// `run` returns `Stop::Stopped` without doing anything.
     pub fn run(&mut self, max_steps: u64) -> Stop {
+        self.run_until(max_steps, |_| false)
+    }
+
+    /// `run`, but also stopping with `Stop::Condition` when `stop` answers true: a debugger's
+    /// `until`. Checked after each step, in the core's loop, so a condition costs no round trip
+    /// per step. A real stop reason (breakpoint, watchpoint, frame) is checked first and wins.
+    pub fn run_until(&mut self, max_steps: u64, mut stop: impl FnMut(&Gba) -> bool) -> Stop {
         for steps in 0..max_steps {
             if self.hardware.stopped() {
                 return Stop::Stopped;
@@ -117,6 +128,9 @@ impl Gba {
             if self.hardware.take_frame_done() {
                 return Stop::FrameDone;
             }
+            if stop(self) {
+                return Stop::Condition;
+            }
         }
         Stop::StepLimit
     }
@@ -128,7 +142,7 @@ impl Gba {
         loop {
             match self.run(u64::MAX) {
                 Stop::FrameDone | Stop::Stopped => return,
-                Stop::Breakpoint(_) | Stop::Watchpoint(_) | Stop::StepLimit => {}
+                Stop::Breakpoint(_) | Stop::Watchpoint(_) | Stop::StepLimit | Stop::Condition => {}
             }
         }
     }
@@ -183,6 +197,7 @@ impl Gba {
     /// One unit of work, then the events that came due. Says which master
     /// ran, `None` for an idle step.
     fn step(&mut self) -> Option<Master> {
+        self.took_interrupt = false;
         let by = if let Some(channel) = self.hardware.dma_step() {
             Some(Master::Dma { channel })
         } else if self.hardware.halted() {
@@ -192,9 +207,10 @@ impl Gba {
         } else {
             self.hardware.end_halt();
             let irq = self.hardware.irq_line();
+            self.took_interrupt = self.cpu.takes_irq(irq);
             let pc = self.cpu.next_instruction_address();
             if self.hardware.timeline_enabled() {
-                let kind = if self.cpu.takes_irq(irq) { StepKind::Interrupt } else { StepKind::Instruction };
+                let kind = if self.took_interrupt { StepKind::Interrupt } else { StepKind::Instruction };
                 self.trace_cpu_step(kind);
             }
             self.cpu.step(&mut self.hardware, irq);
@@ -247,6 +263,11 @@ impl Gba {
     /// enabled keypad interrupt (see `Stop::Stopped`).
     pub fn stopped(&self) -> bool {
         self.hardware.stopped()
+    }
+
+    /// Whether the last step took an interrupt: `run_until`'s `irq` condition.
+    pub fn took_interrupt(&self) -> bool {
+        self.took_interrupt
     }
 
     /// The CPU as it is now: registers (current view and every bank), status registers,
