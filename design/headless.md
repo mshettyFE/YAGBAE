@@ -195,7 +195,7 @@ matches `shot`. A non-text-mode background is refused (`E01`); `shot` covers tha
 
 | Command | Does |
 |---|---|
-| `timeline on [<kind>=<n>…]` | start recording; ring sizes per kind (`events io steps dma input backup`), 4096 each by default |
+| `timeline on [<kind>=<n>…]` | start recording; ring sizes per kind (`events io steps dma input backup`), the core's per-kind defaults unless overridden (`help timeline` has them) |
 | `timeline off` | stop and discard |
 | `timeline [n] [<kind>…]` | the last `n` entries (32), oldest first, optionally only these kinds; one per line (`Display`) |
 

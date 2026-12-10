@@ -149,6 +149,30 @@ impl TimelineCapacity {
     pub const fn all(capacity: usize) -> TimelineCapacity {
         TimelineCapacity { events: capacity, io: capacity, steps: capacity, dma: capacity, input: capacity, backup: capacity }
     }
+
+    /// This ring's capacity.
+    pub fn get(self, ring: TimelineRing) -> usize {
+        match ring {
+            TimelineRing::Events => self.events,
+            TimelineRing::Io => self.io,
+            TimelineRing::Steps => self.steps,
+            TimelineRing::Dma => self.dma,
+            TimelineRing::Input => self.input,
+            TimelineRing::Backup => self.backup,
+        }
+    }
+
+    /// Set one ring's capacity.
+    pub fn set(&mut self, ring: TimelineRing, capacity: usize) {
+        match ring {
+            TimelineRing::Events => self.events = capacity,
+            TimelineRing::Io => self.io = capacity,
+            TimelineRing::Steps => self.steps = capacity,
+            TimelineRing::Dma => self.dma = capacity,
+            TimelineRing::Input => self.input = capacity,
+            TimelineRing::Backup => self.backup = capacity,
+        }
+    }
 }
 
 /// About 9 frames of events (456 per frame), 64K IO accesses (a couple of frames of a polling
@@ -188,6 +212,19 @@ pub struct TimelineEntry {
     pub kind: TimelineKind,
 }
 
+/// A timeline ring, without the payload: which of the six histories an entry belongs to, and
+/// which `TimelineCapacity` field sizes it. `TimelineKind` says what happened (and carries the
+/// payload); this says only where it goes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum TimelineRing {
+    Events,
+    Io,
+    Steps,
+    Dma,
+    Input,
+    Backup,
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum TimelineKind {
     /// A scheduler event was handled.
@@ -202,6 +239,20 @@ pub enum TimelineKind {
     Input(Keys),
     /// The game's access to the backup chip completed a command (or went nowhere).
     Backup(BackupCommand),
+}
+
+impl TimelineKind {
+    /// Which ring this entry came from (and so which `TimelineCapacity` field sizes it).
+    pub fn ring(self) -> TimelineRing {
+        match self {
+            TimelineKind::Event(_) => TimelineRing::Events,
+            TimelineKind::Io(_) => TimelineRing::Io,
+            TimelineKind::Cpu(_) => TimelineRing::Steps,
+            TimelineKind::Dma(_) => TimelineRing::Dma,
+            TimelineKind::Input(_) => TimelineRing::Input,
+            TimelineKind::Backup(_) => TimelineRing::Backup,
+        }
+    }
 }
 
 impl From<Event> for TimelineKind {
