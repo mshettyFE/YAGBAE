@@ -3,9 +3,10 @@
 //! Running a command against the `Gba` is the next layer.
 #![allow(dead_code)]
 
+use gba_core::profile::AccessKind;
 use gba_core::state::{Button, Size};
 use gba_core::trace::{TimelineCapacity, TimelineRing};
-use gba_core::watch::WatchHit;
+use gba_core::watch::{Master, WatchHit};
 
 /// One parsed monitor command.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -172,6 +173,39 @@ pub enum StopReason {
     Interrupt,
     /// The CPU is in Stop mode; only `keys` can wake it.
     Stopped,
+}
+
+/// `stop <reason> frame=<n> cycle=<n> pc=0x<pc>`, the last line a running command prints.
+impl std::fmt::Display for StopLine {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "stop ")?;
+        match self.reason {
+            StopReason::Done => write!(f, "done")?,
+            StopReason::Break { addr } => write!(f, "break {addr:#x}")?,
+            StopReason::Watch(hit) => {
+                let direction = match hit.access.kind {
+                    AccessKind::Read => 'r',
+                    _ => 'w',
+                };
+                write!(
+                    f,
+                    "watch {direction} {} {:#x} = {:#x} by ",
+                    hit.access.size.bytes(),
+                    hit.access.address,
+                    hit.value,
+                )?;
+                match hit.by {
+                    Master::Cpu { pc } => write!(f, "cpu pc={pc:#x}")?,
+                    Master::Dma { channel } => write!(f, "dma{channel}")?,
+                }
+            }
+            StopReason::Until => write!(f, "until")?,
+            StopReason::Limit => write!(f, "limit")?,
+            StopReason::Interrupt => write!(f, "interrupt")?,
+            StopReason::Stopped => write!(f, "stopped")?,
+        }
+        write!(f, " frame={} cycle={} pc={:#x}", self.frame, self.cycle, self.pc)
+    }
 }
 
 /// A command that was understood but refused, with the line the client sees after `E01`.

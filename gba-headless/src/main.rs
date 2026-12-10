@@ -2,6 +2,7 @@
 //! commands for the emulator's own state. See `design/headless.md`.
 
 mod dispatch;
+mod executor;
 mod monitor;
 mod rsp;
 mod session;

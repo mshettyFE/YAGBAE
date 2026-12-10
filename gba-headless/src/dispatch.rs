@@ -106,8 +106,24 @@ pub fn dispatch(session: &mut Session, request: Request) -> Option<Response> {
             session.gba.remove_watchpoint(&watchpoint(kind, addr, length));
             reply(Reply::Ok)
         }
-        // The monitor executor isn't wired in yet (`execute` lives in the stash).
-        Request::Rcmd { .. } => error("monitor commands are not wired up yet"),
+        Request::Rcmd { command } => match crate::monitor::parse(&command) {
+            Ok(monitor) => match crate::executor::execute(session, monitor) {
+                Ok(output) => {
+                    let mut packets: Vec<Reply> = output
+                        .lines
+                        .into_iter()
+                        .map(|line| Reply::Console(format!("{line}\n")))
+                        .collect();
+                    if let Some(stop) = output.stop {
+                        packets.push(Reply::Console(format!("{stop}\n")));
+                    }
+                    packets.push(Reply::Ok);
+                    reply(packets)
+                }
+                Err(refusal) => error(&refusal.to_string()),
+            },
+            Err(refusal) => error(&refusal.to_string()),
+        },
         Request::StartNoAckMode => reply(Reply::Ok),
         Request::Attached => reply(Reply::Raw(b"1".to_vec())),
         Request::CurrentThread => reply(Reply::Raw(b"QC1".to_vec())),
