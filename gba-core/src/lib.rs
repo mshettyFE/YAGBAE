@@ -3,6 +3,14 @@
 pub const SCREEN_WIDTH: usize = 240;
 pub const SCREEN_HEIGHT: usize = 160;
 
+/// The built-in BIOS: the [Cult-of-GBA BIOS](https://github.com/Cult-of-GBA/BIOS) (MIT), an
+/// open-source replacement with no Nintendo code. What `Gba::with_bios` / `Gba::boot` take when
+/// the host has no BIOS image.
+pub const BUILT_IN_BIOS: &[u8] = include_bytes!("../assets/cult-of-gba-bios.bin");
+
+/// `BUILT_IN_BIOS`'s licence (MIT). A frontend shows it (`--licenses`).
+pub const BUILT_IN_BIOS_LICENSE: &str = include_str!("../assets/LICENSE-cult-of-gba-bios");
+
 /// Panics when built with the `strict` feature; does nothing otherwise. For the cases real
 /// hardware leaves unpredictable or undocumented: the CPU's (`cpu/unpredictable.rs`) and the
 /// rest of the hardware's (`hardware/unpredictable.rs`). Defined here, before the modules, so

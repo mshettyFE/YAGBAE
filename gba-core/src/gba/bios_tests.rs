@@ -7,7 +7,7 @@
 use super::*;
 use crate::cpu::CARTRIDGE_ENTRY;
 
-const BIOS: &[u8] = include_bytes!(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/bios/cult-of-gba-bios.bin"));
+const BIOS: &[u8] = crate::BUILT_IN_BIOS;
 const THUMB_GBA: &[u8] = include_bytes!(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/roms/thumb.gba"));
 
 const FRAME: u64 = 1232 * 228;
