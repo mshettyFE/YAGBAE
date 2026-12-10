@@ -12,6 +12,7 @@ mod store;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
+use clap::Parser;
 use eframe::egui;
 use gba_core::{Cartridge, Gba};
 
@@ -27,55 +28,41 @@ use web_time::Instant;
 const BUILT_IN_BIOS: &[u8] = include_bytes!("../../gba-core/tests/bios/cult-of-gba-bios.bin");
 const BUILT_IN_BIOS_LICENSE: &str = include_str!("../../gba-core/tests/bios/LICENSE-cult-of-gba-bios");
 
-const USAGE: &str = "usage: gba-frontend <rom> [--config <file>]
-       gba-frontend --write-config [--config <file>]
-       gba-frontend --licenses";
+/// Play a Game Boy Advance game.
+#[derive(Debug, Parser)]
+#[command(version, about)]
+struct Cli {
+    /// The ROM to run.
+    #[arg(required_unless_present_any = ["write_config", "licenses"])]
+    rom: Option<PathBuf>,
 
-/// What the command line asks for.
-#[derive(Debug, PartialEq)]
-enum Command {
-    Run { rom: PathBuf, config: Option<PathBuf> },
-    WriteConfig { config: Option<PathBuf> },
-    Licenses,
-}
+    /// The configuration file.
+    #[arg(long, value_name = "FILE")]
+    config: Option<PathBuf>,
 
-fn parse_args(args: &[String]) -> Result<Command, String> {
-    let mut rom = None;
-    let mut config = None;
-    let mut write_config = false;
-    let mut args = args.iter();
-    while let Some(arg) = args.next() {
-        match arg.as_str() {
-            "--config" => config = Some(PathBuf::from(args.next().ok_or("--config needs a file")?)),
-            "--write-config" => write_config = true,
-            "--licenses" => return Ok(Command::Licenses),
-            flag if flag.starts_with("--") => return Err(format!("unknown option {flag}")),
-            path if rom.is_none() => rom = Some(PathBuf::from(path)),
-            extra => return Err(format!("unexpected argument {extra}")),
-        }
-    }
-    match (write_config, rom) {
-        (true, None) => Ok(Command::WriteConfig { config }),
-        (true, Some(_)) => Err("--write-config takes no ROM".into()),
-        (false, Some(rom)) => Ok(Command::Run { rom, config }),
-        (false, None) => Err("no ROM given".into()),
-    }
+    /// Write a default configuration file and exit.
+    #[arg(long, conflicts_with = "rom")]
+    write_config: bool,
+
+    /// Show the built-in BIOS's licence and exit.
+    #[arg(long, conflicts_with_all = ["rom", "write_config"])]
+    licenses: bool,
 }
 
 fn main() -> ExitCode {
-    let args: Vec<String> = std::env::args().skip(1).collect();
-    let result = parse_args(&args).and_then(|command| match command {
-        Command::Licenses => {
-            println!("The built-in BIOS is the Cult-of-GBA BIOS (https://github.com/Cult-of-GBA/BIOS):\n\n{BUILT_IN_BIOS_LICENSE}");
-            Ok(())
-        }
-        Command::WriteConfig { config } => write_config(&Files, config),
-        Command::Run { rom, config } => run(&rom, config),
-    });
+    let cli = Cli::parse();
+    let result = if cli.licenses {
+        println!("The built-in BIOS is the Cult-of-GBA BIOS (https://github.com/Cult-of-GBA/BIOS):\n\n{BUILT_IN_BIOS_LICENSE}");
+        Ok(())
+    } else if cli.write_config {
+        write_config(&Files, cli.config)
+    } else {
+        run(cli.rom.as_ref().expect("clap requires a ROM"), cli.config)
+    };
     match result {
         Ok(()) => ExitCode::SUCCESS,
         Err(error) => {
-            eprintln!("{error}\n\n{USAGE}");
+            eprintln!("{error}");
             ExitCode::FAILURE
         }
     }

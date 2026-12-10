@@ -1,25 +1,29 @@
 use super::*;
 
-fn args(text: &str) -> Vec<String> {
-    text.split_whitespace().map(String::from).collect()
+/// `Cli::try_parse_from`, with the program name prepended.
+fn parse(text: &str) -> Result<Cli, clap::Error> {
+    let mut argv = vec!["gba-frontend".to_string()];
+    argv.extend(text.split_whitespace().map(String::from));
+    Cli::try_parse_from(argv)
 }
 
 #[test]
 fn command_lines() {
-    let run = |rom: &str, config: Option<&str>| Ok(Command::Run { rom: rom.into(), config: config.map(PathBuf::from) });
-    assert_eq!(parse_args(&args("game.gba")), run("game.gba", None));
-    assert_eq!(parse_args(&args("game.gba --config my.toml")), run("game.gba", Some("my.toml")));
-    assert_eq!(parse_args(&args("--config my.toml game.gba")), run("game.gba", Some("my.toml")));
-    assert_eq!(parse_args(&args("--write-config")), Ok(Command::WriteConfig { config: None }));
-    assert_eq!(parse_args(&args("--licenses")), Ok(Command::Licenses));
+    let cli = parse("game.gba").unwrap();
+    assert_eq!((cli.rom, cli.config, cli.write_config, cli.licenses), (Some(PathBuf::from("game.gba")), None, false, false));
+    let cli = parse("game.gba --config my.toml").unwrap();
+    assert_eq!((cli.rom, cli.config), (Some(PathBuf::from("game.gba")), Some(PathBuf::from("my.toml"))));
+    let cli = parse("--config my.toml game.gba").unwrap();
+    assert_eq!((cli.rom, cli.config), (Some(PathBuf::from("game.gba")), Some(PathBuf::from("my.toml"))));
+    assert!(parse("--write-config").unwrap().write_config);
+    assert!(parse("--licenses").unwrap().licenses);
 }
 
 #[test]
 fn bad_command_lines() {
-    let cases = [("", "no ROM"), ("game.gba --config", "needs a file"), ("game.gba --scale 3", "unknown option --scale"), ("a.gba b.gba", "unexpected argument b.gba"), ("--write-config game.gba", "takes no ROM")];
-    for (line, expected) in cases {
-        let error = parse_args(&args(line)).expect_err(line);
-        assert!(error.contains(expected), "{line:?}: {error:?}");
+    let cases = ["", "game.gba --config", "game.gba --scale 3", "a.gba b.gba", "--write-config game.gba", "--licenses game.gba"];
+    for line in cases {
+        assert!(parse(line).is_err(), "{line:?} should be refused");
     }
 }
 
