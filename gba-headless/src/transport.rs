@@ -3,13 +3,19 @@
 //! data model (`Response`, `Reply`) back into packet data. It never parses a request's meaning
 //! (`rsp::parse` does that) or decides what to answer (the dispatcher does).
 //!
-//! Still to come here: the I/O loop over `Read`/`Write`, the ack/no-ack state, and the reader
-//! thread for `0x03`. The pieces below are pure.
+//! The loop (`run`) sits on top of the pure pieces below. Still to come: the reader thread that
+//! lets an `0x03` reach the machine while `c` is running; today the interrupt only sets the
+//! session flag when the reader happens to be between reads.
 #![allow(dead_code)]
+
+use std::io::{self, Read, Write};
+use std::sync::atomic::Ordering;
 
 use gba_core::profile::AccessKind;
 
-use crate::rsp::{Reply, Response, StopReply};
+use crate::dispatch::dispatch;
+use crate::rsp::{self, PACKET_SIZE, Reply, Request, Response, StopReply};
+use crate::session::Session;
 
 /// The RSP escape character: a reserved byte is sent as this, followed by the byte XOR
 /// `ESCAPE_MASK`.
@@ -155,6 +161,7 @@ pub fn encode_reply(reply: &Reply) -> Vec<u8> {
         Reply::Ok => b"OK".to_vec(),
         Reply::Error(code) => format!("E{code:02X}").into_bytes(),
         Reply::Data(bytes) => hex(bytes),
+        Reply::Raw(bytes) => bytes.clone(),
         Reply::Console(line) => {
             let mut out = vec![b'O'];
             out.extend(hex(line.as_bytes()));
@@ -163,7 +170,7 @@ pub fn encode_reply(reply: &Reply) -> Vec<u8> {
         Reply::Stop(stop) => encode_stop(stop).into_bytes(),
         Reply::Xfer { more, bytes } => {
             let mut out = vec![if *more { b'm' } else { b'l' }];
-            out.extend(hex(bytes));
+            out.extend_from_slice(bytes);
             out
         }
         Reply::Empty => Vec::new(),
@@ -225,6 +232,63 @@ fn hex_digit(byte: u8) -> Option<u8> {
         b'a'..=b'f' => Some(byte - b'a' + 10),
         b'A'..=b'F' => Some(byte - b'A' + 10),
         _ => None,
+    }
+}
+
+/// Serve RSP over `input`/`output` until the client detaches (`D`/`k`) or `input` ends.
+/// Acknowledgements (and `QStartNoAckMode`) are honoured.
+pub fn run(
+    session: &mut Session,
+    mut input: impl Read,
+    mut output: impl Write,
+) -> io::Result<()> {
+    let mut decoder = Decoder::new();
+    let mut no_ack = false;
+    let mut chunk = [0u8; PACKET_SIZE];
+    loop {
+        let read = input.read(&mut chunk)?;
+        if read == 0 {
+            return Ok(());
+        }
+        for &byte in &chunk[..read] {
+            let event = match decoder.push(byte) {
+                Some(event) => event,
+                None => continue,
+            };
+            match event {
+                Event::Packet(data) => {
+                    if !no_ack {
+                        output.write_all(b"+")?;
+                    }
+                    let Some(request) = rsp::parse(&data) else {
+                        // Not supported: the empty reply.
+                        output.write_all(&encode_frame(&[]))?;
+                        output.flush()?;
+                        continue;
+                    };
+                    let start_no_ack = matches!(request, Request::StartNoAckMode);
+                    let Some(response) = dispatch(session, request) else {
+                        return Ok(());
+                    };
+                    for frame in encode_response(&response) {
+                        output.write_all(&frame)?;
+                    }
+                    output.flush()?;
+                    // The `OK` for `QStartNoAckMode` goes out acknowledged; acking stops after.
+                    if start_no_ack {
+                        no_ack = true;
+                    }
+                }
+                Event::BadChecksum => {
+                    if !no_ack {
+                        output.write_all(b"-")?;
+                        output.flush()?;
+                    }
+                }
+                Event::Interrupt => session.interrupted.store(true, Ordering::Relaxed),
+                Event::Ack | Event::Nak => {}
+            }
+        }
     }
 }
 
@@ -290,13 +354,14 @@ mod tests {
         assert_eq!(encode_reply(&Reply::Empty), b"");
         assert_eq!(encode_reply(&Reply::Data(vec![0xAB, 0xCD])), b"abcd");
         assert_eq!(encode_reply(&Reply::Console("hi".into())), b"O6869");
+        assert_eq!(encode_reply(&Reply::Raw(b"QC1".to_vec())), b"QC1");
         assert_eq!(
             encode_reply(&Reply::Xfer { more: true, bytes: vec![0x01] }),
-            b"m01"
+            b"m\x01"
         );
         assert_eq!(
             encode_reply(&Reply::Xfer { more: false, bytes: vec![0x01] }),
-            b"l01"
+            b"l\x01"
         );
     }
 
@@ -331,5 +396,27 @@ mod tests {
         assert_eq!(framed.len(), 2);
         assert_eq!(decode(&framed[0]), [Event::Packet(b"00ff".to_vec())]);
         assert_eq!(decode(&framed[1]), [Event::Packet(b"OK".to_vec())]);
+    }
+
+    /// The I/O loop frames and answers real requests, and acks in ack mode.
+    #[test]
+    fn loop_answers_qsupported_and_why_stopped() {
+        let mut session = Session::new(gba_core::Gba::new(vec![0u8; 0x100]));
+        let mut input = Vec::new();
+        input.extend(encode_frame(b"qSupported"));
+        input.extend(encode_frame(b"?"));
+        let mut output = Vec::new();
+        run(&mut session, std::io::Cursor::new(input), &mut output).unwrap();
+
+        let mut decoder = Decoder::new();
+        let packets: Vec<Vec<u8>> = output
+            .into_iter()
+            .filter_map(|byte| match decoder.push(byte) {
+                Some(Event::Packet(data)) => Some(data),
+                _ => None,
+            })
+            .collect();
+        assert!(packets[0].starts_with(b"PacketSize="), "{:?}", packets[0]);
+        assert_eq!(packets[1], b"T05");
     }
 }

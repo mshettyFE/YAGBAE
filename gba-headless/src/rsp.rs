@@ -5,6 +5,10 @@
 
 use gba_core::watch::{WatchHit, WatchKind};
 
+/// The announced `PacketSize`: the most bytes one packet may carry, and the size of the read
+/// buffer that unframes them.
+pub const PACKET_SIZE: usize = 0x1000;
+
 /// One decoded request from the client: one `$…#…` packet, its payload already unescaped and
 /// hex undone. The bare `0x03` interrupt isn't a packet and isn't here; the transport turns it
 /// into a flag.
@@ -99,6 +103,18 @@ pub struct Response {
     pub packets: Vec<Reply>,
 }
 
+impl From<Reply> for Response {
+    fn from(reply: Reply) -> Response {
+        Response { packets: vec![reply] }
+    }
+}
+
+impl From<Vec<Reply>> for Response {
+    fn from(packets: Vec<Reply>) -> Response {
+        Response { packets }
+    }
+}
+
 /// One packet's content, before framing.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Reply {
@@ -106,8 +122,10 @@ pub enum Reply {
     Ok,
     /// `E<nn>`: a numeric error (the message, if any, goes before it as `O` lines).
     Error(u8),
-    /// A hex payload: `g`, `m`, `p`, `qSupported`, the fixed thread replies.
+    /// A hex-encoded payload: `g`, `m`, `p`.
     Data(Vec<u8>),
+    /// A raw payload, written as-is: `qSupported`'s feature list, the fixed thread replies.
+    Raw(Vec<u8>),
     /// One `O` packet: a line of console output.
     Console(String),
     /// A `T` stop reply (`c`, `s`, `?`).
@@ -214,7 +232,7 @@ impl Register {
     pub const fn type_name(self) -> &'static str {
         match self {
             Register::Sp => "data_ptr",
-            Register::Lr => "void *",
+            Register::Lr => "data_ptr",
             Register::Pc => "code_ptr",
             _ => "uint32",
         }
@@ -269,7 +287,7 @@ pub fn parse(data: &[u8]) -> Option<Request> {
             let (index, value) = split_once(rest, b'=')?;
             Some(Request::WriteRegister {
                 index: hex_u8(index)?,
-                value: hex_u32(value)?,
+                value: hex_word(value)?,
             })
         }
         b'm' => {
@@ -381,6 +399,17 @@ fn hex_u8(bytes: &[u8]) -> Option<u8> {
     u8::try_from(hex_u32(bytes)?).ok()
 }
 
+/// A 32-bit register value: the hex bytes in target (little-endian) order, zero-padded to 4.
+fn hex_word(bytes: &[u8]) -> Option<u32> {
+    let raw = hex_bytes(bytes)?;
+    if raw.len() > 4 {
+        return None;
+    }
+    let mut word = [0u8; 4];
+    word[..raw.len()].copy_from_slice(&raw);
+    Some(u32::from_le_bytes(word))
+}
+
 /// An even-length run of hex, as raw bytes. The caller decides their meaning (endianness and
 /// so on).
 fn hex_bytes(bytes: &[u8]) -> Option<Vec<u8>> {
@@ -439,11 +468,19 @@ mod tests {
     fn registers_are_hex() {
         assert_eq!(parse(b"p10"), Some(Request::ReadRegister { index: 0x10 }));
         assert_eq!(
-            parse(b"P10=deadbeef"),
+            parse(b"P10=efbeadde"),
             Some(Request::WriteRegister {
                 index: 0x10,
                 value: 0xDEAD_BEEF,
             })
+        );
+        assert_eq!(
+            parse(b"P10=ef"),
+            Some(Request::WriteRegister {
+                index: 0x10,
+                value: 0xEF,
+            }),
+            "a short value is zero-padded"
         );
         assert_eq!(
             parse(b"G0102"),

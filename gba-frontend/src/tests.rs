@@ -27,9 +27,9 @@ fn bad_command_lines() {
     }
 }
 
-/// The built-in BIOS is the one the core's tests use, with its licence.
+/// The built-in BIOS is the one the core exposes, with its licence.
 #[test]
 fn the_built_in_bios() {
-    assert_eq!(BUILT_IN_BIOS.len(), 16 * 1024);
-    assert!(BUILT_IN_BIOS_LICENSE.contains("DenSinH and fleroviux"));
+    assert_eq!(gba_core::BUILT_IN_BIOS.len(), 16 * 1024);
+    assert!(gba_core::BUILT_IN_BIOS_LICENSE.contains("DenSinH and fleroviux"));
 }

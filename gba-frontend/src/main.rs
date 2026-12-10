@@ -23,11 +23,6 @@ use session::{game_code, save_path};
 use store::{Files, Store};
 use web_time::Instant;
 
-/// The built-in BIOS, used without `system.bios`: the Cult-of-GBA BIOS, an open-source
-/// replacement (MIT). Its licence travels with it (`--licenses`).
-const BUILT_IN_BIOS: &[u8] = include_bytes!("../../gba-core/tests/bios/cult-of-gba-bios.bin");
-const BUILT_IN_BIOS_LICENSE: &str = include_str!("../../gba-core/tests/bios/LICENSE-cult-of-gba-bios");
-
 /// Play a Game Boy Advance game.
 #[derive(Debug, Parser)]
 #[command(version, about)]
@@ -52,7 +47,7 @@ struct Cli {
 fn main() -> ExitCode {
     let cli = Cli::parse();
     let result = if cli.licenses {
-        println!("The built-in BIOS is the Cult-of-GBA BIOS (https://github.com/Cult-of-GBA/BIOS):\n\n{BUILT_IN_BIOS_LICENSE}");
+        println!("The built-in BIOS is the Cult-of-GBA BIOS (https://github.com/Cult-of-GBA/BIOS):\n\n{}", gba_core::BUILT_IN_BIOS_LICENSE);
         Ok(())
     } else if cli.write_config {
         write_config(&Files, cli.config)
@@ -143,7 +138,7 @@ fn run(rom_path: &Path, config: Option<PathBuf>) -> Result<(), String> {
         }
         None => {
             println!("BIOS: built in (Cult-of-GBA; --licenses)");
-            BUILT_IN_BIOS.to_vec()
+            gba_core::BUILT_IN_BIOS.to_vec()
         }
     };
 

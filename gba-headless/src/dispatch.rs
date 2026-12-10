@@ -8,11 +8,8 @@ use std::sync::atomic::Ordering;
 use gba_core::watch::Watchpoint;
 use gba_core::{Gba, Stop};
 
-use crate::rsp::{Register, Reply, Request, Response, StopReply};
+use crate::rsp::{PACKET_SIZE, Register, Reply, Request, Response, StopReply};
 use crate::session::Session;
-
-/// The announced `PacketSize`, and our cap on a data reply.
-const PACKET_SIZE: usize = 0x1000;
 
 /// GDB's standard ARM core description.
 /// `r0`–`r12`, `sp`, `lr`, `pc`, `cpsr`, `fps`; `fps` is a constant 0 (no FPU).
@@ -39,27 +36,27 @@ fn target_xml() -> String {
 /// What to send for a request; `None` when the session ends (`D`/`k`).
 pub fn dispatch(session: &mut Session, request: Request) -> Option<Response> {
     match request {
-        Request::Supported => data(
+        Request::Supported => reply(Reply::Raw(
             format!("PacketSize={PACKET_SIZE:x};qXfer:features:read+;swbreak+").into_bytes(),
-        ),
+        )),
         Request::Xfer {
             annex,
             offset,
             length,
         } => xfer(&annex, offset, length),
-        Request::WhyStopped => stop_reply(session.last_stop),
-        Request::ReadRegisters => data(block_bytes(&register_block(&session.gba))),
+        Request::WhyStopped => reply(Reply::Stop(session.last_stop)),
+        Request::ReadRegisters => reply(Reply::Data(block_bytes(&register_block(&session.gba)))),
         Request::WriteRegisters { block } => match decode_block(&block) {
             Some(block) => {
                 write_block(session, block);
-                ok()
+                reply(Reply::Ok)
             }
             None => error("the register block is the wrong size"),
         },
         Request::ReadRegister { index } => {
             let block = register_block(&session.gba);
             match block.get(usize::from(index)) {
-                Some(word) => data(word.to_le_bytes().to_vec()),
+                Some(word) => reply(Reply::Data(word.to_le_bytes().to_vec())),
                 None => error("no such register"),
             }
         }
@@ -69,62 +66,54 @@ pub fn dispatch(session: &mut Session, request: Request) -> Option<Response> {
                 Some(word) => {
                     *word = value;
                     write_block(session, block);
-                    ok()
+                    reply(Reply::Ok)
                 }
                 None => error("no such register"),
             }
         }
-        Request::ReadMemory { addr, length } => data(read_memory(&session.gba, addr, length)),
+        Request::ReadMemory { addr, length } => {
+            reply(Reply::Data(read_memory(&session.gba, addr, length)))
+        }
         Request::WriteMemory { addr, bytes } => {
             for (i, &byte) in bytes.iter().enumerate() {
                 session.gba.poke8(addr.wrapping_add(i as u32), byte);
             }
-            ok()
+            reply(Reply::Ok)
         }
         Request::Continue => {
             let stop = continue_run(session);
             session.last_stop = stop;
-            stop_reply(stop)
+            reply(Reply::Stop(stop))
         }
         Request::Step => {
             let stop = step(session);
             session.last_stop = stop;
-            stop_reply(stop)
+            reply(Reply::Stop(stop))
         }
         Request::SetBreakpoint { addr } => {
             session.gba.add_breakpoint(addr);
-            ok()
+            reply(Reply::Ok)
         }
         Request::ClearBreakpoint { addr } => {
             session.gba.remove_breakpoint(addr);
-            ok()
+            reply(Reply::Ok)
         }
-        Request::SetWatchpoint {
-            kind,
-            addr,
-            length,
-        } => {
+        Request::SetWatchpoint { kind, addr, length } => {
             session.gba.add_watchpoint(watchpoint(kind, addr, length));
-            ok()
+            reply(Reply::Ok)
         }
-        Request::ClearWatchpoint {
-            kind,
-            addr,
-            length,
-        } => {
-            session
-                .gba
-                .remove_watchpoint(&watchpoint(kind, addr, length));
-            ok()
+        Request::ClearWatchpoint { kind, addr, length } => {
+            session.gba.remove_watchpoint(&watchpoint(kind, addr, length));
+            reply(Reply::Ok)
         }
         // The monitor executor isn't wired in yet (`execute` lives in the stash).
         Request::Rcmd { .. } => error("monitor commands are not wired up yet"),
-        Request::StartNoAckMode => ok(),
-        Request::Attached => data(b"1".to_vec()),
-        Request::CurrentThread => data(b"QC1".to_vec()),
-        Request::FirstThread => data(b"m1".to_vec()),
-        Request::NextThread => data(b"l".to_vec()),
-        Request::SetThread => ok(),
+        Request::StartNoAckMode => reply(Reply::Ok),
+        Request::Attached => reply(Reply::Raw(b"1".to_vec())),
+        Request::CurrentThread => reply(Reply::Raw(b"QC1".to_vec())),
+        Request::FirstThread => reply(Reply::Raw(b"m1".to_vec())),
+        Request::NextThread => reply(Reply::Raw(b"l".to_vec())),
+        Request::SetThread => reply(Reply::Ok),
         Request::Detach | Request::Kill => None,
     }
 }
@@ -166,16 +155,22 @@ fn step(session: &mut Session) -> StopReply {
 /// `qXfer:features:read`: a slice of the target description.
 fn xfer(annex: &str, offset: u32, length: u32) -> Option<Response> {
     if annex != "target.xml" {
-        return empty();
+        return reply(Reply::Empty);
     }
     let xml = target_xml();
     let bytes = xml.as_bytes();
     let start = offset as usize;
     if start >= bytes.len() {
-        return xfer_chunk(false, Vec::new());
+        return reply(Reply::Xfer {
+            more: false,
+            bytes: Vec::new(),
+        });
     }
     let end = start.saturating_add(length as usize).min(bytes.len());
-    xfer_chunk(end < bytes.len(), bytes[start..end].to_vec())
+    reply(Reply::Xfer {
+        more: end < bytes.len(),
+        bytes: bytes[start..end].to_vec(),
+    })
 }
 
 /// The `g`/`G` block, in `Register` order. `pc` is the next instruction; `fps` is 0.
@@ -238,28 +233,8 @@ fn watchpoint(kind: gba_core::watch::WatchKind, addr: u32, length: u32) -> Watch
 // Reply constructors
 // ---------------------------------------------------------------------------------------------
 
-fn reply(packets: Vec<Reply>) -> Option<Response> {
-    Some(Response { packets })
-}
-
-fn ok() -> Option<Response> {
-    reply(vec![Reply::Ok])
-}
-
-fn data(bytes: Vec<u8>) -> Option<Response> {
-    reply(vec![Reply::Data(bytes)])
-}
-
-fn empty() -> Option<Response> {
-    reply(vec![Reply::Empty])
-}
-
-fn stop_reply(stop: StopReply) -> Option<Response> {
-    reply(vec![Reply::Stop(stop)])
-}
-
-fn xfer_chunk(more: bool, bytes: Vec<u8>) -> Option<Response> {
-    reply(vec![Reply::Xfer { more, bytes }])
+fn reply(response: impl Into<Response>) -> Option<Response> {
+    Some(response.into())
 }
 
 fn error(message: &str) -> Option<Response> {
@@ -292,8 +267,8 @@ mod tests {
     fn qsupported_announces_the_features() {
         let mut session = session(&[B_SELF]);
         let packets = expect_reply(dispatch(&mut session, Request::Supported));
-        let Reply::Data(features) = &packets[0] else {
-            panic!("not data");
+        let Reply::Raw(features) = &packets[0] else {
+            panic!("not raw");
         };
         let text = String::from_utf8(features.clone()).unwrap();
         assert!(text.contains("qXfer:features:read+"));
@@ -428,9 +403,9 @@ mod tests {
     #[test]
     fn threads_and_detach() {
         let mut session = session(&[B_SELF]);
-        assert_eq!(expect_reply(dispatch(&mut session, Request::Attached)), vec![Reply::Data(b"1".to_vec())]);
-        assert_eq!(expect_reply(dispatch(&mut session, Request::FirstThread)), vec![Reply::Data(b"m1".to_vec())]);
-        assert_eq!(expect_reply(dispatch(&mut session, Request::NextThread)), vec![Reply::Data(b"l".to_vec())]);
+        assert_eq!(expect_reply(dispatch(&mut session, Request::Attached)), vec![Reply::Raw(b"1".to_vec())]);
+        assert_eq!(expect_reply(dispatch(&mut session, Request::FirstThread)), vec![Reply::Raw(b"m1".to_vec())]);
+        assert_eq!(expect_reply(dispatch(&mut session, Request::NextThread)), vec![Reply::Raw(b"l".to_vec())]);
         assert!(dispatch(&mut session, Request::Detach).is_none());
         assert!(dispatch(&mut session, Request::Kill).is_none());
     }
