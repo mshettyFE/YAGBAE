@@ -1,8 +1,10 @@
 //! `gba-headless`: a windowless runner driven over the GDB Remote Serial Protocol, with
 //! monitor commands for the emulator's own state.
 
+mod dispatch;
 mod monitor;
 mod rsp;
+mod session;
 mod transport;
 
 fn main() {

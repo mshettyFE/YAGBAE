@@ -163,6 +163,62 @@ pub enum Register {
 impl Register {
     /// How many registers the `g`/`G` block holds.
     pub const COUNT: usize = 18;
+
+    /// Every register, in GDB's numbering.
+    pub const ALL: [Register; Register::COUNT] = [
+        Register::R0,
+        Register::R1,
+        Register::R2,
+        Register::R3,
+        Register::R4,
+        Register::R5,
+        Register::R6,
+        Register::R7,
+        Register::R8,
+        Register::R9,
+        Register::R10,
+        Register::R11,
+        Register::R12,
+        Register::Sp,
+        Register::Lr,
+        Register::Pc,
+        Register::Cpsr,
+        Register::Fps,
+    ];
+
+    /// The register's name, as `target.xml` and GDB write it.
+    pub const fn name(self) -> &'static str {
+        match self {
+            Register::R0 => "r0",
+            Register::R1 => "r1",
+            Register::R2 => "r2",
+            Register::R3 => "r3",
+            Register::R4 => "r4",
+            Register::R5 => "r5",
+            Register::R6 => "r6",
+            Register::R7 => "r7",
+            Register::R8 => "r8",
+            Register::R9 => "r9",
+            Register::R10 => "r10",
+            Register::R11 => "r11",
+            Register::R12 => "r12",
+            Register::Sp => "sp",
+            Register::Lr => "lr",
+            Register::Pc => "pc",
+            Register::Cpsr => "cpsr",
+            Register::Fps => "fps",
+        }
+    }
+
+    /// The register's XML type in `target.xml`.
+    pub const fn type_name(self) -> &'static str {
+        match self {
+            Register::Sp => "data_ptr",
+            Register::Lr => "void *",
+            Register::Pc => "code_ptr",
+            _ => "uint32",
+        }
+    }
 }
 
 /// Parse one packet's data (the bytes between `$` and `#`, already unescaped) into a request.
