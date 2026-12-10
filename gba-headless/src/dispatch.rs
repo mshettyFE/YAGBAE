@@ -3,13 +3,11 @@
 //! `rsp` meets the core and `monitor`. See `design/headless.md`.
 #![allow(dead_code)]
 
-use std::sync::atomic::Ordering;
-
 use gba_core::watch::Watchpoint;
-use gba_core::{Gba, Stop};
+use gba_core::Gba;
 
 use crate::rsp::{PACKET_SIZE, Register, Reply, Request, Response, StopReply};
-use crate::session::Session;
+use crate::session::{Halt, Session};
 
 /// GDB's standard ARM core description.
 /// `r0`–`r12`, `sp`, `lr`, `pc`, `cpsr`, `fps`; `fps` is a constant 0 (no FPU).
@@ -137,18 +135,13 @@ pub fn dispatch(session: &mut Session, request: Request) -> Option<Response> {
 /// `c`: run until a real stop (breakpoint, watchpoint, Stop mode, or interrupt), ignoring frame
 /// boundaries.
 fn continue_run(session: &mut Session) -> StopReply {
-    let interrupted = session.interrupted.clone();
     loop {
-        match session
-            .gba
-            .run_until(u64::MAX, |_| interrupted.load(Ordering::Relaxed))
-        {
-            Stop::FrameDone => continue,
-            Stop::Breakpoint(_) => return StopReply::Break,
-            Stop::Watchpoint(hit) => return StopReply::Watch(hit),
-            Stop::Stopped => return StopReply::Trap,
-            Stop::Condition => return StopReply::Interrupt,
-            Stop::StepLimit => {}
+        match Halt::of(session.run_until(u64::MAX, |_| false)) {
+            Halt::Frame => continue,
+            Halt::Break { .. } => return StopReply::Break,
+            Halt::Watch(hit) => return StopReply::Watch(hit),
+            Halt::Stopped | Halt::StepLimit => return StopReply::Trap,
+            Halt::Condition => return StopReply::Interrupt,
         }
     }
 }
@@ -156,15 +149,11 @@ fn continue_run(session: &mut Session) -> StopReply {
 /// `s`: one step. (The doc wants one *CPU instruction*; a step can be a DMA unit or idle time,
 /// so this is the simple version for now.)
 fn step(session: &mut Session) -> StopReply {
-    let interrupted = session.interrupted.clone();
-    match session
-        .gba
-        .run_until(1, |_| interrupted.load(Ordering::Relaxed))
-    {
-        Stop::Condition => StopReply::Interrupt,
-        Stop::Breakpoint(_) => StopReply::Break,
-        Stop::Watchpoint(hit) => StopReply::Watch(hit),
-        Stop::Stopped | Stop::FrameDone | Stop::StepLimit => StopReply::Trap,
+    match Halt::of(session.run_until(1, |_| false)) {
+        Halt::Condition => StopReply::Interrupt,
+        Halt::Break { .. } => StopReply::Break,
+        Halt::Watch(hit) => StopReply::Watch(hit),
+        Halt::Frame | Halt::Stopped | Halt::StepLimit => StopReply::Trap,
     }
 }
 

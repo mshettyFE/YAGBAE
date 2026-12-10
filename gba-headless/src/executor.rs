@@ -3,14 +3,12 @@
 //! See `design/headless.md`.
 #![allow(dead_code)]
 
-use std::sync::atomic::Ordering;
-
 use gba_core::state::{Keys, Size};
 use gba_core::watch::{WatchKind, Watchpoint};
-use gba_core::{Gba, Stop};
+use gba_core::Gba;
 
 use crate::monitor::{self, Condition, Monitor, Output, Refusal, StopLine, StopReason};
-use crate::session::Session;
+use crate::session::{Halt, Session};
 
 /// Run one parsed command. `Err` is a refusal, the line the client sees after `E01`.
 pub fn execute(session: &mut Session, command: Monitor) -> Result<Output, Refusal> {
@@ -67,19 +65,15 @@ fn keys(buttons: &[gba_core::state::Button]) -> Keys {
 
 /// Run `n` frames, stopping early on a breakpoint, watchpoint, Stop mode, or interrupt.
 fn run_frames(session: &mut Session, n: u32) -> StopReason {
-    let interrupted = session.interrupted.clone();
     let mut done = 0;
     while done < n {
-        match session
-            .gba
-            .run_until(u64::MAX, |_| interrupted.load(Ordering::Relaxed))
-        {
-            Stop::FrameDone => done += 1,
-            Stop::Breakpoint(addr) => return StopReason::Break { addr },
-            Stop::Watchpoint(hit) => return StopReason::Watch(hit),
-            Stop::Stopped => return StopReason::Stopped,
-            Stop::Condition => return StopReason::Interrupt,
-            Stop::StepLimit => {}
+        match Halt::of(session.run_until(u64::MAX, |_| false)) {
+            Halt::Frame => done += 1,
+            Halt::Break { addr } => return StopReason::Break { addr },
+            Halt::Watch(hit) => return StopReason::Watch(hit),
+            Halt::Stopped => return StopReason::Stopped,
+            Halt::Condition => return StopReason::Interrupt,
+            Halt::StepLimit => {}
         }
     }
     StopReason::Done
@@ -101,7 +95,12 @@ fn until(session: &mut Session, condition: &Condition, max: u32) -> StopReason {
         return StopReason::Limit;
     }
     match condition {
-        Condition::Pc(addr) => until_pc(session, *addr, max),
+        Condition::Pc(addr) => {
+            session.gba.add_breakpoint(*addr);
+            let reason = advance(session, max, 0, Some(*addr), |_| false);
+            session.gba.remove_breakpoint(*addr);
+            reason
+        }
         Condition::Read { addr, count } => until_watch(session, *addr, WatchKind::Read, *count, max),
         Condition::Write { addr, count } => {
             until_watch(session, *addr, WatchKind::Write, *count, max)
@@ -113,7 +112,7 @@ fn until(session: &mut Session, condition: &Condition, max: u32) -> StopReason {
             value,
         } => {
             let (size, addr, equal, value) = (*size, *addr, *equal, *value);
-            until_predicate(session, max, move |gba| {
+            advance(session, max, 0, None, move |gba| {
                 let read = match size {
                     Size::Byte => gba.peek8(addr) as u32,
                     Size::Half => gba.peek16(addr) as u32,
@@ -124,38 +123,54 @@ fn until(session: &mut Session, condition: &Condition, max: u32) -> StopReason {
         }
         Condition::Vcount(line) => {
             let line = *line;
-            until_predicate(session, max, move |gba| gba.ppu_state().line == line)
+            advance(session, max, 0, None, move |gba| gba.ppu_state().line == line)
         }
-        Condition::Irq => until_predicate(session, max, |gba| gba.took_interrupt()),
+        Condition::Irq => advance(session, max, 0, None, |gba| gba.took_interrupt()),
     }
 }
 
-/// `pc <addr>`: a breakpoint (the condition holds when the next instruction is at `addr`).
-fn until_pc(session: &mut Session, addr: u32, max: u32) -> StopReason {
-    session.gba.add_breakpoint(addr);
-    let interrupted = session.interrupted.clone();
+/// The one runner for `until`: run, stopping on the condition — a predicate, a breakpoint at
+/// `condition_break`, or `watch_hits` watchpoint hits (0 = any watchpoint is a real stop) — on
+/// any other stop, or after `max` frames.
+fn advance(
+    session: &mut Session,
+    max: u32,
+    watch_hits: u32,
+    condition_break: Option<u32>,
+    mut condition: impl FnMut(&Gba) -> bool,
+) -> StopReason {
     let mut frames = 0u64;
-    let reason = loop {
-        match session
-            .gba
-            .run_until(u64::MAX, |_| interrupted.load(Ordering::Relaxed))
-        {
-            Stop::Breakpoint(hit) if hit == addr => break StopReason::Until,
-            Stop::Breakpoint(hit) => break StopReason::Break { addr: hit },
-            Stop::FrameDone => {
-                frames += 1;
-                if frames >= u64::from(max) {
-                    break StopReason::Limit;
+    let mut remaining = watch_hits;
+    loop {
+        match Halt::of(session.run_until(u64::MAX, &mut condition)) {
+            Halt::Condition => {
+                return if session.interrupted() {
+                    StopReason::Interrupt
+                } else {
+                    StopReason::Until
+                };
+            }
+            Halt::Break { addr } if condition_break == Some(addr) => return StopReason::Until,
+            Halt::Break { addr } => return StopReason::Break { addr },
+            Halt::Watch(hit) => {
+                if remaining == 0 {
+                    return StopReason::Watch(hit);
+                }
+                remaining -= 1;
+                if remaining == 0 {
+                    return StopReason::Until;
                 }
             }
-            Stop::Watchpoint(hit) => break StopReason::Watch(hit),
-            Stop::Stopped => break StopReason::Stopped,
-            Stop::Condition => break StopReason::Interrupt,
-            Stop::StepLimit => {}
+            Halt::Frame => {
+                frames += 1;
+                if frames >= u64::from(max) {
+                    return StopReason::Limit;
+                }
+            }
+            Halt::Stopped => return StopReason::Stopped,
+            Halt::StepLimit => {}
         }
-    };
-    session.gba.remove_breakpoint(addr);
-    reason
+    }
 }
 
 /// `read`/`write <addr> count <n>`: a watchpoint, armed and counted down to the nth hit.
@@ -165,67 +180,9 @@ fn until_watch(session: &mut Session, addr: u32, kind: WatchKind, count: u32, ma
         kind,
     };
     session.gba.add_watchpoint(watchpoint.clone());
-    let interrupted = session.interrupted.clone();
-    let mut remaining = count.max(1);
-    let mut frames = 0u64;
-    let reason = loop {
-        match session
-            .gba
-            .run_until(u64::MAX, |_| interrupted.load(Ordering::Relaxed))
-        {
-            Stop::Watchpoint(_) => {
-                remaining -= 1;
-                if remaining == 0 {
-                    break StopReason::Until;
-                }
-            }
-            Stop::FrameDone => {
-                frames += 1;
-                if frames >= u64::from(max) {
-                    break StopReason::Limit;
-                }
-            }
-            Stop::Breakpoint(addr) => break StopReason::Break { addr },
-            Stop::Stopped => break StopReason::Stopped,
-            Stop::Condition => break StopReason::Interrupt,
-            Stop::StepLimit => {}
-        }
-    };
+    let reason = advance(session, max, count.max(1), None, |_| false);
     session.gba.remove_watchpoint(&watchpoint);
     reason
-}
-
-/// `mem`/`vcount`/`irq`: a predicate checked in the core's own loop.
-fn until_predicate(
-    session: &mut Session,
-    max: u32,
-    mut predicate: impl FnMut(&Gba) -> bool,
-) -> StopReason {
-    let interrupted = session.interrupted.clone();
-    let mut frames = 0u64;
-    loop {
-        match session.gba.run_until(u64::MAX, |gba| {
-            predicate(gba) || interrupted.load(Ordering::Relaxed)
-        }) {
-            Stop::Condition => {
-                return if interrupted.load(Ordering::Relaxed) {
-                    StopReason::Interrupt
-                } else {
-                    StopReason::Until
-                };
-            }
-            Stop::FrameDone => {
-                frames += 1;
-                if frames >= u64::from(max) {
-                    return StopReason::Limit;
-                }
-            }
-            Stop::Breakpoint(addr) => return StopReason::Break { addr },
-            Stop::Watchpoint(hit) => return StopReason::Watch(hit),
-            Stop::Stopped => return StopReason::Stopped,
-            Stop::StepLimit => {}
-        }
-    }
 }
 
 #[cfg(test)]
@@ -233,6 +190,7 @@ mod tests {
     use super::*;
     use crate::monitor::parse;
     use gba_core::state::{Button, Mode};
+    use std::sync::atomic::Ordering;
 
     const MOV_R0_1: u32 = 0xE3A0_0001; // mov r0, #1
     const B_SELF: u32 = 0xEAFF_FFFE; // b .

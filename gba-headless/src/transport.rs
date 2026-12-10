@@ -259,6 +259,7 @@ pub fn run(
                 Event::Packet(data) => {
                     if !no_ack {
                         output.write_all(b"+")?;
+                        output.flush()?;
                     }
                     let Some(request) = rsp::parse(&data) else {
                         // Not supported: the empty reply.

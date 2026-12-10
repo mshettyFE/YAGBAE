@@ -1,12 +1,13 @@
-//! What an RSP session runs against: the machine, the interrupt flag the transport sets on
-//! `0x03`, and the last stop reply (`?` answers with it). Shared by the dispatcher and, later,
-//! the monitor executor.
+//! What a session runs against: the machine, the interrupt flag the transport sets on `0x03`,
+//! the last stop reply (`?` answers with it), and the one place a `gba_core::Stop` becomes a
+//! cause both the dispatcher and the monitor executor render. Shared by both.
 #![allow(dead_code)]
 
 use std::sync::Arc;
-use std::sync::atomic::AtomicBool;
+use std::sync::atomic::{AtomicBool, Ordering};
 
-use gba_core::Gba;
+use gba_core::watch::WatchHit;
+use gba_core::{Gba, Stop};
 
 use crate::rsp::StopReply;
 
@@ -24,6 +25,46 @@ impl Session {
             gba,
             interrupted: Arc::new(AtomicBool::new(false)),
             last_stop: StopReply::Trap,
+        }
+    }
+
+    /// `Gba::run_until`, with the interrupt flag ORed into the condition. A `Stop::Condition`
+    /// then means the condition held *or* an interrupt arrived; check `interrupted` to tell
+    /// which.
+    pub fn run_until(&mut self, max_steps: u64, mut condition: impl FnMut(&Gba) -> bool) -> Stop {
+        let flag = self.interrupted.clone();
+        self.gba
+            .run_until(max_steps, |gba| condition(gba) || flag.load(Ordering::Relaxed))
+    }
+
+    /// Whether an interrupt (`0x03`) is pending.
+    pub fn interrupted(&self) -> bool {
+        self.interrupted.load(Ordering::Relaxed)
+    }
+}
+
+/// Why the machine stopped, in the stub's own terms: the one mapping of `gba_core::Stop`. Each
+/// layer renders it (`StopReason` for a monitor stop line, `StopReply` for RSP).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Halt {
+    Frame,
+    Break { addr: u32 },
+    Watch(WatchHit),
+    Stopped,
+    /// A `run_until` condition held, or an interrupt arrived.
+    Condition,
+    StepLimit,
+}
+
+impl Halt {
+    pub fn of(stop: Stop) -> Halt {
+        match stop {
+            Stop::FrameDone => Halt::Frame,
+            Stop::Breakpoint(addr) => Halt::Break { addr },
+            Stop::Watchpoint(hit) => Halt::Watch(hit),
+            Stop::Stopped => Halt::Stopped,
+            Stop::Condition => Halt::Condition,
+            Stop::StepLimit => Halt::StepLimit,
         }
     }
 }
