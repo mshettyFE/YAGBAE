@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["gba-core", "gba-frontend"]
+members = ["gba-core", "gba-frontend", "gba-headless"]
 
 [workspace.package]
 version = "0.1.0"

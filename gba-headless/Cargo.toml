@@ -1,0 +1,12 @@
+[package]
+name = "gba-headless"
+version.workspace = true
+edition.workspace = true
+
+[[bin]]
+name = "gba-headless"
+path = "src/main.rs"
+
+[dependencies]
+gba-core.workspace = true
+png = "0.18"

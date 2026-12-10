@@ -1,0 +1,4 @@
+# The floor is the higher of two: `gba-core` needs 1.87 for `cast_signed`/`cast_unsigned`, and
+# `gba-frontend`'s eframe 0.35 declares `rust-version = 1.92`.
+[toolchain]
+channel = "1.92.0"
