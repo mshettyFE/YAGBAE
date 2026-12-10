@@ -3,6 +3,7 @@
 
 mod monitor;
 mod rsp;
+mod transport;
 
 fn main() {
     // TODO: parse the invocation, build the machine, print the startup banner, and serve RSP
