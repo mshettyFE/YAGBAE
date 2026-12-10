@@ -93,8 +93,8 @@ not the pipelined `r15` (+8 in ARM, +4 in Thumb), as GDB expects.
 by address, so the size is accepted and ignored. GDB learns the state from `cpsr`'s T bit.
 
 **`fps`** is the standard core feature's floating-point status pseudo-register. The ARM7TDMI
-has no FPU, so it is reported as a constant `0` (the 17th register in `g`), matching
-`org.gnu.gdb.arm.core` exactly.
+has no FPU, so it is reported as a constant `0` (register 17, the last of the 18-word `g`
+block), matching `org.gnu.gdb.arm.core` exactly.
 
 ## Monitor commands
 
