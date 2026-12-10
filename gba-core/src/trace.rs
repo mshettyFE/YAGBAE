@@ -225,6 +225,30 @@ pub enum TimelineRing {
     Backup,
 }
 
+impl TimelineRing {
+    /// Every ring, in the order the monitor's `events io steps dma input backup` names them.
+    pub const ALL: [TimelineRing; 6] = [
+        TimelineRing::Events,
+        TimelineRing::Io,
+        TimelineRing::Steps,
+        TimelineRing::Dma,
+        TimelineRing::Input,
+        TimelineRing::Backup,
+    ];
+
+    /// The ring's name: `events`, `io`, `steps`, `dma`, `input`, `backup`.
+    pub const fn name(self) -> &'static str {
+        match self {
+            TimelineRing::Events => "events",
+            TimelineRing::Io => "io",
+            TimelineRing::Steps => "steps",
+            TimelineRing::Dma => "dma",
+            TimelineRing::Input => "input",
+            TimelineRing::Backup => "backup",
+        }
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum TimelineKind {
     /// A scheduler event was handled.

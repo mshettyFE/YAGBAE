@@ -176,3 +176,10 @@ fn the_snapshot_decodes_keycnt() {
     let state = hw.keypad_state();
     assert_eq!((state.irq, state.all_watched, state.condition), (false, true, false));
 }
+
+/// Each button has a distinct name, in `ALL`'s (bit) order.
+#[test]
+fn button_names_are_distinct() {
+    let names: Vec<&str> = Button::ALL.iter().map(|button| button.name()).collect();
+    assert_eq!(names, ["A", "B", "Select", "Start", "Right", "Left", "Up", "Down", "R", "L"]);
+}

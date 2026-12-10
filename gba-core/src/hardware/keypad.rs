@@ -35,6 +35,23 @@ pub enum Button {
 impl Button {
     /// Every button, in bit order.
     pub const ALL: [Button; 10] = [Button::A, Button::B, Button::Select, Button::Start, Button::Right, Button::Left, Button::Up, Button::Down, Button::R, Button::L];
+
+    /// The button's name, as the host and a debugger write it: `A`, `B`, `L`, `R`, `Start`,
+    /// `Select`, `Up`, `Down`, `Left`, `Right`.
+    pub const fn name(self) -> &'static str {
+        match self {
+            Button::A => "A",
+            Button::B => "B",
+            Button::Select => "Select",
+            Button::Start => "Start",
+            Button::Right => "Right",
+            Button::Left => "Left",
+            Button::Up => "Up",
+            Button::Down => "Down",
+            Button::R => "R",
+            Button::L => "L",
+        }
+    }
 }
 
 impl Member for Button {

@@ -200,3 +200,10 @@ fn which_backup_commands_change_the_save() {
     assert!(changes.iter().all(|command| command.changes_save()));
     assert!(leaves.iter().all(|command| !command.changes_save()));
 }
+
+/// Each ring has a distinct name, in `ALL`'s order.
+#[test]
+fn ring_names_are_distinct() {
+    let names: Vec<&str> = TimelineRing::ALL.iter().map(|ring| ring.name()).collect();
+    assert_eq!(names, ["events", "io", "steps", "dma", "input", "backup"]);
+}
