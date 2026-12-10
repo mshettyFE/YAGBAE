@@ -102,6 +102,8 @@ pub struct Ppu {
     vblank: bool,
     /// Set on entering VBlank; taken by the frame loop.
     frame_done: bool,
+    /// Frames completed since power-on: how many times the PPU has entered VBlank.
+    frames: u64,
     /// Polling mode's clock: the cycle within the line, counted by `poll` and used only to
     /// decide which events to push. Stays 0 in scheduling mode
     /// and nothing else may read it: not a beam position.
@@ -135,6 +137,11 @@ impl Ppu {
         self.vcount
     }
 
+    /// Frames completed since power-on (VBlank entries).
+    pub fn frames(&self) -> u64 {
+        self.frames
+    }
+
     pub fn in_hblank(&self) -> bool {
         self.hblank
     }
@@ -152,6 +159,7 @@ impl Ppu {
     pub fn state(&self) -> PpuState {
         PpuState {
             line: self.vcount,
+            frames: self.frames,
             hblank: self.hblank,
             vblank: self.vblank,
             dispstat: self.read(DISPSTAT),
@@ -266,6 +274,7 @@ impl Clocked for Ppu {
                 if self.vcount == VBLANK_START_LINE {
                     self.lcd.reload_references();
                     self.frame_done = true;
+                    self.frames += 1;
                     if self.irq_enabled(VBLANK_IRQ) {
                         signals.interrupts.request(Interrupt::VBlank);
                     }

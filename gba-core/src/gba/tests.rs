@@ -49,6 +49,17 @@ fn run_frame_stops_at_each_vblank() {
     }
 }
 
+/// The frame count (VBlank entries) advances once per frame, and the snapshot agrees.
+#[test]
+fn the_frame_count_advances_at_each_vblank() {
+    let mut gba = Gba::new(rom(&[B_SELF]));
+    assert_eq!(gba.frames(), 0);
+    gba.run_frame();
+    assert_eq!((gba.frames(), gba.ppu_state().frames), (1, 1));
+    gba.run_frame();
+    assert_eq!(gba.frames(), 2);
+}
+
 #[test]
 fn run_stops_at_the_end_of_a_frame() {
     let mut gba = Gba::new(rom(&[B_SELF]));
@@ -191,6 +202,7 @@ fn device_snapshots_at_power_on() {
     use crate::state::{Event, PpuEvent};
     let gba = Gba::new(rom(&[B_SELF]));
     assert_eq!((gba.ppu_state().line, gba.ppu_state().vblank), (0, false));
+    assert_eq!((gba.ppu_state().frames, gba.frames()), (0, 0));
     assert!(gba.interrupt_state().pending.is_empty());
     assert_eq!(gba.wait_state().waitcnt, 0);
     assert!(gba.timer_state().iter().all(|timer| !timer.running && timer.counter == 0));

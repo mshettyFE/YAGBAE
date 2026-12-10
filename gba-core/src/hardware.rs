@@ -374,6 +374,11 @@ impl Hardware {
         self.scheduler.now
     }
 
+    /// Frames completed since power-on (VBlank entries).
+    pub fn frames(&self) -> u64 {
+        self.ppu.frames()
+    }
+
     /// Whether a frame has finished (the PPU entered VBlank) since the last call. Frame
     /// boundaries come from the PPU alone.
     pub fn take_frame_done(&mut self) -> bool {

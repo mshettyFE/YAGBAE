@@ -85,6 +85,8 @@ pub struct InterruptState {
 pub struct PpuState {
     /// The current line, 0–227 (`VCOUNT`).
     pub line: u16,
+    /// Frames completed since power-on: how many times VBlank has started.
+    pub frames: u64,
     pub hblank: bool,
     pub vblank: bool,
     /// `DISPSTAT` as a read returns it.

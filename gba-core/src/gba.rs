@@ -374,6 +374,12 @@ impl Gba {
     pub fn cycles(&self) -> u64 {
         self.hardware.now()
     }
+
+    /// Frames completed since power-on (VBlank entries): what the monitor's stop line and
+    /// `until`'s `max` count in.
+    pub fn frames(&self) -> u64 {
+        self.hardware.frames()
+    }
 }
 
 #[cfg(test)]
