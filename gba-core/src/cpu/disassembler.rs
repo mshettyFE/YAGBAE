@@ -14,7 +14,7 @@ use super::registers::Reg;
 use crate::bits::one_positions;
 
 /// The instruction `opcode`, at `address`, in ARM or THUMB state, as one line of assembly.
-pub(crate) fn disassemble(address: u32, opcode: u32, thumb: bool) -> String {
+pub fn disassemble(address: u32, opcode: u32, thumb: bool) -> String {
     if thumb { thumb_text(address, opcode as u16) } else { arm_text(address, opcode) }
 }
 

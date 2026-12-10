@@ -67,6 +67,23 @@ fn breakpoint_stops_before_its_instruction() {
     assert_eq!(gba.cpu_state().registers[0], 3);
 }
 
+/// The debugger's register write (`G`/`P`): a register takes the value, and writing R15 refills
+/// the pipeline, so the next `run` executes where the value points.
+#[test]
+fn set_cpu_registers_writes_registers_and_pc() {
+    let mut gba = Gba::new(rom(&[MOV_R0_1, ADD_R0_R0_1, B_SELF]));
+    let state = gba.cpu_state();
+    let mut registers = state.registers;
+    registers[0] = 0x1234_5678;
+    registers[15] = CARTRIDGE_ENTRY + 4 + 8; // the pipelined r15 for the second instruction
+    gba.set_cpu_registers(registers, state.cpsr.to_bits());
+
+    assert_eq!(gba.cpu_state().registers[0], 0x1234_5678);
+    assert_eq!(gba.cpu_state().pipeline.next_instruction, CARTRIDGE_ENTRY + 4, "PC points at the second instruction");
+    gba.run(1);
+    assert_eq!(gba.cpu_state().registers[0], 0x1234_5679, "the add ran, not the mov");
+}
+
 /// A load from unmapped memory gets the prefetched opcode: `[$+8]` in ARM; in THUMB from the
 /// cartridge (a 16-bit bus), `[$+4]` on both halves. GBATEK, "Unpredictable Things".
 #[test]

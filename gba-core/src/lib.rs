@@ -29,6 +29,7 @@ pub mod state;
 pub mod trace;
 pub mod watch;
 
+pub use cpu::disassemble;
 pub use gba::{Gba, Stop};
 pub use hardware::cartridge::{BackupType, Cartridge, DateTime, RtcSettings};
 pub use hardware::ppu::Frame;

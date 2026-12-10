@@ -255,6 +255,13 @@ impl Gba {
         self.cpu.state()
     }
 
+    /// Write the current-mode R0–R15 and the CPSR: what a debugger's `G`/`P` set.
+    /// Writing R15 or switching the THUMB state refills the pipeline, so the next
+    /// `run` starts where the values say. The banked registers and SPSRs are left alone.
+    pub fn set_cpu_registers(&mut self, registers: [u32; 16], cpsr: u32) {
+        self.cpu.write_state(&mut self.hardware, registers, cpsr);
+    }
+
     /// The PPU's timing and `DISPSTAT`.
     pub fn ppu_state(&self) -> PpuState {
         self.hardware.ppu_state()

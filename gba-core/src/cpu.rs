@@ -5,7 +5,7 @@ mod condition;
 mod data_processing;
 mod decoder;
 mod disassembler;
-pub(crate) use disassembler::disassemble;
+pub use disassembler::disassemble;
 mod exception;
 mod instruction;
 mod multiply;
