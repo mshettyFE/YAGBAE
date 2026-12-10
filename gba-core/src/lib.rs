@@ -41,5 +41,5 @@ pub use cpu::disassemble;
 pub use gba::{Gba, Stop};
 pub use hardware::cartridge::{BackupType, Cartridge, DateTime, RtcSettings};
 pub use hardware::ppu::Frame;
-#[cfg(test)]
-mod test_rng;
+#[cfg(any(test, feature = "test-rng"))]
+pub mod test_rng;

@@ -7,10 +7,16 @@ edition.workspace = true
 # Serializing the core's plain value types (`BackupType`, ...): a frontend's configuration, a
 # debugger's machine-readable output, later save states on disk.
 serde = { version = "1.0.229", features = ["derive"] }
+# The shared test RNG (`test_rng`): optional, so a normal build of the core stays without it.
+# The `test-rng` feature (or this crate's own tests) turns it on.
+rand = { version = "0.10.4", optional = true }
+rand_chacha = { version = "0.10.0", optional = true }
 
 [features]
 # Panic on guest behavior that is unpredictable on hardware (e.g. SPSR access in User/System mode).
 strict = []
+# Expose `test_rng` to other crates' tests (their `[dev-dependencies]` enable it).
+test-rng = ["dep:rand", "dep:rand_chacha"]
 
 [dev-dependencies]
 rand = "0.10.4"

@@ -297,6 +297,7 @@ mod tests {
     use super::*;
     use gba_core::profile::{AccessKey, AccessKind};
     use gba_core::state::Size;
+    use gba_core::test_rng::{seeded, RngExt};
     use gba_core::watch::{Master, WatchHit};
 
     /// Feed `bytes` and collect every event.
@@ -418,5 +419,40 @@ mod tests {
             .collect();
         assert!(packets[0].starts_with(b"PacketSize="), "{:?}", packets[0]);
         assert_eq!(packets[1], b"T05");
+    }
+
+    /// How many fuzz iterations to run; `GBA_HEADLESS_FUZZ` raises it (like the core's fuzzers).
+    fn iterations(default: usize) -> usize {
+        std::env::var("GBA_HEADLESS_FUZZ").ok().and_then(|value| value.parse().ok()).unwrap_or(default)
+    }
+
+    /// `encode_frame` and `Decoder` are inverses over arbitrary data: escape, checksum and
+    /// unframing agree on every byte value and on random runs.
+    #[test]
+    fn frames_round_trip() {
+        let every_byte: Vec<u8> = (0..=255u8).collect();
+        assert_eq!(decode(&encode_frame(&every_byte)), [Event::Packet(every_byte)]);
+
+        let mut rng = seeded(0x9E37_79B9_7F4A_7C15);
+        for _ in 0..iterations(20_000) {
+            let length = rng.random_range(0..96usize);
+            let data: Vec<u8> = (0..length).map(|_| rng.random()).collect();
+            assert_eq!(decode(&encode_frame(&data)), [Event::Packet(data.clone())], "{data:?}");
+        }
+    }
+
+    /// Neither the unframer nor the parser panics on arbitrary bytes.
+    #[test]
+    fn arbitrary_bytes_never_panic() {
+        let mut rng = seeded(0xDEAD_BEEF_CAFE_F00D);
+        for _ in 0..iterations(20_000) {
+            let length = rng.random_range(0..256usize);
+            let bytes: Vec<u8> = (0..length).map(|_| rng.random()).collect();
+            let mut decoder = Decoder::new();
+            for &byte in &bytes {
+                let _ = decoder.push(byte);
+            }
+            let _ = crate::rsp::parse(&bytes);
+        }
     }
 }
