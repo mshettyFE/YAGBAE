@@ -6,6 +6,7 @@ mod app;
 mod config;
 mod games;
 mod keys;
+mod rtc;
 mod session;
 mod store;
 
@@ -152,6 +153,20 @@ fn run(rom_path: &Path, config: Option<PathBuf>) -> Result<(), String> {
     }
     println!("game: {}, save: {:?} at {}", code.as_deref().unwrap_or("(no code)"), cartridge.backup_type(), save_path.display());
 
+    // The RTC, if this game has one: frozen between sessions, so the clock resumes at what it
+    // read last time; the user can edit `<rom>.clock` to set it.
+    let rtc_path = rtc::path(rom_path, config.saves.directory.as_deref());
+    let rtc_path = match game.rtc {
+        Some(true) => {
+            let rtc = rtc::load(&store, &rtc_path)?.unwrap_or_default();
+            let (start, settings) = rtc.parts();
+            cartridge = cartridge.with_rtc(start, settings);
+            println!("RTC: {}", rtc_path.display());
+            Some(rtc_path)
+        }
+        _ => None,
+    };
+
     let gba = if config.system.skip_boot { Gba::with_bios(cartridge, &bios) } else { Gba::boot(cartridge, &bios) };
     let emulator = Emulator {
         gba,
@@ -160,6 +175,7 @@ fn run(rom_path: &Path, config: Option<PathBuf>) -> Result<(), String> {
         pacing: config.video.pacing,
         scale: config.video.scale,
         save_path,
+        rtc_path,
         store: Box::new(store),
         save_timer: app::save_timer(config.saves.write_after_ms),
         started: Instant::now(),

@@ -8,8 +8,9 @@ fn an_empty_file_has_no_overrides() {
 
 #[test]
 fn a_game_s_override() {
-    let games = Games::parse("[BPEE]\nbackup_type = \"flash128k\"\n\n[AXVE]").unwrap();
+    let games = Games::parse("[BPEE]\nbackup_type = \"flash128k\"\nrtc = true\n\n[AXVE]").unwrap();
     assert_eq!(games.game(Some("BPEE")).backup_type, Some(BackupType::Flash128K));
+    assert_eq!(games.game(Some("BPEE")).rtc, Some(true));
     assert_eq!(games.game(Some("AXVE")), Game::default(), "a table with nothing in it");
     assert_eq!(games.game(Some("ZZZZ")), Game::default(), "no table");
     assert_eq!(games.game(None), Game::default(), "no code in the header");
@@ -19,10 +20,10 @@ fn a_game_s_override() {
 #[test]
 fn a_change_round_trips() {
     let mut games = Games::default();
-    games.0.insert("BPEE".into(), Game { backup_type: Some(BackupType::Flash128K) });
-    games.0.insert("A2ZE".into(), Game { backup_type: Some(BackupType::Eeprom8K) });
+    games.0.insert("BPEE".into(), Game { backup_type: Some(BackupType::Flash128K), rtc: Some(true) });
+    games.0.insert("A2ZE".into(), Game { backup_type: Some(BackupType::Eeprom8K), rtc: None });
     let file = toml::to_string_pretty(&games).unwrap();
-    assert!(file.contains("[BPEE]") && file.contains("backup_type = \"flash128k\""), "{file}");
+    assert!(file.contains("[BPEE]") && file.contains("backup_type = \"flash128k\"") && file.contains("rtc = true"), "{file}");
     assert_eq!(Games::parse(&file), Ok(games));
 }
 

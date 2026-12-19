@@ -69,3 +69,9 @@ fn save_paths() {
     assert_eq!(save_path(Path::new("/games/emerald.gba"), Some(Path::new("/saves"))), Path::new("/saves/emerald.sav"));
     assert_eq!(save_path(Path::new("emerald"), None), Path::new("emerald.sav"));
 }
+
+#[test]
+fn the_system_clock_as_a_date() {
+    assert_eq!(date_time_from_unix(946_684_800), DateTime { year: 2000, month: 1, day: 1, hour: 0, minute: 0, second: 0 });
+    assert_eq!(date_time_from_unix(1_709_214_330), DateTime { year: 2024, month: 2, day: 29, hour: 13, minute: 45, second: 30 }, "a leap day");
+}

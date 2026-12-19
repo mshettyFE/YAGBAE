@@ -6,7 +6,7 @@ use std::time::Duration;
 
 use eframe::egui::{self, Color32, ColorImage};
 use gba_core::state::{Button, Keys};
-use gba_core::{Frame, SCREEN_HEIGHT, SCREEN_WIDTH};
+use gba_core::{DateTime, Frame, SCREEN_HEIGHT, SCREEN_WIDTH};
 
 use crate::games::GAME_CODE_LENGTH;
 
@@ -104,6 +104,38 @@ pub fn save_path(rom: &Path, directory: Option<&Path>) -> PathBuf {
     let name = rom.file_stem().map(|stem| stem.to_os_string()).unwrap_or_else(|| "game".into());
     let directory = directory.or_else(|| rom.parent()).unwrap_or(Path::new(""));
     directory.join(name).with_extension("sav")
+}
+
+/// The system clock as a GBA date and time, clamped to the chip's 2000–2099. UTC: local time
+/// would need a time crate (`design/frontend.md`, step 2). `web-time`'s `SystemTime`, not
+/// `std`'s: the latter panics on `wasm32-unknown-unknown` (the same reason `main`/`app` use
+/// `web_time::Instant`).
+pub fn now() -> DateTime {
+    let seconds = web_time::SystemTime::now().duration_since(web_time::SystemTime::UNIX_EPOCH).map_or(0, |since| since.as_secs());
+    date_time_from_unix(seconds)
+}
+
+/// `seconds` since the Unix epoch as a date and time (civil-from-days, Howard Hinnant).
+fn date_time_from_unix(seconds: u64) -> DateTime {
+    let days = (seconds / 86_400) as i64;
+    let time = seconds % 86_400;
+    let z = days + 719_468;
+    let era = if z >= 0 { z } else { z - 146_096 } / 146_097;
+    let doe = (z - era * 146_097) as u64;
+    let yoe = (doe - doe / 1_460 + doe / 36_524 - doe / 146_096) / 365;
+    let year = yoe as i64 + era * 400;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let day = doy - (153 * mp + 2) / 5 + 1;
+    let month = if mp < 10 { mp + 3 } else { mp - 9 };
+    DateTime {
+        year: (year + (month <= 2) as i64).clamp(2000, 2099) as u16,
+        month: month as u8,
+        day: day as u8,
+        hour: (time / 3_600) as u8,
+        minute: (time % 3_600 / 60) as u8,
+        second: (time % 60) as u8,
+    }
 }
 
 #[cfg(test)]

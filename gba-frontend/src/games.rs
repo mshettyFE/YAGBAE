@@ -26,6 +26,9 @@ pub struct Game {
     /// The backup chip, whatever the ROM's ID string says: `"none"`, `"sram"`, `"flash64k"`,
     /// `"flash128k"`, `"eeprom512"`, `"eeprom8k"`, or `"eeprom"` (its size inferred).
     pub backup_type: Option<BackupType>,
+    /// Whether the cart has a real-time clock. The ROM doesn't say; the host does (Boktai,
+    /// Pokemon RSE, ...).
+    pub rtc: Option<bool>,
 }
 
 impl Games {

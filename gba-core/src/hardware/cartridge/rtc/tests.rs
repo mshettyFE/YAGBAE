@@ -291,3 +291,11 @@ fn an_invalid_value_is_a_strict_violation() {
         assert!(result.is_err(), "{name}");
     }
 }
+
+/// `Rtc::now` gives the time the registers read, so the host can keep it for next run.
+#[test]
+fn now_gives_the_time_the_registers_read() {
+    let rtc = rtc_at(LEAP_DAY);
+    assert_eq!(rtc.now(0), LEAP_DAY);
+    assert_eq!(rtc.now(SECOND), DateTime { second: LEAP_DAY.second + 1, ..LEAP_DAY }, "a second of emulated time on");
+}

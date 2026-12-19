@@ -13,7 +13,7 @@ use crate::trace::{CpuStep, StepKind, TimelineCapacity, TimelineEntry};
 use crate::hardware::{Hardware, HardwareState};
 use crate::movie::InputLog;
 use crate::save::StateError;
-use crate::hardware::cartridge::{Cartridge, RtcSettings};
+use crate::hardware::cartridge::{Cartridge, DateTime, RtcSettings};
 use crate::hardware::ppu::Frame;
 use crate::watch::{Master, WatchHit, Watchpoint};
 
@@ -289,6 +289,11 @@ impl Gba {
     /// (`Cartridge::with_rtc`). `None` without an RTC.
     pub fn rtc_settings(&self) -> Option<RtcSettings> {
         self.hardware.rtc_settings()
+    }
+
+    /// The clock's time now, to keep for the next run, or `None` without an RTC.
+    pub fn rtc_now(&self) -> Option<DateTime> {
+        self.hardware.rtc_now()
     }
 
     /// Whether the backup was written, or a game set the RTC, since the last call: when there's

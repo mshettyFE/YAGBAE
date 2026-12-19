@@ -11,6 +11,7 @@ use gba_core::state::Button;
 use gba_core::{Gba, SCREEN_HEIGHT, SCREEN_WIDTH};
 
 use crate::config::Pacing;
+use crate::rtc;
 use crate::session::{SaveTimer, frames_due, image, keys_held};
 use crate::store::Store;
 
@@ -26,6 +27,8 @@ pub struct Emulator {
     /// 0: the largest that fits.
     pub scale: u32,
     pub save_path: PathBuf,
+    /// The RTC file, if this game has a clock; `None` otherwise.
+    pub rtc_path: Option<PathBuf>,
     /// Where the save is written (files, natively).
     pub store: Box<dyn Store>,
     pub save_timer: SaveTimer,
@@ -41,6 +44,18 @@ impl Emulator {
     fn write_save(&self) {
         let Some(save) = self.gba.save() else { return };
         if let Err(error) = self.store.save(&self.save_path, save) {
+            eprintln!("{error}");
+        }
+    }
+
+    /// Write the RTC file, if this game has one: the clock's current time (it is frozen between
+    /// sessions, so this is what it resumes at) and its control bits. Errors are reported, not
+    /// fatal, like the save.
+    fn write_rtc(&self) {
+        let Some(path) = &self.rtc_path else { return };
+        let (Some(settings), Some(time)) = (self.gba.rtc_settings(), self.gba.rtc_now()) else { return };
+        let rtc = rtc::Rtc { time, control: settings.control, weekday_offset: settings.weekday_offset };
+        if let Err(error) = rtc::save(&*self.store, path, rtc) {
             eprintln!("{error}");
         }
     }
@@ -82,6 +97,7 @@ impl eframe::App for Emulator {
         let now = self.started.elapsed();
         if self.save_timer.update(self.gba.save_changed(), now) {
             self.write_save();
+            self.write_rtc();
         }
         ctx.request_repaint();
     }
@@ -96,6 +112,12 @@ impl eframe::App for Emulator {
         let screen = Rect::from_center_size(area.center(), size);
         let whole = Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0));
         ui.painter().image(texture.id(), screen, whole, Color32::WHITE);
+    }
+
+    /// On shutdown: keep the clock's time, so the RTC resumes where it left off (the save is
+    /// deliberately not written on exit).
+    fn on_exit(&mut self) {
+        self.write_rtc();
     }
 }
 

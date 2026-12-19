@@ -143,6 +143,11 @@ impl Save {
         self.gpio.as_ref().map(|gpio| gpio.rtc().settings())
     }
 
+    /// The clock's time now, to keep for the next run, or `None` without an RTC.
+    pub(super) fn rtc_now(&self, now: u64) -> Option<DateTime> {
+        self.gpio.as_ref().map(|gpio| gpio.rtc().now(now))
+    }
+
     /// The backup's snapshot (see `state`). `now` says whether EEPROM is busy.
     pub(super) fn state(&self, now: u64, save_changed: bool) -> BackupState {
         BackupState {

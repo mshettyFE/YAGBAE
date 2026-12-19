@@ -197,6 +197,11 @@ impl Hardware {
         self.state.save.rtc_settings()
     }
 
+    /// The clock's time now, to keep for the next run, or `None` without an RTC.
+    pub fn rtc_now(&self) -> Option<cartridge::DateTime> {
+        self.state.save.rtc_now(self.state.scheduler.now)
+    }
+
     /// Whether the backup (or the RTC's settings) changed since the last call.
     pub fn take_save_changed(&mut self) -> bool {
         std::mem::take(&mut self.save_changed)

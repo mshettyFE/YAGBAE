@@ -134,6 +134,12 @@ impl Rtc {
         self.settings
     }
 
+    /// The clock's time now, with the game's offset applied: what the host keeps for the next
+    /// run (`design/frontend.md`, step 2).
+    pub fn now(&self, now: u64) -> DateTime {
+        DateTime::from_seconds(self.seconds(now))
+    }
+
     /// What the chip drives on SIO: the bit being read out, otherwise 0 (*verify*).
     pub fn sio(&self) -> bool {
         match &self.transfer {
@@ -318,7 +324,7 @@ impl Rtc {
 impl DateTime {
     const MIDNIGHT: DateTime = DateTime { year: FIRST_YEAR, month: 1, day: 1, hour: 0, minute: 0, second: 0 };
 
-    fn is_valid(&self) -> bool {
+    pub fn is_valid(&self) -> bool {
         (FIRST_YEAR..FIRST_YEAR + YEARS).contains(&self.year)
             && (1..=12).contains(&self.month)
             && (1..=days_in_month(self.year, self.month)).contains(&self.day)
