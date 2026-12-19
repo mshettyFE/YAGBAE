@@ -10,7 +10,7 @@ use crate::cpu::CPU;
 use crate::state::{BackupState, CpuState, DmaState, InterruptState, KeypadState, Keys, PpuState, SchedulerState, TimerState, WaitState, TIMERS};
 use crate::profile::Profile;
 use crate::trace::{CpuStep, StepKind, TimelineCapacity, TimelineEntry};
-use crate::hardware::Hardware;
+use crate::hardware::{Hardware, HardwareState};
 use crate::hardware::cartridge::{Cartridge, RtcSettings};
 use crate::hardware::ppu::Frame;
 use crate::watch::{Master, WatchHit, Watchpoint};
@@ -45,6 +45,13 @@ pub struct Gba {
     breakpoints: BTreeSet<u32>,
     /// Whether the last `step` took an interrupt, for `run_until`'s `irq` condition.
     took_interrupt: bool,
+}
+
+/// The mutable portions of GBA. This is the unit a save state is built from.
+#[derive(Clone)]
+pub struct MachineState {
+    cpu: CPU,
+    hardware: HardwareState,
 }
 
 impl Gba {
@@ -145,6 +152,18 @@ impl Gba {
                 Stop::Breakpoint(_) | Stop::Watchpoint(_) | Stop::StepLimit | Stop::Condition => {}
             }
         }
+    }
+
+    /// The mutable portions of GBA. This is the unit a save state is built from.
+    pub fn machine(&self) -> MachineState {
+        MachineState { cpu: self.cpu.clone(), hardware: self.hardware.machine_state() }
+    }
+
+    /// Restore a machine captured by `machine`, keeping this console's ROM, BIOS and session
+    /// state. Clears `save_changed`: a load doesn't leave a pending save.
+    pub fn restore(&mut self, machine: MachineState) {
+        self.cpu = machine.cpu;
+        self.hardware.restore(machine.hardware);
     }
 
     /// Stop before executing the instruction at `addr`.

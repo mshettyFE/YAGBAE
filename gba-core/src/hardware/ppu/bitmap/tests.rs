@@ -75,7 +75,7 @@ fn bit_15_is_ignored() {
         let mut hw = mode3(rendering, MODE_3 | SHOW_BG2);
         hw.poke(VRAM, 0x8000_u16 | 0x001F);
         run_to(&mut hw, LINE);
-        assert_eq!(hw.ppu.frame.pixel(0, 0), 0x001F, "{rendering:?}");
+        assert_eq!(hw.state.ppu.frame.pixel(0, 0), 0x001F, "{rendering:?}");
     }
 }
 
@@ -85,7 +85,7 @@ fn hidden_bg2_shows_the_backdrop() {
     for rendering in RENDERINGS {
         let mut hw = mode3(rendering, MODE_3);
         run_to(&mut hw, FRAME);
-        assert!(hw.ppu.frame.pixels().iter().all(|&color| color == BACKDROP_COLOR), "{rendering:?}");
+        assert!(hw.state.ppu.frame.pixels().iter().all(|&color| color == BACKDROP_COLOR), "{rendering:?}");
     }
 }
 
@@ -99,7 +99,7 @@ fn showing_bg2_mid_line_splits_the_line() {
         write_at(&mut hw, Y as u64 * LINE + PIXEL * AT as u64, DISPCNT, MODE_3 | SHOW_BG2);
         run_to(&mut hw, (Y as u64 + 1) * LINE);
         let expected: Vec<u16> = (0..WIDTH).map(|x| if x < AT { BACKDROP_COLOR } else { pattern(x, Y) }).collect();
-        assert_eq!(hw.ppu.frame.line(Y), expected, "{rendering:?}");
+        assert_eq!(hw.state.ppu.frame.line(Y), expected, "{rendering:?}");
     }
 }
 
@@ -116,7 +116,7 @@ fn a_vram_write_mid_line_reaches_only_pixels_ahead() {
         write_at(&mut hw, t, VRAM + 2 * (Y * WIDTH + AT - 1) as u32, NEW); // just passed
         write_at(&mut hw, t + 2, VRAM + 2 * (Y * WIDTH + AT + 1) as u32, NEW); // just ahead
         run_to(&mut hw, (Y as u64 + 1) * LINE);
-        let line = hw.ppu.frame.line(Y);
+        let line = hw.state.ppu.frame.line(Y);
         assert_eq!(line[AT - 1..=AT + 1], [pattern(AT - 1, Y), pattern(AT, Y), NEW], "{rendering:?}");
     }
 }
@@ -130,7 +130,7 @@ fn the_reference_point_scrolls() {
             hw.poke(BG2Y, reference(-3));
         });
         for y in [0, 2, 3, 100, 159] {
-            assert_eq!(hw.ppu.frame.line(y), expected_line(|x| (x as i32 + 10, y as i32 - 3)), "{rendering:?}: line {y}");
+            assert_eq!(hw.state.ppu.frame.line(y), expected_line(|x| (x as i32 + 10, y as i32 - 3)), "{rendering:?}: line {y}");
         }
     }
 }
@@ -144,7 +144,7 @@ fn half_steps_zoom_in() {
             hw.poke(BG2PD, ONE / 2);
         });
         for y in [0, 1, 2, 77, 159] {
-            assert_eq!(hw.ppu.frame.line(y), expected_line(|x| (x as i32 / 2, y as i32 / 2)), "{rendering:?}: line {y}");
+            assert_eq!(hw.state.ppu.frame.line(y), expected_line(|x| (x as i32 / 2, y as i32 / 2)), "{rendering:?}: line {y}");
         }
     }
 }
@@ -158,9 +158,9 @@ fn negative_and_zero_steps() {
             hw.poke(BG2PA, (-(ONE as i16)) as u16);
             hw.poke(BG2X, reference(239));
         });
-        assert_eq!(mirrored.ppu.frame.line(4), expected_line(|x| (239 - x as i32, 4)), "{rendering:?}: mirrored");
+        assert_eq!(mirrored.state.ppu.frame.line(4), expected_line(|x| (239 - x as i32, 4)), "{rendering:?}: mirrored");
         let stretched = affine_frame(rendering, |hw| hw.poke(BG2PA, 0u16));
-        assert_eq!(stretched.ppu.frame.line(4), expected_line(|_| (0, 4)), "{rendering:?}: stretched");
+        assert_eq!(stretched.state.ppu.frame.line(4), expected_line(|_| (0, 4)), "{rendering:?}: stretched");
     }
 }
 
@@ -176,7 +176,7 @@ fn pb_and_pc_turn_the_picture() {
             hw.poke(BG2PC, ONE);
         });
         for y in [0, 1, 50, 159] {
-            assert_eq!(hw.ppu.frame.line(y), expected_line(|x| (y as i32, (y + x) as i32)), "{rendering:?}: line {y}");
+            assert_eq!(hw.state.ppu.frame.line(y), expected_line(|x| (y as i32, (y + x) as i32)), "{rendering:?}: line {y}");
         }
     }
 }
@@ -193,9 +193,9 @@ fn a_reference_written_mid_frame_starts_from_the_current_line() {
         write_at(&mut hw, Y as u64 * LINE + PIXEL * AT as u64, BG2Y, 0);
         run_to(&mut hw, FRAME);
         let expected: Vec<u16> = (0..WIDTH).map(|x| if x < AT { pattern(x, Y) } else { pattern(x, 0) }).collect();
-        assert_eq!(hw.ppu.frame.line(Y), expected, "{rendering:?}: line {Y}, split at {AT}");
-        assert_eq!(hw.ppu.frame.line(Y + 1), expected_line(|x| (x as i32, 1)), "{rendering:?}: the next line advances from it");
-        assert_eq!(hw.ppu.frame.line(Y - 1), expected_line(|x| (x as i32, Y as i32 - 1)), "{rendering:?}: the line before");
+        assert_eq!(hw.state.ppu.frame.line(Y), expected, "{rendering:?}: line {Y}, split at {AT}");
+        assert_eq!(hw.state.ppu.frame.line(Y + 1), expected_line(|x| (x as i32, 1)), "{rendering:?}: the next line advances from it");
+        assert_eq!(hw.state.ppu.frame.line(Y - 1), expected_line(|x| (x as i32, Y as i32 - 1)), "{rendering:?}: the line before");
     }
 }
 
@@ -208,7 +208,7 @@ fn writing_x_keeps_the_advanced_y() {
         let mut hw = mode3(rendering, MODE_3 | SHOW_BG2);
         write_at(&mut hw, Y as u64 * LINE, BG2X, 0);
         run_to(&mut hw, FRAME);
-        assert_eq!(hw.ppu.frame.line(Y), expected_line(|x| (x as i32, Y as i32)), "{rendering:?}");
+        assert_eq!(hw.state.ppu.frame.line(Y), expected_line(|x| (x as i32, Y as i32)), "{rendering:?}");
     }
 }
 
@@ -222,9 +222,9 @@ fn vblank_reloads_from_the_registers() {
         // The low half alone (20.0 fits in it): the internal point restarts at line 10.
         write_at(&mut hw, 10 * LINE + 2, BG2Y, reference(20) as u16);
         run_to(&mut hw, 2 * FRAME);
-        assert_eq!(hw.ppu.frame.line(0), expected_line(|x| (x as i32, 20)), "{rendering:?}: line 0 from BG2Y");
-        assert_eq!(hw.ppu.frame.line(139), expected_line(|x| (x as i32, 159)), "{rendering:?}: advancing a row a line");
-        assert_eq!(hw.ppu.frame.line(140), expected_line(|x| (x as i32, 160)), "{rendering:?}: past the bitmap");
+        assert_eq!(hw.state.ppu.frame.line(0), expected_line(|x| (x as i32, 20)), "{rendering:?}: line 0 from BG2Y");
+        assert_eq!(hw.state.ppu.frame.line(139), expected_line(|x| (x as i32, 159)), "{rendering:?}: advancing a row a line");
+        assert_eq!(hw.state.ppu.frame.line(140), expected_line(|x| (x as i32, 160)), "{rendering:?}: past the bitmap");
     }
 }
 
@@ -265,11 +265,11 @@ fn fill_mode4(hw: &mut Hardware) {
 #[test]
 fn mode_4_index_0_is_transparent() {
     let hw = bitmap_hw(Rendering::CatchUp, MODE_4 | SHOW_BG2, fill_mode4);
-    let identity = hw.ppu.lcd.affine_line(super::super::registers::AFFINE_BG2);
+    let identity = hw.state.ppu.lcd.affine_line(super::super::registers::AFFINE_BG2);
     let (zero, nonzero) = (0, 1); // line 0: index(0, 0, 0) is 0, index(1, 0, 0) isn't
     assert_eq!((index(zero, 0, 0), index(nonzero, 0, 0) != 0), (0, true));
-    assert_eq!(hw.ppu.bitmap_pixel(super::MODE_4, false, &identity, zero), None);
-    assert_eq!(hw.ppu.bitmap_pixel(super::MODE_4, false, &identity, nonzero), Some(palette(index(nonzero, 0, 0))));
+    assert_eq!(hw.state.ppu.bitmap_pixel(super::MODE_4, false, &identity, zero), None);
+    assert_eq!(hw.state.ppu.bitmap_pixel(super::MODE_4, false, &identity, nonzero), Some(palette(index(nonzero, 0, 0))));
 }
 
 /// A mode 5 colour for each pixel of each frame.
@@ -301,7 +301,7 @@ fn mode_5_scrolls() {
         hw.poke(BG2X, reference(100));
         run_to(&mut hw, FRAME);
         let expected: Vec<u16> = (0..WIDTH).map(|x| if x + 100 < MODE5_WIDTH { pattern5(x + 100, 10, 0) } else { BACKDROP_COLOR }).collect();
-        assert_eq!(hw.ppu.frame.line(10), expected, "{rendering:?}");
+        assert_eq!(hw.state.ppu.frame.line(10), expected, "{rendering:?}");
     }
 }
 
@@ -351,7 +351,7 @@ fn each_mode_draws_its_bitmap_from_the_selected_frame() {
                 let frame = usize::from(case.two_frames && select != 0);
                 for y in 0..HEIGHT {
                     let expected: Vec<u16> = (0..WIDTH).map(|x| (case.expected)(x, y, frame)).collect();
-                    assert_eq!(hw.ppu.frame.line(y), expected, "{rendering:?}, {}, frame select {}, line {y}", case.name, select != 0);
+                    assert_eq!(hw.state.ppu.frame.line(y), expected, "{rendering:?}, {}, frame select {}, line {y}", case.name, select != 0);
                 }
             }
         }

@@ -166,7 +166,7 @@ mod drawing {
     fn assert_screen(hw: &Hardware, what: &str, pixel: impl Fn(usize, usize) -> u16) {
         for y in 0..HEIGHT {
             let expected: Vec<u16> = (0..WIDTH).map(|x| pixel(x, y)).collect();
-            assert_eq!(hw.ppu.frame.line(y), expected, "{what}: line {y}");
+            assert_eq!(hw.state.ppu.frame.line(y), expected, "{what}: line {y}");
         }
     }
 

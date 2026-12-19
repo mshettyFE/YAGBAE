@@ -115,35 +115,35 @@ impl Hardware {
 
     fn io_read16(&self, offset: u32) -> u16 {
         match owner(offset) {
-            Some(Owner::Ppu) => self.ppu.read(offset),
-            Some(Owner::Dma) => self.dma.read(offset),
-            Some(Owner::Timers) => self.timers.read(offset, self.scheduler.now),
-            Some(Owner::SystemControl) => self.system_control.read(),
-            Some(Owner::Keypad) => self.keypad.read(offset),
-            Some(Owner::Serial) => self.serial.read(offset),
-            Some(Owner::Interrupts) => self.interrupts.read(offset),
-            Some(Owner::WaitStates) => self.wait_states.read(),
+            Some(Owner::Ppu) => self.state.ppu.read(offset),
+            Some(Owner::Dma) => self.state.dma.read(offset),
+            Some(Owner::Timers) => self.state.timers.read(offset, self.state.scheduler.now),
+            Some(Owner::SystemControl) => self.state.system_control.read(),
+            Some(Owner::Keypad) => self.state.keypad.read(offset),
+            Some(Owner::Serial) => self.state.serial.read(offset),
+            Some(Owner::Interrupts) => self.state.interrupts.read(offset),
+            Some(Owner::WaitStates) => self.state.wait_states.read(),
             None => {
                 let at = offset as usize;
-                u16::from_le_bytes([self.io_fallback[at], self.io_fallback[at + 1]])
+                u16::from_le_bytes([self.state.io_fallback[at], self.state.io_fallback[at + 1]])
             }
         }
     }
 
     fn io_write16(&mut self, offset: u32, value: u16, mask: ByteMask) {
         match owner(offset) {
-            Some(Owner::Ppu) => self.ppu.write(offset, value, mask, self.latches.in_bios(), self.scheduler.now),
-            Some(Owner::Dma) => self.dma.write(offset, value, mask),
-            Some(Owner::Timers) => self.timers.write(offset, value, mask, &mut self.scheduler),
-            Some(Owner::SystemControl) => self.system_control.write(value, mask),
-            Some(Owner::Keypad) => self.keypad.write(offset, value, mask, &mut self.interrupts),
-            Some(Owner::Serial) => self.serial.write(offset, value, mask, &mut self.interrupts),
-            Some(Owner::Interrupts) => self.interrupts.write(offset, value, mask),
-            Some(Owner::WaitStates) => self.wait_states.write(value, mask),
+            Some(Owner::Ppu) => self.state.ppu.write(offset, value, mask, self.state.latches.in_bios(), self.state.scheduler.now),
+            Some(Owner::Dma) => self.state.dma.write(offset, value, mask),
+            Some(Owner::Timers) => self.state.timers.write(offset, value, mask, &mut self.state.scheduler),
+            Some(Owner::SystemControl) => self.state.system_control.write(value, mask),
+            Some(Owner::Keypad) => self.state.keypad.write(offset, value, mask, &mut self.state.interrupts),
+            Some(Owner::Serial) => self.state.serial.write(offset, value, mask, &mut self.state.interrupts),
+            Some(Owner::Interrupts) => self.state.interrupts.write(offset, value, mask),
+            Some(Owner::WaitStates) => self.state.wait_states.write(value, mask),
             None => {
                 let at = offset as usize;
-                let old = u16::from_le_bytes([self.io_fallback[at], self.io_fallback[at + 1]]);
-                self.io_fallback[at..at + 2].copy_from_slice(&mask.merge(old, value).to_le_bytes());
+                let old = u16::from_le_bytes([self.state.io_fallback[at], self.state.io_fallback[at + 1]]);
+                self.state.io_fallback[at..at + 2].copy_from_slice(&mask.merge(old, value).to_le_bytes());
             }
         }
     }

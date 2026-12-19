@@ -199,7 +199,7 @@ mod drawing {
     fn assert_screen(hw: &Hardware, what: &str, pixel: impl Fn(usize, usize) -> Option<usize>) {
         for y in 0..HEIGHT {
             let expected: Vec<u16> = (0..WIDTH).map(|x| pixel(x, y).map_or(BACKDROP_COLOR, color)).collect();
-            assert_eq!(hw.ppu.frame.line(y), expected, "{what}: line {y}");
+            assert_eq!(hw.state.ppu.frame.line(y), expected, "{what}: line {y}");
         }
     }
 
@@ -431,7 +431,7 @@ mod drawing {
                     let mut hw = layers_hw(rendering, MODE_0, &[0, 1, 2, 3], priorities, |_| {});
                     run_to(&mut hw, LINE);
                     let expected: Vec<u16> = (0..WIDTH).map(|x| color(bg_entry(front, x, 0))).collect();
-                    assert_eq!(hw.ppu.frame.line(0), expected, "{rendering:?}: priorities {priorities:?}");
+                    assert_eq!(hw.state.ppu.frame.line(0), expected, "{rendering:?}: priorities {priorities:?}");
                 }
             }
         }

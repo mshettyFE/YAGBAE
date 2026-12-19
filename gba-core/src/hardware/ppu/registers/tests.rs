@@ -53,7 +53,7 @@ fn a_write_keeps_the_bits_that_exist() {
     for offset in offsets() {
         let mut hw = Hardware::default();
         write16(&mut hw, offset, 0xFFFF);
-        assert_eq!(hw.ppu.lcd.stored[offset as usize / 2], kept_of_all_ones(offset), "{offset:#05x}");
+        assert_eq!(hw.state.ppu.lcd.stored[offset as usize / 2], kept_of_all_ones(offset), "{offset:#05x}");
     }
 }
 
@@ -83,7 +83,7 @@ fn write_only_registers_dont_echo() {
 fn a_word_write_sets_both_halves() {
     let mut hw = Hardware::default();
     hw.write32(IO + 0x028, 0xFFFF_FFFF, Access::NonSeq); // BG2X
-    assert_eq!((hw.ppu.lcd.stored[0x028 / 2], hw.ppu.lcd.stored[0x02A / 2]), (0xFFFF, 0x0FFF));
+    assert_eq!((hw.state.ppu.lcd.stored[0x028 / 2], hw.state.ppu.lcd.stored[0x02A / 2]), (0xFFFF, 0x0FFF));
 }
 
 /// A byte write changes one byte.
@@ -117,8 +117,8 @@ fn dispstat_and_vcount_store_only_what_can_be_written() {
     let mut hw = Hardware::default();
     write16(&mut hw, 0x004, 0xFFFF);
     write16(&mut hw, 0x006, 0xFFFF);
-    assert_eq!(hw.ppu.lcd.stored[0x004 / 2], 0xFF38, "DISPSTAT: IRQ enables, LYC");
-    assert_eq!(hw.ppu.lcd.stored[0x006 / 2], 0x0000, "VCOUNT");
+    assert_eq!(hw.state.ppu.lcd.stored[0x004 / 2], 0xFF38, "DISPSTAT: IRQ enables, LYC");
+    assert_eq!(hw.state.ppu.lcd.stored[0x006 / 2], 0x0000, "VCOUNT");
     assert_eq!(read16(&mut hw, 0x006), 0, "still line 0");
     assert_eq!(read16(&mut hw, 0x004) & 0xFF38, 0xFF38, "DISPSTAT reads the stored bits back");
 }

@@ -30,7 +30,7 @@ use memory_map::{Mapping, Target, decode};
 use ppu::{Ppu, Region};
 pub(crate) use ppu::Rendering;
 use bus_latch::BusLatches;
-use cartridge::Cartridge;
+use cartridge::{Cartridge, Save};
 use dma::{DMA_FIRST, DMA_LAST, Dma, Transfer};
 use scheduler::{Event, Scheduler};
 use serial::Serial;
@@ -64,15 +64,37 @@ const BIOS_BOOT_IO: [(u32, u16); 8] = [
     (0x134, 0x8000),
 ];
 
+/// The console's hardware. Holds the mutable machine (`state`) plus what a save state leaves
+/// out: the ROM and BIOS (inputs) and the session's debugging state (timeline, profile,
+/// watchpoints).
 #[derive(Clone)]
 pub(crate) struct Hardware {
+    /// The mutable machine: what a save state restores (`HardwareState`).
+    state: HardwareState,
+    /// The BIOS image: an input, supplied again on load.
     bios: Box<[u8]>,
+    /// The ROM: an input, supplied again on load.
+    rom: Box<[u8]>,
+    /// The backup was written since the host last asked. Host bookkeeping, not saved.
+    save_changed: bool,
+    /// The hardware timeline, when tracing is on (see `trace`).
+    timeline: Option<Timeline>,
+    /// Access counts per address, when profiling is on (see `profile`).
+    profile: Option<ProfileCounts>,
+    /// The watchpoints, and the first access that hit one (see `watch`).
+    watches: Watches,
+}
+
+/// The mutable half of the machine: every field a save state keeps, and nothing else. 
+/// The CPU sits beside that in `Gba` (a sibling on purpose: the CPU mutably borrows the hardware it drives).
+#[derive(Clone)]
+pub(crate) struct HardwareState {
     ewram: Box<[u8]>,
     iwram: Box<[u8]>,
     /// IO registers no device owns yet (see `io.rs`). Shrinks as devices are added.
     io_fallback: Box<[u8]>,
-    /// The ROM and the backup chip (see `cartridge`).
-    cartridge: Cartridge,
+    /// The cartridge's mutable half (its ROM and `save_changed` are outside; see `Hardware`).
+    save: Save,
     /// Consumer: `IE`, `IF`, `IME`.
     interrupts: Interrupts,
     /// Consumer: `WAITCNT`, and what accesses cost.
@@ -92,12 +114,6 @@ pub(crate) struct Hardware {
     scheduler: Scheduler,
     /// How producers fill the scheduler
     timing: Timing,
-    /// The hardware timeline, when tracing is on (see `trace`).
-    timeline: Option<Timeline>,
-    /// Access counts per address, when profiling is on (see `profile`).
-    profile: Option<ProfileCounts>,
-    /// The watchpoints, and the first access that hit one (see `watch`).
-    watches: Watches,
     /// What the bus last carried: open bus and BIOS read protection (see `bus_latch`).
     latches: BusLatches,
     /// A DMA unit has used the bus since the CPU's last access, so the CPU's next access is
@@ -121,32 +137,36 @@ impl Hardware {
     pub fn with_rendering(timing: Timing, rendering: Rendering) -> Hardware {
         let zeroed = |size: u32| vec![0; size as usize].into_boxed_slice();
         let mut hardware = Hardware {
+            state: HardwareState {
+                ewram: zeroed(EWRAM_SIZE),
+                iwram: zeroed(IWRAM_SIZE),
+                io_fallback: zeroed(IO_SIZE),
+                save: Save::default(),
+                interrupts: Interrupts::default(),
+                wait_states: WaitStates::default(),
+                ppu: Ppu::new(rendering),
+                dma: Dma::default(),
+                timers: Timers::new(timing),
+                system_control: SystemControl::default(),
+                keypad: Keypad::default(),
+                serial: Serial::default(),
+                scheduler: Scheduler::default(),
+                timing,
+                latches: BusLatches::default(),
+                dma_used_bus: false,
+            },
             bios: zeroed(BIOS_SIZE),
-            ewram: zeroed(EWRAM_SIZE),
-            iwram: zeroed(IWRAM_SIZE),
-            io_fallback: zeroed(IO_SIZE),
-            cartridge: Cartridge::default(),
-            interrupts: Interrupts::default(),
-            wait_states: WaitStates::default(),
-            ppu: Ppu::new(rendering),
-            dma: Dma::default(),
-            timers: Timers::new(timing),
-            system_control: SystemControl::default(),
-            keypad: Keypad::default(),
-            serial: Serial::default(),
-            scheduler: Scheduler::default(),
-            timing,
+            rom: Box::new([]),
+            save_changed: false,
             timeline: None,
             profile: None,
             watches: Watches::default(),
-            latches: BusLatches::default(),
-            dma_used_bus: false,
         };
         // Power-on: when scheduling, producers seed their first events. When polling, their
         // counters start at zero and `poll` finds the events.
         if timing == Timing::Scheduling {
-            hardware.ppu.start(&mut hardware.scheduler);
-            hardware.timers.start(&mut hardware.scheduler);
+            hardware.state.ppu.start(&mut hardware.state.scheduler);
+            hardware.state.timers.start(&mut hardware.state.scheduler);
         }
         hardware
     }
@@ -157,24 +177,38 @@ impl Hardware {
         self.bios[..image.len()].copy_from_slice(image);
     }
 
-    /// Insert `cartridge` (or a ROM, with its backup detected).
+    /// Insert `cartridge` (or a ROM, with its backup detected). 
     pub fn insert(&mut self, cartridge: impl Into<Cartridge>) {
-        self.cartridge = cartridge.into();
+        let (rom, save) = cartridge.into().into_parts();
+        self.rom = rom;
+        self.state.save = save;
     }
 
-    /// The backup's contents, as a save file (see `Cartridge::save`).
+    /// The backup's contents, as a save file.
     pub fn save(&self) -> Option<&[u8]> {
-        self.cartridge.save()
+        self.state.save.contents()
     }
 
-    /// What a game has set on the RTC (see `Cartridge::rtc_settings`).
+    /// What a game has set on the RTC.
     pub fn rtc_settings(&self) -> Option<cartridge::RtcSettings> {
-        self.cartridge.rtc_settings()
+        self.state.save.rtc_settings()
     }
 
     /// Whether the backup (or the RTC's settings) changed since the last call.
     pub fn take_save_changed(&mut self) -> bool {
-        self.cartridge.take_save_changed()
+        std::mem::take(&mut self.save_changed)
+    }
+
+    /// The mutable machine, for `Gba::machine`.
+    pub(crate) fn machine_state(&self) -> HardwareState {
+        self.state.clone()
+    }
+
+    /// Replace the mutable machine, for `Gba::restore`. Keeps the ROM, BIOS and session state;
+    /// clears `save_changed` (a load doesn't leave a pending save).
+    pub(crate) fn restore(&mut self, state: HardwareState) {
+        self.state = state;
+        self.save_changed = false;
     }
 
     /// The access path for every read: the value (`load`), plus the side effects of a real
@@ -193,14 +227,14 @@ impl Hardware {
             Some(m) => {
                 let mut read = self.read_mapped(m, addr, access);
                 match kind {
-                    AccessKind::Fetch => self.latches = self.latches.after_fetch(m, addr, read.value, || self.load::<u32>(m, addr)),
+                    AccessKind::Fetch => self.state.latches = self.state.latches.after_fetch(m, addr, read.value, || self.load::<u32>(m, addr)),
                     // Same cost as a real read; only the value may be withheld.
-                    _ if m.target == Target::Bios => read.value = self.latches.bios_read(addr, read.value),
+                    _ if m.target == Target::Bios => read.value = self.state.latches.bios_read(addr, read.value),
                     _ => {}
                 }
                 read
             }
-            None => self.charge(self.latches.open_bus(addr), 1),
+            None => self.charge(self.state.latches.open_bus(addr), 1),
         };
         self.watch_access::<T>(addr, kind, read.value.to_u32());
         read
@@ -216,15 +250,16 @@ impl Hardware {
             Target::Io => self.trace_io(IoDirection::Read, m, addr, T::SIZE, value.to_u32()),
             // An EEPROM read strobe: the chip moves on to its next bit.
             Target::Rom { window } => {
-                if let Some(command) = self.cartridge.after_read(window, m.offset(addr))
+                let rom_len = self.rom.len();
+                if let Some(command) = self.state.save.after_read(rom_len, window, m.offset(addr), &mut self.save_changed)
                     && let Some(timeline) = &mut self.timeline
                 {
-                    timeline.backup(self.scheduler.now, command);
+                    timeline.backup(self.state.scheduler.now, command);
                 }
             }
             _ => {}
         }
-        let cycles = self.wait_states.cost(m, align(addr, T::SIZE), T::SIZE, access);
+        let cycles = self.state.wait_states.cost(m, align(addr, T::SIZE), T::SIZE, access);
         self.charge(value, cycles)
     }
 
@@ -234,7 +269,7 @@ impl Hardware {
     pub fn peek<T: Width>(&self, addr: u32) -> T {
         match decode(addr) {
             Some(m) => self.load(m, addr),
-            None => self.latches.open_bus(addr),
+            None => self.state.latches.open_bus(addr),
         }
     }
 
@@ -242,8 +277,8 @@ impl Hardware {
     /// the BIOS latch, `POSTFLG`, and the IO registers its boot leaves non-zero
     /// (`BIOS_BOOT_IO`). Memory is all zeros, as the BIOS's last `RegisterRamReset` leaves it.
     pub fn skip_bios(&mut self) {
-        self.latches.skip_bios();
-        self.system_control.skip_bios();
+        self.state.latches.skip_bios();
+        self.state.system_control.skip_bios();
         for (offset, value) in BIOS_BOOT_IO {
             self.io_write::<u16>(offset, value);
         }
@@ -257,7 +292,7 @@ impl Hardware {
         let offset = m.offset(align(addr, T::SIZE));
         match m.target {
             Target::Bios => store(&mut self.bios, offset, data),
-            Target::Rom { .. } => self.cartridge.poke_rom(offset, data),
+            Target::Rom { .. } => cartridge::poke_rom(&mut self.rom, offset, data),
             // Not a bus access: a backup command it completes isn't recorded.
             _ => {
                 self.store_at(m, addr, data);
@@ -271,14 +306,14 @@ impl Hardware {
         let offset = m.offset(align(addr, T::SIZE));
         match m.target {
             Target::Bios => load(&self.bios, offset),
-            Target::Ewram => load(&self.ewram, offset),
-            Target::Iwram => load(&self.iwram, offset),
+            Target::Ewram => load(&self.state.ewram, offset),
+            Target::Iwram => load(&self.state.iwram, offset),
             Target::Io => self.io_read(offset),
-            Target::Palette => self.ppu.read_video(Region::Palette, offset),
-            Target::Vram => self.ppu.read_video(Region::Vram, offset),
-            Target::Oam => self.ppu.read_video(Region::Oam, offset),
-            Target::Rom { window } => self.cartridge.load_rom(window, offset, self.scheduler.now),
-            Target::Save => self.cartridge.load_backup(m.offset(addr)),
+            Target::Palette => self.state.ppu.read_video(Region::Palette, offset),
+            Target::Vram => self.state.ppu.read_video(Region::Vram, offset),
+            Target::Oam => self.state.ppu.read_video(Region::Oam, offset),
+            Target::Rom { window } => self.state.save.load_rom(&self.rom, window, offset, self.state.scheduler.now),
+            Target::Save => self.state.save.load_backup(m.offset(addr)),
         }
     }
 
@@ -301,9 +336,9 @@ impl Hardware {
         if let Some(command) = self.store_at(m, addr, data)
             && let Some(timeline) = &mut self.timeline
         {
-            timeline.backup(self.scheduler.now, command);
+            timeline.backup(self.state.scheduler.now, command);
         }
-        let cycles = self.wait_states.cost(m, align(addr, T::SIZE), T::SIZE, access);
+        let cycles = self.state.wait_states.cost(m, align(addr, T::SIZE), T::SIZE, access);
         self.charge((), cycles)
     }
 
@@ -313,17 +348,21 @@ impl Hardware {
     fn store_at<T: Width>(&mut self, m: &Mapping, addr: u32, data: T) -> Option<BackupCommand> {
         let offset = m.offset(align(addr, T::SIZE));
         if m.target == Target::Save {
-            return self.cartridge.store_backup(m.offset(addr), data);
+            return self.state.save.store_backup(m.offset(addr), data, &mut self.save_changed);
         }
         match m.target {
             Target::Bios => {} // read-only
-            Target::Rom { window } => self.cartridge.store_rom(window, offset, data, self.scheduler.now),
-            Target::Ewram => store(&mut self.ewram, offset, data),
-            Target::Iwram => store(&mut self.iwram, offset, data),
+            Target::Rom { window } => {
+                let now = self.state.scheduler.now;
+                let rom_len = self.rom.len();
+                self.state.save.store_rom(rom_len, window, offset, data, now, &mut self.save_changed);
+            }
+            Target::Ewram => store(&mut self.state.ewram, offset, data),
+            Target::Iwram => store(&mut self.state.iwram, offset, data),
             Target::Io => self.io_write(offset, data),
-            Target::Palette => self.ppu.write_video(Region::Palette, offset, data, self.scheduler.now),
-            Target::Vram => self.ppu.write_video(Region::Vram, offset, data, self.scheduler.now),
-            Target::Oam => self.ppu.write_video(Region::Oam, offset, data, self.scheduler.now),
+            Target::Palette => self.state.ppu.write_video(Region::Palette, offset, data, self.state.scheduler.now),
+            Target::Vram => self.state.ppu.write_video(Region::Vram, offset, data, self.state.scheduler.now),
+            Target::Oam => self.state.ppu.write_video(Region::Oam, offset, data, self.state.scheduler.now),
             Target::Save => unreachable!("handled above"),
         }
         None
@@ -331,58 +370,58 @@ impl Hardware {
 
     /// Device snapshots (see `state`).
     pub fn ppu_state(&self) -> PpuState {
-        self.ppu.state()
+        self.state.ppu.state()
     }
 
     /// The picture up to the beam. Relies on the events due having run, so the PPU's line is
     /// the current one: `Gba` only stops at a sync point (each step ends with one).
     pub fn frame(&mut self) -> &ppu::Frame {
-        self.ppu.frame(self.scheduler.now)
+        self.state.ppu.frame(self.state.scheduler.now)
     }
 
     pub fn interrupt_state(&self) -> InterruptState {
-        self.interrupts.state()
+        self.state.interrupts.state()
     }
 
     pub fn wait_state(&self) -> WaitState {
-        self.wait_states.state()
+        self.state.wait_states.state()
     }
 
     pub fn timer_state(&self) -> [TimerState; timers::TIMERS] {
-        self.timers.state(self.scheduler.now)
+        self.state.timers.state(self.state.scheduler.now)
     }
 
     pub fn keypad_state(&self) -> KeypadState {
-        self.keypad.state()
+        self.state.keypad.state()
     }
 
     pub fn backup_state(&self) -> BackupState {
-        self.cartridge.state(self.scheduler.now)
+        self.state.save.state(self.state.scheduler.now, self.save_changed)
     }
 
     pub fn scheduler_state(&self) -> SchedulerState {
-        self.scheduler.state()
+        self.state.scheduler.state()
     }
 
     /// The four DMA channels: their registers, internal copies, and whether they want the bus.
     pub fn dma_state(&self) -> DmaState {
-        self.dma.state()
+        self.state.dma.state()
     }
 
     /// Cycles since power-on.
     pub fn now(&self) -> u64 {
-        self.scheduler.now
+        self.state.scheduler.now
     }
 
     /// Frames completed since power-on (VBlank entries).
     pub fn frames(&self) -> u64 {
-        self.ppu.frames()
+        self.state.ppu.frames()
     }
 
     /// Whether a frame has finished (the PPU entered VBlank) since the last call. Frame
     /// boundaries come from the PPU alone.
     pub fn take_frame_done(&mut self) -> bool {
-        self.ppu.take_frame_done()
+        self.state.ppu.take_frame_done()
     }
 
     /// Start recording the hardware timeline, each kind's ring sized as `capacity` says.
@@ -404,7 +443,7 @@ impl Hardware {
     /// Record a CPU step in the timeline, if it's on. Called by the loop before the step runs.
     pub fn trace_step(&mut self, step: CpuStep) {
         if let Some(timeline) = &mut self.timeline {
-            timeline.step(self.scheduler.now, step);
+            timeline.step(self.state.scheduler.now, step);
         }
     }
 
@@ -418,7 +457,7 @@ impl Hardware {
     fn trace_io(&mut self, direction: IoDirection, m: &Mapping, addr: u32, size: Size, value: u32) {
         if let Some(timeline) = &mut self.timeline {
             let offset = m.offset(align(addr, size));
-            timeline.io(self.scheduler.now, IoAccess { direction, offset, size, value });
+            timeline.io(self.state.scheduler.now, IoAccess { direction, offset, size, value });
         }
     }
 
@@ -481,7 +520,7 @@ impl Hardware {
 
     /// The CPU's IRQ input. Not inlined to keep Hardware interface intact
     pub fn irq_line(&self) -> bool {
-        self.interrupts.irq_line()
+        self.state.interrupts.irq_line()
     }
 
     /// Hand every due event to the device that owns it, one at a time.
@@ -489,12 +528,12 @@ impl Hardware {
     /// Runs at the sync points: after each CPU instruction or DMA
     /// unit, and before any IO access. See `design/scheduler.md`.
     pub fn run_due_events(&mut self) {
-        while let Some((at, event)) = self.scheduler.pop_due() {
+        while let Some((at, event)) = self.state.scheduler.pop_due() {
             if let Some(timeline) = &mut self.timeline {
                 timeline.event(at, event);
             }
             // Split the borrows: the producer, the consumers it may signal, and the queue.
-            let Hardware { ppu, timers, interrupts, dma, scheduler, timing, .. } = self;
+            let HardwareState { ppu, timers, interrupts, dma, scheduler, timing, .. } = &mut self.state;
             let mut signals = Signals::new(at, interrupts, dma);
             match event {
                 Event::Ppu(event) => dispatch(ppu, event, at, &mut signals, scheduler, *timing),
@@ -509,7 +548,7 @@ impl Hardware {
 
     /// Whether a DMA channel wants the bus. While one does, the CPU is stopped
     pub fn dma_active(&self) -> bool {
-        self.dma.active()
+        self.state.dma.active()
     }
 
     /// One DMA unit: the highest-priority active channel's read then write, through the same
@@ -517,10 +556,10 @@ impl Hardware {
     /// the timeline before it moves. The channel that moved it, or `None` (and nothing done) if
     /// no channel is active.
     pub fn dma_step(&mut self) -> Option<usize> {
-        let transfer = self.dma.next()?;
+        let transfer = self.state.dma.next()?;
         if let Some(timeline) = &mut self.timeline {
             let Transfer { channel, source, destination, size, .. } = transfer;
-            timeline.dma(self.scheduler.now, DmaStep { channel, source, destination, size });
+            timeline.dma(self.state.scheduler.now, DmaStep { channel, source, destination, size });
         }
         if transfer.first {
             self.advance(dma_startup_cycles(&transfer));
@@ -530,8 +569,8 @@ impl Hardware {
             Size::Word => self.dma_move::<u32>(&transfer),
             Size::Byte => unreachable!("DMA moves halfwords or words"),
         }
-        self.dma.done(&transfer, &mut self.interrupts);
-        self.dma_used_bus = true;
+        self.state.dma.done(&transfer, &mut self.state.interrupts);
+        self.state.dma_used_bus = true;
         Some(transfer.channel)
     }
 
@@ -547,17 +586,17 @@ impl Hardware {
     /// The access type to charge for a CPU access the CPU asked to make as `access`: after a
     /// DMA unit it's non-sequential, since the bus was used in between.
     fn cpu_access(&mut self, access: Access) -> Access {
-        if std::mem::take(&mut self.dma_used_bus) { Access::NonSeq } else { access }
+        if std::mem::take(&mut self.state.dma_used_bus) { Access::NonSeq } else { access }
     }
 
     /// The keys held down from now on, as the host says (between `Gba::run`s). May request the
     /// keypad interrupt.
     pub fn set_keys(&mut self, keys: Keys) {
-        let before = self.keypad.held();
-        self.keypad.set_pressed(keys, &mut self.interrupts);
-        let held = self.keypad.held();
+        let before = self.state.keypad.held();
+        self.state.keypad.set_pressed(keys, &mut self.state.interrupts);
+        let held = self.state.keypad.held();
         if held != before && let Some(timeline) = &mut self.timeline {
-            timeline.input(self.scheduler.now, held);
+            timeline.input(self.state.scheduler.now, held);
         }
     }
 
@@ -576,26 +615,26 @@ impl Hardware {
 
     /// Powered down to `state` by `HALTCNT`, and not woken yet: no enabled interrupt requested.
     fn asleep_in(&self, state: PowerDown) -> bool {
-        self.system_control.power_down() == Some(state) && !self.interrupts.pending()
+        self.state.system_control.power_down() == Some(state) && !self.state.interrupts.pending()
     }
 
     /// The CPU is about to run: a halt or stop it was woken from is over.
     pub fn end_halt(&mut self) {
-        self.system_control.wake();
+        self.state.system_control.wake();
     }
 
     /// The CPU is halted: let time pass to the next event (then the loop runs it, as after any
     /// step). Scheduling jumps to the next predicted event; polling counts cycle by cycle until
     /// a device pushes one.
     pub fn idle(&mut self) {
-        match self.timing {
+        match self.state.timing {
             Timing::Scheduling => {
-                let due = self.scheduler.next_due().expect("the PPU always has an event pending");
-                let cycles = due.saturating_sub(self.scheduler.now);
+                let due = self.state.scheduler.next_due().expect("the PPU always has an event pending");
+                let cycles = due.saturating_sub(self.state.scheduler.now);
                 self.advance(u32::try_from(cycles).expect("events are less than 2^32 cycles apart"));
             }
             Timing::Polling => {
-                while self.scheduler.next_due().is_none() {
+                while self.state.scheduler.next_due().is_none() {
                     self.advance(1);
                 }
             }
@@ -604,13 +643,13 @@ impl Hardware {
 
     /// Advance time. When polling, one cycle at a time, with every producer polled each cycle.
     fn advance(&mut self, cycles: u32) {
-        match self.timing {
-            Timing::Scheduling => self.scheduler.tick(cycles),
+        match self.state.timing {
+            Timing::Scheduling => self.state.scheduler.tick(cycles),
             Timing::Polling => {
                 for _ in 0..cycles {
-                    self.scheduler.tick(1);
-                    self.ppu.poll(&mut self.scheduler);
-                    self.timers.poll(&mut self.scheduler);
+                    self.state.scheduler.tick(1);
+                    self.state.ppu.poll(&mut self.state.scheduler);
+                    self.state.timers.poll(&mut self.state.scheduler);
                 }
             }
         }

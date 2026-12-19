@@ -417,7 +417,7 @@ fn accesses_cost_cycles_and_advance_time() {
     assert_eq!(hw.write16(0x0200_0000, 0, Seq).cycles, 3);
     assert_eq!(hw.read16(0x0800_0002, Seq).cycles, 3, "ROM window 0 sequential, reset");
     hw.internal_cycles(2);
-    assert_eq!(hw.scheduler.now, 1 + 6 + 3 + 3 + 2);
+    assert_eq!(hw.state.scheduler.now, 1 + 6 + 3 + 3 + 2);
 }
 
 /// `Hardware`'s side of DMA: moving the units through the access path. What `Dma` decides

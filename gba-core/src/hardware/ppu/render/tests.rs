@@ -28,8 +28,8 @@ fn the_backdrop_fills_the_frame() {
         let mut hw = Hardware::with_rendering(timing, rendering);
         write_at(&mut hw, 0, BACKDROP, RED);
         run_to(&mut hw, FRAME);
-        assert!(hw.ppu.frame.pixels().iter().all(|&color| color == RED), "{timing:?}, {rendering:?}");
-        assert_eq!(hw.ppu.frame.pixels().len(), WIDTH * HEIGHT);
+        assert!(hw.state.ppu.frame.pixels().iter().all(|&color| color == RED), "{timing:?}, {rendering:?}");
+        assert_eq!(hw.state.ppu.frame.pixels().len(), WIDTH * HEIGHT);
     }
 }
 
@@ -46,10 +46,10 @@ fn a_write_mid_line_reaches_the_pixels_after_it() {
             write_at(&mut hw, 0, BACKDROP, BLUE);
             write_at(&mut hw, Y * LINE + PIXEL * k as u64, BACKDROP, RED);
             run_to(&mut hw, (Y + 1) * LINE);
-            let line = hw.ppu.frame.line(Y as usize);
+            let line = hw.state.ppu.frame.line(Y as usize);
             let expected: Vec<u16> = (0..WIDTH).map(|x| if x < k { BLUE } else { RED }).collect();
             assert_eq!(line, expected, "{timing:?}, {rendering:?}, write at pixel {k}");
-            assert!(hw.ppu.frame.line(Y as usize - 1).iter().all(|&color| color == BLUE), "{timing:?}, {rendering:?}: the line before");
+            assert!(hw.state.ppu.frame.line(Y as usize - 1).iter().all(|&color| color == BLUE), "{timing:?}, {rendering:?}: the line before");
         }
     }
 }
@@ -62,7 +62,7 @@ fn a_write_one_cycle_before_a_pixel_reaches_it() {
         write_at(&mut hw, 0, BACKDROP, BLUE);
         write_at(&mut hw, PIXEL * 10 - 1, BACKDROP, RED); // line 0, just before pixel 9's time
         run_to(&mut hw, LINE);
-        assert_eq!(hw.ppu.frame.line(0)[8..10], [BLUE, RED], "{timing:?}, {rendering:?}");
+        assert_eq!(hw.state.ppu.frame.line(0)[8..10], [BLUE, RED], "{timing:?}, {rendering:?}");
     }
 }
 
@@ -73,9 +73,9 @@ fn catch_up_draws_up_to_the_beam_on_an_lcd_write() {
     for timing in TIMINGS {
         let mut hw = Hardware::with_rendering(timing, Rendering::CatchUp);
         run_to(&mut hw, PIXEL * 50 + 2);
-        assert_eq!(hw.ppu.pixels_drawn, 0, "{timing:?}: nothing forced it yet");
+        assert_eq!(hw.state.ppu.pixels_drawn, 0, "{timing:?}: nothing forced it yet");
         hw.write16(IO + 0x010, 0, Access::NonSeq); // BG0HOFS
-        assert_eq!(hw.ppu.pixels_drawn, 50, "{timing:?}: pixels 0-49 have had their time");
+        assert_eq!(hw.state.ppu.pixels_drawn, 50, "{timing:?}: pixels 0-49 have had their time");
     }
 }
 
@@ -103,8 +103,8 @@ fn an_hblank_dma_changes_the_next_line() {
             hw.dma_step();
         }
         run_to(&mut hw, (Y + 2) * LINE);
-        assert!(hw.ppu.frame.line(Y as usize).iter().all(|&color| color == BLUE), "{timing:?}, {rendering:?}: line {Y}");
-        assert!(hw.ppu.frame.line(Y as usize + 1).iter().all(|&color| color == RED), "{timing:?}, {rendering:?}: the next line");
+        assert!(hw.state.ppu.frame.line(Y as usize).iter().all(|&color| color == BLUE), "{timing:?}, {rendering:?}: line {Y}");
+        assert!(hw.state.ppu.frame.line(Y as usize + 1).iter().all(|&color| color == RED), "{timing:?}, {rendering:?}: the next line");
     }
 }
 
@@ -128,12 +128,12 @@ fn frames_with(timing: Timing, rendering: Rendering, writes: &[(u64, u32, u16)],
         let frame_end = frame * FRAME;
         while let Some(&(t, addr, value)) = pending.next_if(|&&(t, _, _)| t < frame_end) {
             // A write's cost moves time on, so a write due earlier lands now.
-            let now = hw.scheduler.now;
+            let now = hw.state.scheduler.now;
             write_at(&mut hw, t.max(now), addr, value);
         }
-        let now = hw.scheduler.now;
+        let now = hw.state.scheduler.now;
         run_to(&mut hw, frame_end.max(now));
-        drawn.push(hw.ppu.frame.clone());
+        drawn.push(hw.state.ppu.frame.clone());
     }
     drawn
 }

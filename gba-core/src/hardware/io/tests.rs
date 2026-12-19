@@ -25,7 +25,7 @@ fn interrupt_registers_route_to_interrupts() {
     assert_eq!(read16(&mut hw, IE), Interrupt::VBlank.bit() | Interrupt::Timer0.bit());
     assert_eq!(read16(&mut hw, IME), 1);
     assert!(!hw.irq_line(), "nothing requested yet");
-    hw.interrupts.request(Interrupt::VBlank);
+    hw.state.interrupts.request(Interrupt::VBlank);
     assert_eq!(read16(&mut hw, IF), Interrupt::VBlank.bit());
     assert!(hw.irq_line());
 }
@@ -34,8 +34,8 @@ fn interrupt_registers_route_to_interrupts() {
 #[test]
 fn writing_if_acknowledges() {
     let mut hw = Hardware::default();
-    hw.interrupts.request(Interrupt::VBlank);
-    hw.interrupts.request(Interrupt::HBlank);
+    hw.state.interrupts.request(Interrupt::VBlank);
+    hw.state.interrupts.request(Interrupt::HBlank);
     hw.write16(IF, Interrupt::VBlank.bit(), NonSeq);
     assert_eq!(read16(&mut hw, IF), Interrupt::HBlank.bit());
 }
@@ -45,8 +45,8 @@ fn writing_if_acknowledges() {
 #[test]
 fn a_word_access_is_two_halfword_registers() {
     let mut hw = Hardware::default();
-    hw.interrupts.request(Interrupt::Dma0);
-    hw.interrupts.request(Interrupt::Keypad);
+    hw.state.interrupts.request(Interrupt::Dma0);
+    hw.state.interrupts.request(Interrupt::Keypad);
     hw.write32(IE, (Interrupt::Dma0.bit() as u32) << 16 | Interrupt::Keypad.bit() as u32, NonSeq);
     assert_eq!(read16(&mut hw, IE), Interrupt::Keypad.bit());
     assert_eq!(read16(&mut hw, IF), Interrupt::Keypad.bit(), "Dma0 acknowledged, Keypad still pending");
@@ -58,8 +58,8 @@ fn a_word_access_is_two_halfword_registers() {
 #[test]
 fn byte_writes_reach_registers_with_a_mask() {
     let mut hw = Hardware::default();
-    hw.interrupts.request(Interrupt::VBlank); // bit 0, low byte
-    hw.interrupts.request(Interrupt::Dma0); // bit 8, high byte
+    hw.state.interrupts.request(Interrupt::VBlank); // bit 0, low byte
+    hw.state.interrupts.request(Interrupt::Dma0); // bit 8, high byte
     hw.write8(IF + 1, 0xFF, NonSeq);
     assert_eq!(read16(&mut hw, IF), Interrupt::VBlank.bit());
     // And byte reads take one byte of the register.

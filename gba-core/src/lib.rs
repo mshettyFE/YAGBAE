@@ -38,7 +38,7 @@ pub mod trace;
 pub mod watch;
 
 pub use cpu::disassemble;
-pub use gba::{Gba, Stop};
+pub use gba::{Gba, MachineState, Stop};
 pub use hardware::cartridge::{BackupType, Cartridge, DateTime, RtcSettings};
 pub use hardware::ppu::Frame;
 #[cfg(any(test, feature = "test-rng"))]

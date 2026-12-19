@@ -111,16 +111,190 @@ impl Backup {
     }
 }
 
-/// A cartridge: what a `Gba` is made from. A ROM alone converts into one, so `Gba::new(rom)`
-/// works: its backup type detected, and its backup empty.
+/// The cartridge's mutable half: everything a save state keeps of the Game Pak. The ROM and
+/// the host's `save_changed` flag live beside it (in `Hardware`), so they don't travel.
 #[derive(Clone)]
-pub struct Cartridge {
-    rom: Box<[u8]>,
+pub(crate) struct Save {
     kind: BackupType,
     backup: Backup,
     /// The GPIO port, with the RTC behind it, on carts that have one (the host says).
     gpio: Option<Gpio>,
-    /// The backup was written since the host last asked (`take_save_changed`).
+}
+
+impl Default for Save {
+    fn default() -> Save {
+        Save::new(BackupType::None, &[], None)
+    }
+}
+
+impl Save {
+    fn new(kind: BackupType, save: &[u8], gpio: Option<Gpio>) -> Save {
+        Save { kind, backup: Backup::new(kind, save), gpio }
+    }
+
+    /// The backup's contents, as a save file, or `None` without one (or EEPROM before its
+    /// size is known).
+    pub(super) fn contents(&self) -> Option<&[u8]> {
+        self.backup.contents()
+    }
+
+    /// What a game has set on the RTC, to keep for next time, or `None` without one.
+    pub(super) fn rtc_settings(&self) -> Option<RtcSettings> {
+        self.gpio.as_ref().map(|gpio| gpio.rtc().settings())
+    }
+
+    /// The backup's snapshot (see `state`). `now` says whether EEPROM is busy.
+    pub(super) fn state(&self, now: u64, save_changed: bool) -> BackupState {
+        BackupState {
+            kind: self.kind,
+            size: self.contents().map(<[u8]>::len),
+            save_changed,
+            chip: match &self.backup {
+                Backup::None => ChipState::None,
+                Backup::Sram(_) => ChipState::Sram,
+                Backup::Flash(flash) => ChipState::Flash(flash.state()),
+                Backup::Eeprom(eeprom) => ChipState::Eeprom(eeprom.state(now)),
+            },
+        }
+    }
+
+    /// What a read at aligned `offset` in ROM window `window` shows: EEPROM's data line (bit
+    /// 0; the rest 0, *verify*) where it's mapped, otherwise `rom`, or past its end, the value
+    /// the cartridge bus floats to: each halfword reads as its own offset / 2. Pure.
+    pub(super) fn load_rom<T: Width>(&self, rom: &[u8], window: RomWindow, offset: u32, now: u64) -> T {
+        if let Some(eeprom) = self.eeprom_at(rom.len(), window, offset) {
+            return T::from_u32(eeprom.data_bit(now) as u32);
+        }
+        if let Some(gpio) = &self.gpio
+            && (offset..offset + T::SIZE.bytes()).any(|byte| gpio.read_byte(byte).is_some())
+        {
+            let byte = |offset| gpio.read_byte(offset).unwrap_or_else(|| rom_value::<u8>(rom, offset));
+            return T::from_u32((offset..offset + T::SIZE.bytes()).rev().fold(0, |value, offset| value << 8 | u32::from(byte(offset))));
+        }
+        rom_value(rom, offset)
+    }
+
+    /// A read at `offset` in `window` happened (not a peek): EEPROM moves on to its next bit.
+    /// Returns the command that read ran, if any (for the timeline), and sets `save_changed`.
+    pub(super) fn after_read(&mut self, rom_len: usize, window: RomWindow, offset: u32, save_changed: &mut bool) -> Option<BackupCommand> {
+        let eeprom = self.eeprom_at_mut(rom_len, window, offset)?;
+        let changed = eeprom.after_read();
+        let command = eeprom.take_command();
+        *save_changed |= changed;
+        command
+    }
+
+    /// A write at `offset` in `window`: the GPIO port's registers take it, or EEPROM takes bit
+    /// 0 as its next command bit. The ROM can't be written.
+    pub(super) fn store_rom<T: Width>(&mut self, rom_len: usize, window: RomWindow, offset: u32, data: T, now: u64, save_changed: &mut bool) {
+        if let Some(gpio) = &mut self.gpio
+            && Gpio::covers(offset)
+        {
+            let halves = match T::SIZE {
+                Size::Byte => return Gpio::write_byte(offset),
+                Size::Half => 1,
+                Size::Word => 2,
+            };
+            for half in 0..halves {
+                let value = (data.to_u32() >> (half * u16::BITS)) as u16;
+                *save_changed |= gpio.write(offset + half * 2, value, now);
+            }
+            return;
+        }
+        if let Some(eeprom) = self.eeprom_at_mut(rom_len, window, offset) {
+            eeprom.write_bit(data.to_u32() & 1 != 0, now);
+        }
+    }
+
+    /// The EEPROM, if this cartridge has one and `offset` in `window` reaches it.
+    fn eeprom_at(&self, rom_len: usize, window: RomWindow, offset: u32) -> Option<&Eeprom> {
+        match &self.backup {
+            Backup::Eeprom(eeprom) if reaches_eeprom(rom_len, window, offset) => Some(eeprom),
+            _ => None,
+        }
+    }
+
+    fn eeprom_at_mut(&mut self, rom_len: usize, window: RomWindow, offset: u32) -> Option<&mut Eeprom> {
+        let reaches = reaches_eeprom(rom_len, window, offset);
+        match &mut self.backup {
+            Backup::Eeprom(eeprom) if reaches => Some(eeprom),
+            _ => None,
+        }
+    }
+
+    /// The backup area at `offset`, unaligned. 8-bit bus: wider reads see the byte repeated.
+    pub(super) fn load_backup<T: Width>(&self, offset: u32) -> T {
+        let byte = match &self.backup {
+            Backup::None | Backup::Eeprom(_) => NO_BACKUP,
+            Backup::Sram(sram) => sram[offset as usize % SRAM_SIZE],
+            Backup::Flash(flash) => flash.read(offset),
+        };
+        T::from_u32(repeat_byte(byte))
+    }
+
+    /// The backup area at `offset`, unaligned. 8-bit bus: wider writes store the byte lane the
+    /// address selects. Unverified.
+    /// Returns what the write did, for the timeline: a command, or nothing to take it. Sets
+    /// `save_changed`.
+    pub(super) fn store_backup<T: Width>(&mut self, offset: u32, data: T, save_changed: &mut bool) -> Option<BackupCommand> {
+        let value = lane(data, offset);
+        match &mut self.backup {
+            Backup::Sram(sram) => {
+                let offset = offset as usize % SRAM_SIZE;
+                sram[offset] = value;
+                *save_changed = true;
+                Some(BackupCommand::SramWrite { offset: offset as u32, value })
+            }
+            Backup::Flash(flash) => {
+                *save_changed |= flash.write(offset, value);
+                flash.take_command()
+            }
+            // EEPROM is in the ROM area, not here.
+            Backup::None | Backup::Eeprom(_) => Some(BackupCommand::NoChip { offset, value }),
+        }
+    }
+}
+
+/// Whether a ROM of `rom_len` bytes reaches the EEPROM at `offset` in `window`.
+fn reaches_eeprom(rom_len: usize, window: RomWindow, offset: u32) -> bool {
+    let start = if rom_len <= EEPROM_START_SMALL_ROM as usize { EEPROM_START_SMALL_ROM } else { EEPROM_START_LARGE_ROM };
+    window == RomWindow::Ws2 && offset >= start
+}
+
+/// The ROM at aligned `offset`, or past its end, the floating value.
+fn rom_value<T: Width>(rom: &[u8], offset: u32) -> T {
+    if rom_holds::<T>(rom, offset) {
+        return load(rom, offset);
+    }
+    let half = |offset: u32| bits(offset, 16, 1);
+    match T::SIZE {
+        Size::Word => T::from_u32(half(offset) | half(offset + 2) << 16),
+        Size::Half | Size::Byte => lane(half(offset) as u16, offset),
+    }
+}
+
+/// Whether the ROM has a whole `T` at `offset`.
+fn rom_holds<T: Width>(rom: &[u8], offset: u32) -> bool {
+    (offset + T::SIZE.bytes()) as usize <= rom.len()
+}
+
+/// Patch the ROM at aligned `offset` (not something the bus can do). Past its end, nothing.
+pub(super) fn poke_rom<T: Width>(rom: &mut [u8], offset: u32, data: T) {
+    if rom_holds::<T>(rom, offset) {
+        store(rom, offset, data);
+    }
+}
+
+/// A cartridge: what a `Gba` is made from. A ROM alone converts into one, so `Gba::new(rom)`
+/// works: its backup type detected, and its backup empty. Its mutable half is `Save`; with the
+/// ROM and the host's `save_changed` flag, that's what a console is built from.
+#[derive(Clone)]
+pub struct Cartridge {
+    rom: Box<[u8]>,
+    save: Save,
+    /// The backup was written since the host last asked. Only the cartridge's own tests drive a
+    /// live chip through `Cartridge`; the console keeps its own `save_changed` (see `Hardware`).
+    #[cfg(test)]
     save_changed: bool,
 }
 
@@ -143,19 +317,24 @@ impl Cartridge {
     pub fn new(rom: Vec<u8>) -> Cartridge {
         assert!(rom.len() <= MAX_ROM_SIZE as usize, "ROM is {} bytes; at most {MAX_ROM_SIZE}", rom.len());
         let kind = BackupType::detect(&rom);
-        Cartridge { rom: rom.into_boxed_slice(), kind, backup: Backup::new(kind, &[]), gpio: None, save_changed: false }
+        Cartridge {
+            rom: rom.into_boxed_slice(),
+            save: Save::new(kind, &[], None),
+            #[cfg(test)]
+            save_changed: false,
+        }
     }
 
     /// With an empty `kind` backup, whatever the ROM says. Give the save after.
     pub fn with_backup_type(mut self, kind: BackupType) -> Cartridge {
-        self.backup = Backup::new(kind, &[]);
-        self.kind = kind;
+        self.save.backup = Backup::new(kind, &[]);
+        self.save.kind = kind;
         self
     }
 
     /// With a save file's contents in the backup, padded or cut to its size.
     pub fn with_save(mut self, save: &[u8]) -> Cartridge {
-        self.backup = Backup::new(self.kind, save);
+        self.save.backup = Backup::new(self.save.kind, save);
         self
     }
 
@@ -164,38 +343,38 @@ impl Cartridge {
     /// in the ROM says a cart has one: the host knows (Boktai, Pokémon...). Panics if `start`
     /// isn't a valid date and time from 2000 to 2099.
     pub fn with_rtc(mut self, start: DateTime, settings: RtcSettings) -> Cartridge {
-        self.gpio = Some(Gpio::new(Rtc::new(start, settings)));
+        self.save.gpio = Some(Gpio::new(Rtc::new(start, settings)));
         self
     }
 
     pub fn backup_type(&self) -> BackupType {
-        self.kind
+        self.save.kind
     }
 
+    /// Split into the ROM and the mutable half, for `Hardware` to hold separately.
+    pub(super) fn into_parts(self) -> (Box<[u8]>, Save) {
+        (self.rom, self.save)
+    }
+}
+
+/// The chip-behaviour methods, used by this module's tests: a live cartridge with its own
+/// `save_changed`. The console drives `Save` directly (see `Hardware`).
+#[cfg(test)]
+impl Cartridge {
     /// The backup's snapshot (see `state`). `now` says whether EEPROM is busy.
     pub(super) fn state(&self, now: u64) -> BackupState {
-        BackupState {
-            kind: self.kind,
-            size: self.save().map(<[u8]>::len),
-            save_changed: self.save_changed,
-            chip: match &self.backup {
-                Backup::None => ChipState::None,
-                Backup::Sram(_) => ChipState::Sram,
-                Backup::Flash(flash) => ChipState::Flash(flash.state()),
-                Backup::Eeprom(eeprom) => ChipState::Eeprom(eeprom.state(now)),
-            },
-        }
+        self.save.state(now, self.save_changed)
     }
 
     /// The backup's contents, as a save file, or `None` without one (or EEPROM before its
     /// size is known).
     pub(super) fn save(&self) -> Option<&[u8]> {
-        self.backup.contents()
+        self.save.contents()
     }
 
     /// What a game has set on the RTC, to keep for next time, or `None` without one.
     pub(super) fn rtc_settings(&self) -> Option<RtcSettings> {
-        self.gpio.as_ref().map(|gpio| gpio.rtc().settings())
+        self.save.rtc_settings()
     }
 
     /// Whether the backup (or the RTC's settings) changed since the last call.
@@ -203,130 +382,31 @@ impl Cartridge {
         std::mem::take(&mut self.save_changed)
     }
 
-    /// What a read at aligned `offset` in ROM window `window` shows: EEPROM's data line (bit
-    /// 0; the rest 0, *verify*) where it's mapped, otherwise the ROM, or past the end of a
-    /// smaller ROM, the value the cartridge bus floats to: each halfword reads as its own
-    /// offset / 2. Pure.
+    /// What a read at aligned `offset` in ROM window `window` shows (see `Save::load_rom`).
     pub(super) fn load_rom<T: Width>(&self, window: RomWindow, offset: u32, now: u64) -> T {
-        if let Some(eeprom) = self.eeprom_at(window, offset) {
-            return T::from_u32(eeprom.data_bit(now) as u32);
-        }
-        if let Some(gpio) = &self.gpio
-            && (offset..offset + T::SIZE.bytes()).any(|byte| gpio.read_byte(byte).is_some())
-        {
-            let byte = |offset| gpio.read_byte(offset).unwrap_or_else(|| self.rom_value(offset));
-            return T::from_u32((offset..offset + T::SIZE.bytes()).rev().fold(0, |value, offset| value << 8 | u32::from(byte(offset))));
-        }
-        self.rom_value(offset)
-    }
-
-    /// The ROM at aligned `offset`, or past its end, the floating value.
-    fn rom_value<T: Width>(&self, offset: u32) -> T {
-        if self.rom_holds::<T>(offset) {
-            return load(&self.rom, offset);
-        }
-        let half = |offset: u32| bits(offset, 16, 1);
-        match T::SIZE {
-            Size::Word => T::from_u32(half(offset) | half(offset + 2) << 16),
-            Size::Half | Size::Byte => lane(half(offset) as u16, offset),
-        }
+        self.save.load_rom(&self.rom, window, offset, now)
     }
 
     /// A read at `offset` in `window` happened (not a peek): EEPROM moves on to its next bit.
     /// Returns the command that read ran, if any (for the timeline).
     pub(super) fn after_read(&mut self, window: RomWindow, offset: u32) -> Option<BackupCommand> {
-        let eeprom = self.eeprom_at_mut(window, offset)?;
-        let changed = eeprom.after_read();
-        let command = eeprom.take_command();
-        self.save_changed |= changed;
-        command
+        self.save.after_read(self.rom.len(), window, offset, &mut self.save_changed)
     }
 
     /// A write at `offset` in `window`: the GPIO port's registers take it, or EEPROM takes bit
     /// 0 as its next command bit. The ROM can't be written.
     pub(super) fn store_rom<T: Width>(&mut self, window: RomWindow, offset: u32, data: T, now: u64) {
-        if let Some(gpio) = &mut self.gpio
-            && Gpio::covers(offset)
-        {
-            let halves = match T::SIZE {
-                Size::Byte => return Gpio::write_byte(offset),
-                Size::Half => 1,
-                Size::Word => 2,
-            };
-            for half in 0..halves {
-                let value = (data.to_u32() >> (half * u16::BITS)) as u16;
-                self.save_changed |= gpio.write(offset + half * 2, value, now);
-            }
-            return;
-        }
-        if let Some(eeprom) = self.eeprom_at_mut(window, offset) {
-            eeprom.write_bit(data.to_u32() & 1 != 0, now);
-        }
+        self.save.store_rom(self.rom.len(), window, offset, data, now, &mut self.save_changed);
     }
 
-    /// The EEPROM, if this cartridge has one and `offset` in `window` reaches it.
-    fn eeprom_at(&self, window: RomWindow, offset: u32) -> Option<&Eeprom> {
-        match &self.backup {
-            Backup::Eeprom(eeprom) if self.reaches_eeprom(window, offset) => Some(eeprom),
-            _ => None,
-        }
-    }
-
-    fn eeprom_at_mut(&mut self, window: RomWindow, offset: u32) -> Option<&mut Eeprom> {
-        let reaches = self.reaches_eeprom(window, offset);
-        match &mut self.backup {
-            Backup::Eeprom(eeprom) if reaches => Some(eeprom),
-            _ => None,
-        }
-    }
-
-    /// Whether `offset` in `window` is where EEPROM would be.
-    fn reaches_eeprom(&self, window: RomWindow, offset: u32) -> bool {
-        let start = if self.rom.len() <= EEPROM_START_SMALL_ROM as usize { EEPROM_START_SMALL_ROM } else { EEPROM_START_LARGE_ROM };
-        window == RomWindow::Ws2 && offset >= start
-    }
-
-    /// Patch the ROM at aligned `offset` (not something the bus can do). Past its end, nothing.
-    pub(super) fn poke_rom<T: Width>(&mut self, offset: u32, data: T) {
-        if self.rom_holds::<T>(offset) {
-            store(&mut self.rom, offset, data);
-        }
-    }
-
-    /// The backup area at `offset`, unaligned. 8-bit bus: wider reads see the byte repeated.
+    /// The backup area at `offset`, unaligned (see `Save::load_backup`).
     pub(super) fn load_backup<T: Width>(&self, offset: u32) -> T {
-        let byte = match &self.backup {
-            Backup::None | Backup::Eeprom(_) => NO_BACKUP,
-            Backup::Sram(sram) => sram[offset as usize % SRAM_SIZE],
-            Backup::Flash(flash) => flash.read(offset),
-        };
-        T::from_u32(repeat_byte(byte))
+        self.save.load_backup(offset)
     }
 
-    /// The backup area at `offset`, unaligned. 8-bit bus: wider writes store the byte lane the
-    /// address selects. Unverified.
-    /// Returns what the write did, for the timeline: a command, or nothing to take it.
+    /// The backup area at `offset` (see `Save::store_backup`). Returns what the write did.
     pub(super) fn store_backup<T: Width>(&mut self, offset: u32, data: T) -> Option<BackupCommand> {
-        let value = lane(data, offset);
-        match &mut self.backup {
-            Backup::Sram(sram) => {
-                let offset = offset as usize % SRAM_SIZE;
-                sram[offset] = value;
-                self.save_changed = true;
-                Some(BackupCommand::SramWrite { offset: offset as u32, value })
-            }
-            Backup::Flash(flash) => {
-                self.save_changed |= flash.write(offset, value);
-                flash.take_command()
-            }
-            // EEPROM is in the ROM area, not here.
-            Backup::None | Backup::Eeprom(_) => Some(BackupCommand::NoChip { offset, value }),
-        }
-    }
-
-    /// Whether the ROM has a whole `T` at `offset`.
-    fn rom_holds<T: Width>(&self, offset: u32) -> bool {
-        (offset + T::SIZE.bytes()) as usize <= self.rom.len()
+        self.save.store_backup(offset, data, &mut self.save_changed)
     }
 }
 

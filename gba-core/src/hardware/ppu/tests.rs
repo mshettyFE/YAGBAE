@@ -16,7 +16,7 @@ use super::test_support::{FRAME, LINE, TIMINGS, run_to};
 /// as at a sync point.
 fn state_at(hw: &mut Hardware, t: u64) -> (bool, bool, u16) {
     run_to(hw, t);
-    (hw.ppu.in_vblank(), hw.ppu.in_hblank(), hw.ppu.vcount())
+    (hw.state.ppu.in_vblank(), hw.state.ppu.in_hblank(), hw.state.ppu.vcount())
 }
 
 /// Random sync times over `frames` frames: mostly short gaps, sometimes up to two frames.
@@ -34,8 +34,8 @@ fn sync_times(seed: u64, frames: u64) -> Vec<u64> {
 /// Scheduling seeds line 0's events; polling starts with an empty queue and finds them.
 #[test]
 fn power_on() {
-    assert_eq!(Hardware::new(Timing::Scheduling).scheduler.next_due(), Some(HBLANK_START_DOT as u64));
-    assert_eq!(Hardware::new(Timing::Polling).scheduler.next_due(), None);
+    assert_eq!(Hardware::new(Timing::Scheduling).state.scheduler.next_due(), Some(HBLANK_START_DOT as u64));
+    assert_eq!(Hardware::new(Timing::Polling).state.scheduler.next_due(), None);
 }
 
 #[test]
@@ -157,7 +157,7 @@ fn state_snapshot() {
     let mut hw = Hardware::default();
     hw.io_write::<u16>(DISPSTAT, VBLANK_IRQ.put_flag(true) | VCOUNT_IRQ.put_flag(true) | LYC.put(5));
     state_at(&mut hw, 5 * LINE + 960);
-    let s = hw.ppu.state();
+    let s = hw.state.ppu.state();
     assert_eq!((s.line, s.hblank, s.vblank), (5, true, false));
     assert_eq!((s.vblank_irq, s.hblank_irq, s.vcount_irq), (true, false, true));
     assert_eq!((s.match_line, s.line_matches), (5, true));

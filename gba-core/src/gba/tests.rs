@@ -393,6 +393,57 @@ mod clone {
     }
 }
 
+/// `Gba::machine` / `Gba::restore`: the mutable machine as a value, the unit a save state is
+/// built from (and the cheap snapshot for rewind).
+mod machine {
+    use super::*;
+
+    const ROM: &[u8] = include_bytes!(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/roms/thumb.gba"));
+
+    /// Everything observable about the mutable machine: CPU, every device, time, and the memory
+    /// the test ROM uses. Not the timeline (session state, which `restore` keeps) or the ROM.
+    fn observe(gba: &Gba) -> impl PartialEq + std::fmt::Debug + use<> {
+        let memory = |start: u32, len: u32| -> Vec<u32> { (start..start + len).step_by(4).map(|addr| gba.peek32(addr)).collect() };
+        (
+            gba.cpu_state(),
+            gba.ppu_state(),
+            gba.interrupt_state(),
+            gba.wait_state(),
+            gba.scheduler_state(),
+            gba.dma_state(),
+            gba.cycles(),
+            [memory(0x0300_0000, 0x8000), memory(0x0500_0000, 0x400), memory(0x0600_0000, 0x1_8000), memory(0x0700_0000, 0x400)],
+        )
+    }
+
+    /// A captured machine restores exactly: run forward, roll back, and every observable is as
+    /// it was.
+    #[test]
+    fn restore_returns_the_machine_to_where_it_was() {
+        let mut gba = Gba::new(ROM.to_vec());
+        gba.run(50_000);
+        let at_capture = observe(&gba);
+        let snapshot = gba.machine();
+        gba.run(40_000);
+        assert_ne!(observe(&gba), at_capture, "it really moved");
+        gba.restore(snapshot);
+        assert_eq!(observe(&gba), at_capture, "restored exactly");
+    }
+
+    /// The machine carries no ROM, so restoring one into a console leaves that console's ROM
+    /// alone — while the rest of the machine is the source's.
+    #[test]
+    fn restore_keeps_the_console_rom() {
+        let mut source = Gba::new(ROM.to_vec());
+        source.run(1_000);
+        let machine = source.machine();
+        let mut other = Gba::new(vec![0xAB; 0x1_0000]);
+        other.restore(machine);
+        assert_eq!(other.peek32(0x0800_0000), 0xABAB_ABAB, "its own ROM, untouched");
+        assert_eq!(observe(&other), observe(&source), "the machine, restored");
+    }
+}
+
 mod watchpoints {
     use super::*;
     use crate::profile::{AccessKey, AccessKind};

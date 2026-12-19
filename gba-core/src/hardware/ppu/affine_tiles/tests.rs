@@ -173,7 +173,7 @@ mod drawing {
     fn assert_screen(hw: &Hardware, what: &str, map: impl Fn(i32, i32) -> Option<(usize, usize)>) {
         for y in 0..HEIGHT {
             let expected: Vec<u16> = (0..WIDTH).map(|x| map(x as i32, y as i32).map_or(BACKDROP_COLOR, |(bx, by)| background_color(bx, by))).collect();
-            assert_eq!(hw.ppu.frame.line(y), expected, "{what}: line {y}");
+            assert_eq!(hw.state.ppu.frame.line(y), expected, "{what}: line {y}");
         }
     }
 
@@ -298,7 +298,7 @@ mod drawing {
                             _ => color(1),
                         })
                         .collect();
-                    assert_eq!(hw.ppu.frame.line(y), expected, "{rendering:?}, BG2 in front: {bg2_front}, line {y}");
+                    assert_eq!(hw.state.ppu.frame.line(y), expected, "{rendering:?}, BG2 in front: {bg2_front}, line {y}");
                 }
             }
         }

@@ -53,7 +53,7 @@ fn peek_charges_no_time_and_runs_no_events() {
 #[test]
 fn peek_leaves_registers_alone() {
     let mut hw = Hardware::default();
-    hw.interrupts.request(Interrupt::VBlank);
+    hw.state.interrupts.request(Interrupt::VBlank);
     for _ in 0..3 {
         assert_eq!(hw.peek::<u16>(IF), Interrupt::VBlank.bit());
     }
@@ -86,7 +86,7 @@ fn poke_patches_bios_and_rom() {
 #[test]
 fn poke_to_a_register_is_a_write() {
     let mut hw = Hardware::default();
-    hw.interrupts.request(Interrupt::VBlank);
+    hw.state.interrupts.request(Interrupt::VBlank);
     hw.poke::<u16>(IF, Interrupt::VBlank.bit());
     assert_eq!(hw.peek::<u16>(IF), 0);
 }

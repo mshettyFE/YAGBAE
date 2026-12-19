@@ -90,7 +90,7 @@ pub const ONE: u16 = 0x100;
 /// Move time to `t` (from power-on) without running anything: events due by then wait for
 /// the next sync point.
 pub fn advance_to(hw: &mut Hardware, t: u64) {
-    let mut cycles = t - hw.scheduler.now;
+    let mut cycles = t - hw.state.scheduler.now;
     while cycles > 0 {
         let step = cycles.min(u32::MAX as u64);
         hw.internal_cycles(step as u32);

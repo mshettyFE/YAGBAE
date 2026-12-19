@@ -305,7 +305,7 @@ mod drawing {
     fn assert_screen(hw: &Hardware, what: &str, pixel: impl Fn(usize, usize) -> u16) {
         for y in 0..HEIGHT {
             let expected: Vec<u16> = (0..WIDTH).map(|x| pixel(x, y)).collect();
-            assert_eq!(hw.ppu.frame.line(y), expected, "{what}: line {y}");
+            assert_eq!(hw.state.ppu.frame.line(y), expected, "{what}: line {y}");
         }
     }
 
@@ -488,7 +488,7 @@ mod drawing {
                     let expected: Vec<u16> = (0..WIDTH)
                         .map(|sx| if (x..x + 16).contains(&sx) { color(index1((sx - x) % 8, row % 8) as usize) } else { BACKDROP_COLOR })
                         .collect();
-                    assert_eq!(hw.ppu.frame.line(line), expected, "{rendering:?}, DISPCNT {dispcnt:#x}, moved at {moved_at}: line {line}");
+                    assert_eq!(hw.state.ppu.frame.line(line), expected, "{rendering:?}, DISPCNT {dispcnt:#x}, moved at {moved_at}: line {line}");
                 }
             }
         }
@@ -501,8 +501,8 @@ mod drawing {
     #[test]
     fn the_last_pixel_is_drawn_before_the_next_lines_sprites() {
         let hw = sprite_frame(Rendering::PerPixel, HBLANK_FREE, |hw| set_sprite(hw, 0, [23, 232, 1]));
-        assert_eq!(hw.ppu.frame.pixel(239, 30), color(index1(7, 7) as usize), "line 30, the sprite's last row");
-        assert_eq!(hw.ppu.frame.pixel(239, 31), BACKDROP_COLOR);
+        assert_eq!(hw.state.ppu.frame.pixel(239, 30), color(index1(7, 7) as usize), "line 30, the sprite's last row");
+        assert_eq!(hw.state.ppu.frame.pixel(239, 31), BACKDROP_COLOR);
     }
 
     /// Off the left edge, the rest shows; past line 256, a sprite starts above the screen.
