@@ -69,7 +69,7 @@ pub const VBLANK_START_LINE: u16 = 160;
 pub const VBLANK_END_LINE: u16 = 226;
 
 /// The PPU's events. Declared in the order same-time events run (see `Event`).
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(serde::Serialize, serde::Deserialize, Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum PpuEvent {
     /// Per-pixel rendering only: the next pixel of the line has had its cycles (see
     /// `Rendering::PerPixel`). First: the last one (dot 960) must be drawn before
@@ -83,7 +83,7 @@ pub enum PpuEvent {
 }
 
 /// "Rendering: one renderer, three ways to drive it".
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(serde::Serialize, serde::Deserialize, Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Rendering {
     /// The real one: draw only when something forces it (a write to video state, HBlank
     /// starting): every pixel the beam has passed since the last time, in one go.
@@ -94,7 +94,7 @@ pub enum Rendering {
     PerPixel,
 }
 
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(serde::Serialize, serde::Deserialize, Clone, Debug, Default, PartialEq, Eq)]
 pub struct Ppu {
     /// The current line, 0..228 (what `VCOUNT` will read).
     vcount: u16,

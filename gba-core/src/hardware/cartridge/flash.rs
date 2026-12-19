@@ -36,7 +36,7 @@ const MANUFACTURER_ADDRESS: u32 = 0;
 const DEVICE_ADDRESS: u32 = 1;
 
 /// The chip's size, and so which chip.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(serde::Serialize, serde::Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
 pub enum FlashSize {
     K64,
     K128,
@@ -61,7 +61,7 @@ impl FlashSize {
 }
 
 /// Where the chip is in a command.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(serde::Serialize, serde::Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
 pub enum FlashStep {
     /// Reads and writes as data; waiting for an unlock.
     Ready,
@@ -77,17 +77,20 @@ pub enum FlashStep {
     SelectingBank,
 }
 
-#[derive(Clone)]
+#[derive(serde::Serialize, serde::Deserialize, Clone)]
 pub struct Flash {
     size: FlashSize,
     /// Every bank, in order: the save file.
+    #[serde(with = "crate::save::byte_slice")]
     bytes: Box<[u8]>,
     state: FlashStep,
     /// Reads at 0 and 1 show the chip's ID.
     id_mode: bool,
     /// The 64 KB bank the area shows (128 KB only).
     bank: usize,
-    /// The command the last write completed, for the timeline (`take_command`).
+    /// The command the last write completed, for the timeline (`take_command`): a transient,
+    /// not machine state.
+    #[serde(skip)]
     command: Option<BackupCommand>,
 }
 

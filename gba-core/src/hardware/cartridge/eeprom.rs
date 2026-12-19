@@ -35,7 +35,7 @@ const FRESH: u8 = 0xFF;
 const MAX_SIZE: usize = 8 * KB as usize;
 
 /// The address width, and so the chip's size.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(serde::Serialize, serde::Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
 pub enum AddressWidth {
     /// 512 bytes: 64 blocks.
     Six,
@@ -82,9 +82,10 @@ enum Command {
     Invalid,
 }
 
-#[derive(Clone)]
+#[derive(serde::Serialize, serde::Deserialize, Clone)]
 pub struct Eeprom {
     /// Always 8 KB; a 512-byte chip uses the start.
+    #[serde(with = "crate::save::byte_slice")]
     bytes: Box<[u8]>,
     /// Unknown until the first command, unless the host said.
     width: Option<AddressWidth>,
@@ -96,7 +97,9 @@ pub struct Eeprom {
     output: VecDeque<bool>,
     /// The end of the busy period after the last write.
     ready_at: u64,
-    /// The command the last read ran, for the timeline (`take_command`).
+    /// The command the last read ran, for the timeline (`take_command`): a transient, not
+    /// machine state.
+    #[serde(skip)]
     command: Option<BackupCommand>,
 }
 

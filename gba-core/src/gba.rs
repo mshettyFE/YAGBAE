@@ -11,6 +11,7 @@ use crate::state::{BackupState, CpuState, DmaState, InterruptState, KeypadState,
 use crate::profile::Profile;
 use crate::trace::{CpuStep, StepKind, TimelineCapacity, TimelineEntry};
 use crate::hardware::{Hardware, HardwareState};
+use crate::save::StateError;
 use crate::hardware::cartridge::{Cartridge, RtcSettings};
 use crate::hardware::ppu::Frame;
 use crate::watch::{Master, WatchHit, Watchpoint};
@@ -48,7 +49,7 @@ pub struct Gba {
 }
 
 /// The mutable portions of GBA. This is the unit a save state is built from.
-#[derive(Clone)]
+#[derive(Clone, serde::Serialize, serde::Deserialize)]
 pub struct MachineState {
     cpu: CPU,
     hardware: HardwareState,
@@ -164,6 +165,29 @@ impl Gba {
     pub fn restore(&mut self, machine: MachineState) {
         self.cpu = machine.cpu;
         self.hardware.restore(machine.hardware);
+    }
+
+    /// The ROM image, for the save-state header.
+    pub(crate) fn rom(&self) -> &[u8] {
+        self.hardware.rom_bytes()
+    }
+
+    /// The BIOS image, for the save-state header.
+    pub(crate) fn bios(&self) -> &[u8] {
+        self.hardware.bios_bytes()
+    }
+
+    /// The machine as bytes: a fixed header (magic, format version, ROM and BIOS CRC-32)
+    /// followed by the `MachineState` as a CBOR item. See `design/savestate.md`.
+    pub fn save_state(&self) -> Vec<u8> {
+        crate::save::save(self)
+    }
+
+    /// Load a state written by `save_state`, keeping this console's ROM and BIOS (checked
+    /// against the header) and its session state. Refused, with the console unchanged, on
+    /// `StateError`. See `design/savestate.md`.
+    pub fn load_state(&mut self, bytes: &[u8]) -> Result<(), StateError> {
+        crate::save::load(self, bytes)
     }
 
     /// Stop before executing the instruction at `addr`.

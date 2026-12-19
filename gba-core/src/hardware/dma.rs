@@ -97,7 +97,7 @@ pub enum StartTiming {
 
 /// The internal registers (GBATEK's term): the addresses and count a running transfer works on,
 /// copied from the written registers when the channel is enabled.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(serde::Serialize, serde::Deserialize, Clone, Copy, Debug, Default, PartialEq, Eq)]
 struct Internal {
     source: u32,
     destination: u32,
@@ -130,7 +130,7 @@ const WIDTHS: [Widths; CHANNELS] = [
 ];
 
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(serde::Serialize, serde::Deserialize, Clone, Copy, Debug, Default, PartialEq, Eq)]
 struct Channel {
     /// As last written (`SAD`, `DAD`, `CNT_L` are write-only), masked to the channel's width.
     source: u32,
@@ -202,7 +202,7 @@ impl Channel {
     }
 }
 
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(serde::Serialize, serde::Deserialize, Clone, Debug, Default, PartialEq, Eq)]
 pub struct Dma {
     channels: [Channel; CHANNELS],
 }

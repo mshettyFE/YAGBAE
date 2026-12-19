@@ -18,7 +18,7 @@ use crate::bus::{Size, Width};
 pub(super) const BIOS_LATCH_AFTER_BOOT: u32 = 0xE129_F000;
 
 /// Zero at power-on.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(serde::Serialize, serde::Deserialize, Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(super) struct BusLatches {
     /// The last opcode the CPU fetched, as the bus latched it.
     open_bus: u32,

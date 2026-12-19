@@ -1,6 +1,6 @@
 use super::unpredictable;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+#[derive(serde::Serialize, serde::Deserialize, Clone, Copy, Debug, PartialEq, Eq, Default)]
 pub enum Mode {
     #[default]
     User,
@@ -106,7 +106,7 @@ impl Reg {
     }
 }
 
-#[derive(Clone, Debug)]
+#[derive(serde::Serialize, serde::Deserialize, Clone, Debug)]
 pub struct RegisterFile {
       base: [u32; 16],   // R0–R15 as seen by User/System
       fiq:  [u32; 7],    // R8_fiq–R14_fiq

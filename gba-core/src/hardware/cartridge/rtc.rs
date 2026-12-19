@@ -57,7 +57,7 @@ const HOUR_DIGITS: u8 = 0x3F;
 const HOURS_HALF_DAY: u8 = 12;
 
 /// A date and time, as the host gives it: year 2000–2099.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(serde::Serialize, serde::Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
 pub struct DateTime {
     pub year: u16,
     pub month: u8,
@@ -69,7 +69,7 @@ pub struct DateTime {
 
 /// What a game has set on the clock, to keep between runs: the host stores it with the save
 /// file and hands it back (`Cartridge::with_rtc`). `default()` for a clock never set.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(serde::Serialize, serde::Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
 pub struct RtcSettings {
     /// Seconds the game's clock is ahead of the host's time.
     pub offset: i64,
@@ -97,7 +97,7 @@ pub struct Pins {
 }
 
 /// Where the chip is in a transfer.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(serde::Serialize, serde::Deserialize, Clone, Debug, PartialEq, Eq)]
 enum Transfer {
     /// CS low.
     Idle,
@@ -111,7 +111,7 @@ enum Transfer {
     Done,
 }
 
-#[derive(Clone)]
+#[derive(serde::Serialize, serde::Deserialize, Clone)]
 pub struct Rtc {
     /// The host's start time, in seconds from 2000-01-01.
     start: u64,

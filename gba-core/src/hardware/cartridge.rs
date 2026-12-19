@@ -73,10 +73,10 @@ impl BackupType {
 }
 
 /// The backup chip, as emulated.
-#[derive(Clone)]
+#[derive(serde::Serialize, serde::Deserialize, Clone)]
 enum Backup {
     None,
-    Sram(Box<[u8]>),
+    Sram(#[serde(with = "crate::save::byte_slice")] Box<[u8]>),
     Flash(Flash),
     Eeprom(Eeprom),
 }
@@ -113,7 +113,7 @@ impl Backup {
 
 /// The cartridge's mutable half: everything a save state keeps of the Game Pak. The ROM and
 /// the host's `save_changed` flag live beside it (in `Hardware`), so they don't travel.
-#[derive(Clone)]
+#[derive(serde::Serialize, serde::Deserialize, Clone)]
 pub(crate) struct Save {
     kind: BackupType,
     backup: Backup,

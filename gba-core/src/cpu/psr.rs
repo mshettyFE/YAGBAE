@@ -28,7 +28,7 @@ const MODE: Field = Field::new(0, 5);
 const RESERVED_MASK: u32 = !(N.mask() | Z.mask() | C.mask() | V.mask() | I.mask() | F.mask() | T.mask() | MODE.mask());
 
 /// The condition flags, bits 31–28 of a PSR. Set by the ALU, read by condition checks.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+#[derive(serde::Serialize, serde::Deserialize, Clone, Copy, Debug, PartialEq, Eq, Default)]
 pub struct Flags {
     /// Negative: result bit 31 was set.
     pub n: bool,
@@ -40,7 +40,7 @@ pub struct Flags {
     pub v: bool,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+#[derive(serde::Serialize, serde::Deserialize, Clone, Copy, Debug, PartialEq, Eq, Default)]
 pub struct Psr {
     /// N, Z, C, V.
     pub flags: Flags,

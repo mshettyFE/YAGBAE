@@ -29,9 +29,10 @@ const _: () = assert!(COLOR_BITS == 0x7FFF);
 
 /// One frame's pixels, row by row from the top left: `WIDTH × HEIGHT` BGR555 colours. All black
 /// (0) when made.
-#[derive(Clone, PartialEq, Eq)]
+#[derive(serde::Serialize, serde::Deserialize, Clone, PartialEq, Eq)]
 pub struct Frame {
     /// On the heap: 76.8 KB, too big to move around inline with the PPU (and every `Gba` clone).
+    #[serde(with = "crate::save::boxed_array")]
     pixels: Box<[u16; WIDTH * HEIGHT]>,
 }
 

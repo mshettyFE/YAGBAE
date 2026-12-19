@@ -33,6 +33,25 @@ pub fn execute(session: &mut Session, command: Monitor) -> Result<Output, Refusa
             let reason = press(session, keys(&buttons), frames);
             Ok(running(session, reason))
         }
+        Monitor::StateSave { slot } => {
+            session.slots.insert(slot, session.gba.machine());
+            Ok(Output {
+                lines: Vec::new(),
+                stop: None,
+            })
+        }
+        Monitor::StateLoad { slot } => {
+            let machine = session
+                .slots
+                .get(&slot)
+                .cloned()
+                .ok_or_else(|| Refusal::new(format!("no state saved in `{slot}`")))?;
+            session.gba.restore(machine);
+            Ok(Output {
+                lines: Vec::new(),
+                stop: None,
+            })
+        }
         _ => Err(Refusal::new("not implemented yet")),
     }
 }
@@ -294,5 +313,23 @@ mod tests {
         let mut session = session(&[B_SELF]);
         let stop = run(&mut session, "frame 1");
         assert!(stop.to_string().starts_with("stop done frame=1 cycle="));
+    }
+
+    #[test]
+    fn state_save_and_load_restore_the_machine() {
+        let mut session = session(&[B_SELF]);
+        run(&mut session, "frame 2");
+        execute(&mut session, parse("state save before").unwrap()).unwrap();
+        let before = session.gba.cpu_state();
+        let cycles = session.gba.cycles();
+
+        run(&mut session, "frame 5");
+        assert_ne!(session.gba.cycles(), cycles, "it moved on");
+
+        execute(&mut session, parse("state load before").unwrap()).unwrap();
+        assert_eq!(session.gba.cpu_state(), before, "the machine is back");
+        assert_eq!(session.gba.cycles(), cycles);
+
+        assert!(execute(&mut session, parse("state load nope").unwrap()).is_err(), "an unknown slot is refused");
     }
 }

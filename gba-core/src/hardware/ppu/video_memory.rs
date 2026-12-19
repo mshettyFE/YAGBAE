@@ -28,10 +28,13 @@ pub enum Region {
     Oam,
 }
 
-#[derive(Clone, PartialEq, Eq)]
+#[derive(serde::Serialize, serde::Deserialize, Clone, PartialEq, Eq)]
 pub struct VideoMemory {
+    #[serde(with = "crate::save::byte_slice")]
     palette: Box<[u8]>,
+    #[serde(with = "crate::save::byte_slice")]
     vram: Box<[u8]>,
+    #[serde(with = "crate::save::byte_slice")]
     oam: Box<[u8]>,
 }
 

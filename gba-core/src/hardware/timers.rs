@@ -72,7 +72,7 @@ const OVERFLOW: u64 = 1 << u16::BITS;
 const OVERFLOW_INTERRUPTS: [Interrupt; TIMERS] = [Interrupt::Timer0, Interrupt::Timer1, Interrupt::Timer2, Interrupt::Timer3];
 
 /// The timers' events.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(serde::Serialize, serde::Deserialize, Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum TimerEvent {
     /// Timer `n`'s counter goes past 0xFFFF: it reloads.
     Overflow(usize),
@@ -90,7 +90,7 @@ fn count_on(base: u16, reload: u16, ticks: u64) -> u16 {
     (reload as u64 + (ticks - to_first_overflow) % period) as u16
 }
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(serde::Serialize, serde::Deserialize, Clone, Copy, Debug, Default, PartialEq, Eq)]
 struct Timer {
     /// Copied into the counter when the timer starts and when it overflows. Write-only.
     reload: u16,
@@ -119,7 +119,7 @@ impl Timer {
     }
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(serde::Serialize, serde::Deserialize, Clone, Debug, PartialEq, Eq)]
 pub struct Timers {
     timers: [Timer; TIMERS],
     /// Which way the counters are kept in sync

@@ -63,7 +63,7 @@ const SRAM: Field<u16> = Field::new(0, 2);
 /// The access-cost configuration: the `WAITCNT` register as written. Kept raw (not decoded)
 /// because games read it back to modify it, so bits that don't affect timing must survive;
 /// the fields an access needs are read out of it as it's priced.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(serde::Serialize, serde::Deserialize, Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct WaitStates {
     register: u16,
 }

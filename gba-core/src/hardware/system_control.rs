@@ -17,7 +17,7 @@ const POST_BOOT: Field<u16> = Field::bit(0);
 const STOP: Field<u16> = Field::bit(15);
 
 /// The low-power state a `HALTCNT` write puts the CPU in.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(serde::Serialize, serde::Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
 pub enum PowerDown {
     /// The CPU waits for an interrupt; everything else runs.
     Halt,
@@ -27,7 +27,7 @@ pub enum PowerDown {
     Stop,
 }
 
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(serde::Serialize, serde::Deserialize, Clone, Debug, Default, PartialEq, Eq)]
 pub struct SystemControl {
     /// `POSTFLG` bit 0.
     post_boot: bool,

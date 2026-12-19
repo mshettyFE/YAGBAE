@@ -278,7 +278,7 @@ enum Sampling {
 }
 
 /// One pixel of the sprite line buffer.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(serde::Serialize, serde::Deserialize, Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct ObjPixel {
     /// The OBJ palette entry (0–255) shown here, or `None`: transparent. An entry, not a
     /// colour: the compositor reads the palette at the pixel's time, as for backgrounds.
@@ -292,6 +292,21 @@ pub struct ObjPixel {
 /// The sprite line buffer: one line's sprites, drawn a line ahead.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct SpriteLine(pub [ObjPixel; WIDTH]);
+
+/// By hand: `WIDTH` is past the array lengths serde implements itself, and it's a tuple struct.
+impl serde::Serialize for SpriteLine {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        serde::Serialize::serialize(self.0.as_slice(), serializer)
+    }
+}
+
+impl<'de> serde::Deserialize<'de> for SpriteLine {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let items = <Vec<ObjPixel> as serde::Deserialize>::deserialize(deserializer)?;
+        let array: [ObjPixel; WIDTH] = items.try_into().map_err(|_| <D::Error as serde::de::Error>::custom("SpriteLine: wrong length"))?;
+        Ok(SpriteLine(array))
+    }
+}
 
 /// Written by hand: `Default` isn't derived for arrays longer than 32.
 impl Default for SpriteLine {

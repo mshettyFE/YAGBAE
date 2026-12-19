@@ -71,7 +71,7 @@ impl Member for Interrupt {
 /// pending ones. Bits 14–15 have no source; a set built from a register value keeps them.
 pub type InterruptSet = BitSet<Interrupt>;
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(serde::Serialize, serde::Deserialize, Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Interrupts {
     /// `IE`. Bits 14-15 are stored as written; whether hardware keeps them is unverified.
     enable: InterruptSet,

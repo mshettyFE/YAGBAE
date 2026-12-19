@@ -21,7 +21,7 @@ const SCK: u8 = 1 << 0;
 const SIO: u8 = 1 << 1;
 const CS: u8 = 1 << 2;
 
-#[derive(Clone)]
+#[derive(serde::Serialize, serde::Deserialize, Clone)]
 pub struct Gpio {
     /// What the game last wrote to the data register.
     data: u8,

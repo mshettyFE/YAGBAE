@@ -26,6 +26,19 @@ pub struct BitSet<E> {
     member: PhantomData<E>,
 }
 
+/// By hand, and without an `E: Serialize` bound: only `bits` is stored (`PhantomData` isn't).
+impl<E> serde::Serialize for BitSet<E> {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        serde::Serialize::serialize(&self.bits, serializer)
+    }
+}
+
+impl<'de, E> serde::Deserialize<'de> for BitSet<E> {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        Ok(BitSet::from_bits(<u16 as serde::Deserialize>::deserialize(deserializer)?))
+    }
+}
+
 // By hand rather than derived, as for `Field`: a derive would require `E: Default` etc., which
 // a plain enum doesn't have.
 impl<E> Clone for BitSet<E> {

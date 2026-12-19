@@ -80,7 +80,7 @@ enum Mode {
     JoyBus,
 }
 
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(serde::Serialize, serde::Deserialize, Clone, Debug, Default, PartialEq, Eq)]
 pub struct Serial {
     /// `0x120`–`0x126`.
     data: [u16; 4],

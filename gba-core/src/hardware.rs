@@ -87,11 +87,14 @@ pub(crate) struct Hardware {
 
 /// The mutable half of the machine: every field a save state keeps, and nothing else. 
 /// The CPU sits beside that in `Gba` (a sibling on purpose: the CPU mutably borrows the hardware it drives).
-#[derive(Clone)]
+#[derive(Clone, serde::Serialize, serde::Deserialize)]
 pub(crate) struct HardwareState {
+    #[serde(with = "crate::save::byte_slice")]
     ewram: Box<[u8]>,
+    #[serde(with = "crate::save::byte_slice")]
     iwram: Box<[u8]>,
     /// IO registers no device owns yet (see `io.rs`). Shrinks as devices are added.
+    #[serde(with = "crate::save::byte_slice")]
     io_fallback: Box<[u8]>,
     /// The cartridge's mutable half (its ROM and `save_changed` are outside; see `Hardware`).
     save: Save,
@@ -202,6 +205,16 @@ impl Hardware {
     /// The mutable machine, for `Gba::machine`.
     pub(crate) fn machine_state(&self) -> HardwareState {
         self.state.clone()
+    }
+
+    /// The ROM image, for the save-state header.
+    pub(crate) fn rom_bytes(&self) -> &[u8] {
+        &self.rom
+    }
+
+    /// The BIOS image, for the save-state header.
+    pub(crate) fn bios_bytes(&self) -> &[u8] {
+        &self.bios
     }
 
     /// Replace the mutable machine, for `Gba::restore`. Keeps the ROM, BIOS and session state;

@@ -76,7 +76,7 @@ const ALL_KEYS: Field<u16> = Field::bit(15);
 const CONTROL_BITS: u16 = KEYS.mask() | IRQ_ENABLE.mask() | ALL_KEYS.mask();
 const _: () = assert!(CONTROL_BITS == 0xC3FF);
 
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(serde::Serialize, serde::Deserialize, Clone, Debug, Default, PartialEq, Eq)]
 pub struct Keypad {
     /// Held down, as the host last said.
     pressed: Keys,

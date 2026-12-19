@@ -15,7 +15,7 @@ use crate::state;
 ///NOTE: If events happen at same time step, the declaration order of Event
 ///breaks the tie: by device first (the order of the variants here), then by the device's own
 ///event (the order of its variants).
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(serde::Serialize, serde::Deserialize, Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Event {
     Ppu(PpuEvent),
     Timer(TimerEvent),
@@ -33,7 +33,7 @@ impl From<TimerEvent> for Event {
     }
 }
 
-#[derive(Clone, Debug, Default)]
+#[derive(serde::Serialize, serde::Deserialize, Clone, Debug, Default)]
 pub struct Scheduler {
     /// Cycles since power-on.
     pub now: u64,

@@ -656,8 +656,8 @@ mod state {
 state save <slot>
 state load <slot>
 
-Save or load a snapshot of the whole machine, in memory. Slots are names. In memory only: full
-save states on disk wait for serialization.";
+Save or load a snapshot of the whole machine, in memory. Slots are names, and last for the
+session.";
     pub const EXAMPLE: &str = "state save before";
     pub fn parse(args: &mut Args) -> Result<Monitor, Refusal> {
         let operation = args

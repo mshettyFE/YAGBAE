@@ -169,9 +169,10 @@ fn register(offset: u32) -> (usize, Register) {
     (index, LAYOUT[index])
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(serde::Serialize, serde::Deserialize, Clone, Debug, PartialEq, Eq)]
 pub struct LcdRegisters {
     /// Each halfword as written (only its writable bits), readable or not. `VCOUNT`'s stays 0.
+    #[serde(with = "crate::save::array")]
     stored: [u16; HALFWORDS],
     /// The affine reference points the PPU draws from.
     /// GBATEK: copied from the registers "during each vblank" (`reload_

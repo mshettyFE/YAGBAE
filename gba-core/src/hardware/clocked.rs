@@ -72,7 +72,7 @@ impl<'a> Signals<'a> {
 }
 
 /// How producers fill the scheduler's queue. Chosen by `Hardware` at construction.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(serde::Serialize, serde::Deserialize, Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Timing {
     /// Producers predict their events (`start`, `schedule_next`).
     #[default]

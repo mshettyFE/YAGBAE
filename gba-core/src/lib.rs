@@ -33,12 +33,14 @@ mod cpu;
 mod gba;
 mod hardware;
 pub mod profile;
+mod save;
 pub mod state;
 pub mod trace;
 pub mod watch;
 
 pub use cpu::disassemble;
 pub use gba::{Gba, MachineState, Stop};
+pub use save::StateError;
 pub use hardware::cartridge::{BackupType, Cartridge, DateTime, RtcSettings};
 pub use hardware::ppu::Frame;
 #[cfg(any(test, feature = "test-rng"))]

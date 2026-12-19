@@ -3,16 +3,19 @@
 //! cause both the dispatcher and the monitor executor render. Shared by both.
 #![allow(dead_code)]
 
+use std::collections::HashMap;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use gba_core::watch::WatchHit;
-use gba_core::{Gba, Stop};
+use gba_core::{Gba, MachineState, Stop};
 
 use crate::rsp::StopReply;
 
 pub struct Session {
     pub gba: Gba,
+    /// `state save` / `state load` slots: whole-machine snapshots, in memory, for the session.
+    pub slots: HashMap<String, MachineState>,
     /// Set by the transport when a bare `0x03` arrives; read by a running command to abort.
     pub interrupted: Arc<AtomicBool>,
     /// Why the target last stopped, for `?`. A plain SIGTRAP before anything has run.
@@ -23,6 +26,7 @@ impl Session {
     pub fn new(gba: Gba) -> Session {
         Session {
             gba,
+            slots: HashMap::new(),
             interrupted: Arc::new(AtomicBool::new(false)),
             last_stop: StopReply::Trap,
         }

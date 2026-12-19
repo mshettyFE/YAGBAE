@@ -5,8 +5,12 @@ edition.workspace = true
 
 [dependencies]
 # Serializing the core's plain value types (`BackupType`, ...): a frontend's configuration, a
-# debugger's machine-readable output, later save states on disk.
+# debugger's machine-readable output, save states on disk.
 serde = { version = "1.0.229", features = ["derive"] }
+# Save states: the `MachineState` as a self-describing CBOR item, and the memory regions as
+# native CBOR byte strings rather than arrays of numbers.
+ciborium = "0.2"
+serde_bytes = "0.11"
 # The shared test RNG (`test_rng`): optional, so a normal build of the core stays without it.
 # The `test-rng` feature (or this crate's own tests) turns it on.
 rand = { version = "0.10.4", optional = true }
