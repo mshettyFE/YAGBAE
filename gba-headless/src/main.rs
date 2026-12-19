@@ -14,7 +14,7 @@ use std::path::PathBuf;
 use std::process::ExitCode;
 
 use clap::Parser;
-use gba_core::Gba;
+use gba_core::{Cartridge, DateTime, Gba, RtcSettings};
 
 use session::Session;
 
@@ -36,6 +36,14 @@ struct Cli {
     /// Start at power-on and let the BIOS boot the ROM, instead of skipping the boot.
     #[arg(long)]
     boot: bool,
+
+    /// The backup contents at power-on (`Cartridge::with_save`).
+    #[arg(long, value_name = "FILE")]
+    save: Option<PathBuf>,
+
+    /// Enable the RTC, starting at this time, emulated from then on.
+    #[arg(long, value_name = "YYYY-MM-DDTHH:MM:SS")]
+    rtc: Option<String>,
 
     /// Where `shot`, `save` and `movie` find and write bare file names. Created on first use.
     #[arg(long, value_name = "DIR", default_value = "headless-out")]
@@ -72,20 +80,100 @@ impl Cli {
         }
     }
 
-    /// Build the machine: the `--bios` image if given, else the built-in, else no BIOS.
-    fn build(&self, rom: Vec<u8>) -> std::io::Result<Gba> {
+    /// Build the machine: the cartridge first (the backup and RTC), then the BIOS and start mode.
+    fn build(&self, rom: Vec<u8>) -> Result<Gba, Box<dyn std::error::Error>> {
+        let mut cartridge = Cartridge::new(rom);
+        if let Some(path) = &self.save {
+            cartridge = cartridge.with_save(&std::fs::read(path)?);
+        }
+        if let Some(text) = &self.rtc {
+            cartridge = cartridge.with_rtc(datetime(text)?, RtcSettings::default());
+        }
         match &self.bios {
-            Some(path) => Ok(start(rom, &std::fs::read(path)?, self.boot)),
-            None if self.no_bios => Ok(Gba::new(rom)),
-            None => Ok(start(rom, gba_core::BUILT_IN_BIOS, self.boot)),
+            Some(path) => Ok(start(cartridge, &std::fs::read(path)?, self.boot)),
+            None if self.no_bios => Ok(Gba::new(cartridge)),
+            None => Ok(start(cartridge, gba_core::BUILT_IN_BIOS, self.boot)),
         }
     }
 }
 
-fn start(rom: Vec<u8>, bios: &[u8], boot: bool) -> Gba {
+fn start(cartridge: Cartridge, bios: &[u8], boot: bool) -> Gba {
     if boot {
-        Gba::boot(rom, bios)
+        Gba::boot(cartridge, bios)
     } else {
-        Gba::with_bios(rom, bios)
+        Gba::with_bios(cartridge, bios)
+    }
+}
+
+/// `YYYY-MM-DDTHH:MM:SS` as a GBA date and time. Refuses anything else, or a field out of the
+/// chip's range (the year 2000–2099).
+fn datetime(text: &str) -> Result<DateTime, String> {
+    let bad = || format!("`{text}` isn't YYYY-MM-DDTHH:MM:SS");
+    let (date, time) = text.split_once('T').ok_or_else(bad)?;
+    let (mut date, mut time) = (date.split('-'), time.split(':'));
+    let fields = (date.next(), date.next(), date.next(), time.next(), time.next(), time.next());
+    if date.next().is_some() || time.next().is_some() {
+        return Err(bad());
+    }
+    let number = |field: Option<&str>| field.and_then(|word| word.parse::<u32>().ok());
+    let (Some(year), Some(month), Some(day), Some(hour), Some(minute), Some(second)) = (
+        number(fields.0),
+        number(fields.1),
+        number(fields.2),
+        number(fields.3),
+        number(fields.4),
+        number(fields.5),
+    ) else {
+        return Err(bad());
+    };
+    let in_range = (2000..=2099).contains(&year) && (1..=12).contains(&month) && (1..=31).contains(&day) && hour <= 23 && minute <= 59 && second <= 59;
+    if !in_range {
+        return Err(bad());
+    }
+    Ok(DateTime {
+        year: year as u16,
+        month: month as u8,
+        day: day as u8,
+        hour: hour as u8,
+        minute: minute as u8,
+        second: second as u8,
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const B_SELF: u32 = 0xEAFF_FFFE; // b .
+
+    fn cli() -> Cli {
+        Cli { rom: PathBuf::new(), bios: None, no_bios: true, boot: false, save: None, rtc: None, dir: PathBuf::new() }
+    }
+
+    #[test]
+    fn datetime_reads_the_iso_form_and_refuses_the_rest() {
+        assert_eq!(
+            datetime("2026-12-06T12:34:56").unwrap(),
+            DateTime { year: 2026, month: 12, day: 6, hour: 12, minute: 34, second: 56 }
+        );
+        for bad in ["2026-12-06 12:34:56", "2026-13-06T12:34:56", "2026-12-06T24:00:00", "2026-12-06T12:34", "1999-12-06T12:34:56", "2026-12-06T12:34:56:7"] {
+            assert!(datetime(bad).is_err(), "{bad} should be refused");
+        }
+    }
+
+    #[test]
+    fn save_and_rtc_configure_the_cartridge() {
+        let mut cli = cli();
+        let path = std::env::temp_dir().join(format!("gba-headless-cli-{}", std::process::id()));
+        std::fs::write(&path, b"hello").unwrap();
+        let mut rom = B_SELF.to_le_bytes().to_vec();
+        rom.extend(b"SRAM_V113\0\0\0");
+        cli.save = Some(path.clone());
+        cli.rtc = Some("2026-12-06T12:00:00".to_string());
+        let gba = cli.build(rom).unwrap();
+        assert_eq!(gba.backup_state().size, Some(32 * 1024), "SRAM, from the ID string");
+        assert_eq!(gba.save().unwrap().len(), 32 * 1024, "the save was loaded, padded to the chip");
+        assert_eq!(gba.rtc_settings(), Some(RtcSettings::default()), "the RTC is on");
+        std::fs::remove_file(&path).ok();
     }
 }
