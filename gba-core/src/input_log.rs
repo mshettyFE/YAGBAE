@@ -50,9 +50,8 @@ impl InputLog {
 }
 
 /// The log's body: one `[+]<cycles> <buttons>` line per change, oldest first. The first line
-/// is an absolute cycle; the rest are gaps, so the file stays small. A header (before `---`)
-/// and `check` lines (checkpoints, the runner's) are ignored by [`InputLog::from_str`] and belong
-/// to the file the runner reads, not this log.
+/// is an absolute cycle; the rest are gaps, so the file stays small. A header (before `---`) is
+/// ignored by [`InputLog::from_str`] and belongs to the file the runner reads, not this log.
 impl fmt::Display for InputLog {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         let mut previous: Option<u64> = None;
@@ -116,7 +115,7 @@ impl FromStr for InputLog {
         let mut previous: Option<u64> = None;
         for line in &lines[start..] {
             let line = line.trim();
-            if line.is_empty() || line.starts_with("check") {
+            if line.is_empty() {
                 continue;
             }
             let (stamp, held) = line
@@ -178,10 +177,10 @@ mod tests {
         assert_eq!(log.changes().len(), 2);
     }
 
-    /// Parsing ignores the header and checkpoints the runner's file wraps around the log.
+    /// Parsing ignores the header the runner's file wraps around the log.
     #[test]
-    fn header_and_checkpoints_are_ignored() {
-        let text = "rom sha1=… code=BPEE\nbios built-in\n---\n0 -\n+280896 A\ncheck 84268800 sha1=…\n";
+    fn the_header_is_ignored() {
+        let text = "rom crc32=12345678 code=BPEE\nbios built-in crc32=9abcdef0\n---\n0 -\n+280896 A\n";
         let log: InputLog = text.parse().unwrap();
         assert_eq!(log.changes(), &[InputChange { cycle: 0, buttons: Keys::default() }, InputChange { cycle: 280_896, buttons: keys(&[Button::A]) }]);
     }

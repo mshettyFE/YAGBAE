@@ -6,7 +6,7 @@ use std::time::Duration;
 
 use eframe::egui::{self, Color32, ColorImage};
 use gba_core::state::{Button, Keys};
-use gba_core::{DateTime, Frame, SCREEN_HEIGHT, SCREEN_WIDTH};
+use gba_core::{DateTime, Frame, Header, InputLog, Replay, crc32, SCREEN_HEIGHT, SCREEN_WIDTH};
 
 use crate::games::GAME_CODE_LENGTH;
 
@@ -104,6 +104,55 @@ pub fn save_path(rom: &Path, directory: Option<&Path>) -> PathBuf {
     let name = rom.file_stem().map(|stem| stem.to_os_string()).unwrap_or_else(|| "game".into());
     let directory = directory.or_else(|| rom.parent()).unwrap_or(Path::new(""));
     directory.join(name).with_extension("sav")
+}
+
+/// Where `rom`'s replay goes: `<rom name>.replay`, beside the save.
+pub fn replay_path(rom: &Path, directory: Option<&Path>) -> PathBuf {
+    let name = rom.file_stem().map(|stem| stem.to_os_string()).unwrap_or_else(|| "game".into());
+    let directory = directory.or_else(|| rom.parent()).unwrap_or(Path::new(""));
+    directory.join(name).with_extension("replay")
+}
+
+/// Where `rom`'s paired start state goes: `<rom name>.state`, beside the replay.
+pub fn state_path(rom: &Path, directory: Option<&Path>) -> PathBuf {
+    let name = rom.file_stem().map(|stem| stem.to_os_string()).unwrap_or_else(|| "game".into());
+    let directory = directory.or_else(|| rom.parent()).unwrap_or(Path::new(""));
+    directory.join(name).with_extension("state")
+}
+
+/// A replay being recorded: the start state (captured when recording is turned on) and the input
+/// log from that cycle on. `start` is what a "turn on replay" action calls; `file` and `state`
+/// are the pair an export writes (`<name>.replay` and `<name>.state`).
+pub struct Recording {
+    header: Header,
+    log: InputLog,
+    state: Vec<u8>,
+}
+
+impl Recording {
+    /// Turn recording on here: `state` is `Gba::save_state()` at `cycle`, and `held` the keys
+    /// then (the log's first change).
+    pub fn start(rom_crc32: u32, game_code: Option<String>, state: Vec<u8>, cycle: u64, held: Keys) -> Recording {
+        let header = Header { rom_crc32, game_code, state_crc32: crc32(&state) };
+        let mut log = InputLog::new();
+        log.record(cycle, held);
+        Recording { header, log, state }
+    }
+
+    /// The keys held from `cycle` on: a change unless they repeat the last one.
+    pub fn keys(&mut self, cycle: u64, held: Keys) {
+        self.log.record(cycle, held);
+    }
+
+    /// The replay file (`<name>.replay`), as an export writes it.
+    pub fn file(&self) -> String {
+        Replay { header: self.header.clone(), log: self.log.clone() }.to_string()
+    }
+
+    /// The paired start state (`<name>.state`), as an export writes it.
+    pub fn state(&self) -> &[u8] {
+        &self.state
+    }
 }
 
 /// The system clock as a GBA date and time, clamped to the chip's 2000–2099. UTC: local time

@@ -15,12 +15,12 @@ use std::process::ExitCode;
 
 use clap::Parser;
 use eframe::egui;
-use gba_core::{Cartridge, Gba};
+use gba_core::{Cartridge, Gba, crc32};
 
 use app::Emulator;
 use config::Config;
 use games::Games;
-use session::{game_code, save_path};
+use session::{game_code, replay_path, save_path, state_path};
 use store::{Files, Store};
 use web_time::Instant;
 
@@ -129,6 +129,7 @@ fn run(rom_path: &Path, config: Option<PathBuf>) -> Result<(), String> {
     let (config, config_path) = load_config(&store, config)?;
     let games = load_games(&store, &config_path)?;
     let rom = read(rom_path, "ROM")?;
+    let rom_crc32 = crc32(&rom);
     let code = game_code(&rom);
     let game = games.game(code.as_deref());
 
@@ -148,6 +149,8 @@ fn run(rom_path: &Path, config: Option<PathBuf>) -> Result<(), String> {
         cartridge = cartridge.with_backup_type(backup_type);
     }
     let save_path = save_path(rom_path, config.saves.directory.as_deref());
+    let replay_path = replay_path(rom_path, config.saves.directory.as_deref());
+    let state_path = state_path(rom_path, config.saves.directory.as_deref());
     if let Some(save) = store.load(&save_path)? {
         cartridge = cartridge.with_save(&save);
     }
@@ -178,6 +181,11 @@ fn run(rom_path: &Path, config: Option<PathBuf>) -> Result<(), String> {
         rtc_path,
         store: Box::new(store),
         save_timer: app::save_timer(config.saves.write_after_ms),
+        recording: None,
+        rom_crc32,
+        game_code: code,
+        replay_path,
+        state_path,
         started: Instant::now(),
         frames: 0,
         texture: None,

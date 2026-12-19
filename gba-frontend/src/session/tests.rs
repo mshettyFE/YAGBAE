@@ -75,3 +75,25 @@ fn the_system_clock_as_a_date() {
     assert_eq!(date_time_from_unix(946_684_800), DateTime { year: 2000, month: 1, day: 1, hour: 0, minute: 0, second: 0 });
     assert_eq!(date_time_from_unix(1_709_214_330), DateTime { year: 2024, month: 2, day: 29, hour: 13, minute: 45, second: 30 }, "a leap day");
 }
+
+#[test]
+fn replay_and_state_paths() {
+    assert_eq!(replay_path(Path::new("/games/emerald.gba"), None), Path::new("/games/emerald.replay"));
+    assert_eq!(replay_path(Path::new("/games/emerald.gba"), Some(Path::new("/saves"))), Path::new("/saves/emerald.replay"));
+    assert_eq!(state_path(Path::new("/games/emerald.gba"), None), Path::new("/games/emerald.state"));
+}
+
+#[test]
+fn a_recording_captures_a_state_and_writes_a_pair() {
+    let state = vec![1u8, 2, 3, 4];
+    let mut recording = Recording::start(0x1234_5678, Some("BPEE".into()), state.clone(), 1000, Keys::default());
+    let a: Keys = [Button::A].into_iter().collect();
+    recording.keys(1000, Keys::default()); // a repeat: not a change
+    recording.keys(2000, a);
+
+    assert_eq!(recording.state(), &state[..], "the captured state comes back for the export");
+    assert_eq!(
+        recording.file(),
+        format!("rom crc32=12345678 code=BPEE\nstate crc32={:08x}\n---\n1000 -\n+1000 A", crc32(&state))
+    );
+}

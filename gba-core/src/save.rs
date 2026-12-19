@@ -71,7 +71,8 @@ impl fmt::Display for StateError {
 impl std::error::Error for StateError {}
 
 /// The standard reflected CRC-32 (polynomial `0xEDB88320`, init and final `0xFFFFFFFF`).
-fn crc32(bytes: &[u8]) -> u32 {
+/// Identifies ROM, BIOS, save and machine states in `replay`; an identity check, not security.
+pub fn crc32(bytes: &[u8]) -> u32 {
     let mut crc = 0xFFFF_FFFFu32;
     for &byte in bytes {
         crc ^= byte as u32;
