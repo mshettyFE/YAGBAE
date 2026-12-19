@@ -85,7 +85,8 @@ impl Emulator {
     /// again, write the pair (`<rom>.replay` and `<rom>.state`).
     fn toggle_replay(&mut self, held: Keys) {
         match self.recording.take() {
-            Some(recording) => {
+            Some(mut recording) => {
+                recording.stop(self.gba.cycles());
                 if let Err(error) = self.store.save(&self.replay_path, recording.file().as_bytes()) {
                     eprintln!("{error}");
                 }

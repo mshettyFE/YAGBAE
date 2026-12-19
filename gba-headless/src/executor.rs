@@ -5,7 +5,7 @@
 
 use gba_core::state::{Keys, Size};
 use gba_core::watch::{WatchKind, Watchpoint};
-use gba_core::Gba;
+use gba_core::{Gba, Replay, crc32};
 
 use crate::look;
 use crate::monitor::{self, Condition, Monitor, Output, Refusal, StopLine, StopReason};
@@ -80,7 +80,7 @@ pub fn execute(session: &mut Session, command: Monitor) -> Result<Output, Refusa
                 stop: None,
             })
         }
-        Monitor::Replay { .. } => Err(Refusal::new("not implemented yet")),
+        Monitor::Replay { name } => replay(session, &name),
     }
 }
 
@@ -90,6 +90,26 @@ fn help(command: Option<String>) -> Result<Output, Refusal> {
         lines: text.lines().map(str::to_string).collect(),
         stop: None,
     })
+}
+
+/// `replay`: load the paired start state, then run the input log to the recording's end.
+/// Breakpoints, watchpoints and interrupts still stop it; the stop line says where.
+fn replay(session: &mut Session, name: &str) -> Result<Output, Refusal> {
+    let replay_path = output::file_path(&session.dir, name, "replay")?;
+    let state_path = output::file_path(&session.dir, name, "state")?;
+    let text = String::from_utf8(output::read(&replay_path)?).map_err(|_| Refusal::new(format!("{} isn't UTF-8 text", replay_path.display())))?;
+    let replay: Replay = text.parse().map_err(|error| Refusal::new(format!("{}: {error}", replay_path.display())))?;
+
+    let state = output::read(&state_path)?;
+    if crc32(&state) != replay.header.state_crc32 {
+        return Err(Refusal::new(format!("{} isn't the state the replay was made against", state_path.display())));
+    }
+    session.gba.load_state(&state).map_err(|error| Refusal::new(format!("{}: {error}", state_path.display())))?;
+
+    let target = replay.end.or_else(|| replay.log.changes().last().map(|change| change.cycle)).unwrap_or(0);
+    session.gba.attach_input(replay.log);
+    let reason = advance(session, u32::MAX, 0, None, move |gba| gba.cycles() >= target);
+    Ok(running(session, if reason == StopReason::Until { StopReason::Done } else { reason }))
 }
 
 /// The `Output` for a command that only looked: its lines, and no stop line.
@@ -245,6 +265,7 @@ mod tests {
     use super::*;
     use crate::monitor::parse;
     use gba_core::state::{Button, Mode};
+    use gba_core::{Header, InputLog};
     use std::sync::atomic::Ordering;
 
     const MOV_R0_1: u32 = 0xE3A0_0001; // mov r0, #1
@@ -392,6 +413,32 @@ mod tests {
         assert!(shot.lines[0].ends_with("frame.png"), "{}", shot.lines[0]);
         assert!(std::fs::metadata(&shot.lines[0]).is_ok(), "the file was written");
         assert!(execute(&mut session, parse("save cool").unwrap()).is_err(), "this ROM has no backup");
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn replay_loads_the_state_and_runs_the_log_to_its_end() {
+        let dir = std::env::temp_dir().join(format!("gba-headless-replay-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let mut session = Session::new(Gba::new(rom(&[B_SELF])), dir.clone());
+
+        // A pair as the frontend would write it: a captured state and a log from its cycle.
+        let state = session.gba.save_state();
+        let start = session.gba.cycles();
+        let mut log = InputLog::new();
+        log.record(start, gba_core::state::Keys::default());
+        let replay = Replay { header: Header { rom_crc32: 0, game_code: None, state_crc32: crc32(&state) }, end: Some(start + 10_000), log };
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("run.replay"), replay.to_string()).unwrap();
+        std::fs::write(dir.join("run.state"), &state).unwrap();
+
+        let output = execute(&mut session, parse("replay run").unwrap()).unwrap();
+        assert_eq!(output.stop.expect("a running command stops").reason, StopReason::Done);
+        assert!(session.gba.cycles() >= start + 10_000, "ran to the recording's end");
+
+        // A state that isn't the one the replay was made against is refused.
+        std::fs::write(dir.join("run.state"), b"not the state").unwrap();
+        assert!(execute(&mut session, parse("replay run").unwrap()).is_err());
         std::fs::remove_dir_all(&dir).ok();
     }
 

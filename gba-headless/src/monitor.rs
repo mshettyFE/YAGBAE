@@ -702,9 +702,10 @@ mod replay {
     pub const HELP: &str = "\
 replay <name>
 
-Replay the recording `<dir>/<name>.replay`, where `<dir>` is the `--dir` directory: run the
-machine to each recorded change's cycle, apply its buttons, and carry on. The name is a bare
-file name: no `/`, no `..`. Ends with a stop line.";
+Replay the recording `<dir>/<name>.replay`, where `<dir>` is the `--dir` directory: load the
+paired start state `<dir>/<name>.state` (checked against the replay's `state crc32=`), then run
+the machine to each recorded change's cycle, apply its buttons, and carry on to the recording's
+end. The name is a bare file name: no `/`, no `..`. Ends with a stop line.";
     pub const EXAMPLE: &str = "replay run";
     pub fn parse(args: &mut Args) -> Result<Monitor, Refusal> {
         let name = args

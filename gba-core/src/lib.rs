@@ -46,6 +46,6 @@ pub use input_log::{InputChange, InputLog, InputLogError};
 pub use save::{crc32, StateError};
 pub use hardware::cartridge::{BackupType, Cartridge, DateTime, RtcSettings};
 pub use hardware::ppu::Frame;
-pub use replay::{Header, Replay};
+pub use replay::{Header, Replay, ReplayError};
 #[cfg(any(test, feature = "test-rng"))]
 pub mod test_rng;

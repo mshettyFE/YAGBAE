@@ -1,5 +1,5 @@
-//! The commands that touch files (`shot`, `save`): a bare name inside the session's directory,
-//! never a path. The directory is created on first use, and read by `replay` too.
+//! The commands that touch files (`shot`, `save`, and `replay`'s reads): a bare name inside the
+//! session's directory, never a path. The directory is created on first use.
 
 use std::path::{Path, PathBuf};
 
@@ -10,7 +10,7 @@ use crate::session::Session;
 
 /// `shot`: the current frame as a PNG at `<dir>/<name>.png`. Returns the path it wrote.
 pub fn shot(session: &mut Session, name: &str) -> Result<String, Refusal> {
-    let path = bare_path(&session.dir, name, "png")?;
+    let path = file_path(&session.dir, name, "png")?;
     let bytes = {
         let frame = session.gba.frame();
         png(frame).map_err(|error| Refusal::new(format!("couldn't encode the frame: {error}")))?
@@ -22,7 +22,7 @@ pub fn shot(session: &mut Session, name: &str) -> Result<String, Refusal> {
 /// `save`: the backup's contents at `<dir>/<name>.sav`, or a refusal when there's no backup.
 /// Returns the path it wrote.
 pub fn save(session: &Session, name: &str) -> Result<String, Refusal> {
-    let path = bare_path(&session.dir, name, "sav")?;
+    let path = file_path(&session.dir, name, "sav")?;
     let Some(backup) = session.gba.save() else {
         return Err(Refusal::new("this cartridge has no backup to save"));
     };
@@ -33,11 +33,16 @@ pub fn save(session: &Session, name: &str) -> Result<String, Refusal> {
 /// The path a command's `<name>` names: a bare file name (no `/`, `\` or `..`), joined onto the
 /// session's directory and given `extension`. Anything else is refused, so a command can't
 /// leave the directory.
-fn bare_path(dir: &Path, name: &str, extension: &str) -> Result<PathBuf, Refusal> {
+pub fn file_path(dir: &Path, name: &str, extension: &str) -> Result<PathBuf, Refusal> {
     if name.is_empty() || name.contains('/') || name.contains('\\') || name.contains("..") {
         return Err(Refusal::new(format!("`{name}` isn't a bare file name")));
     }
     Ok(dir.join(name).with_extension(extension))
+}
+
+/// Read a file whole, or why not.
+pub fn read(path: &Path) -> Result<Vec<u8>, Refusal> {
+    std::fs::read(path).map_err(|error| Refusal::new(format!("couldn't read {}: {error}", path.display())))
 }
 
 /// Write `bytes`, creating the directory on first use.

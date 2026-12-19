@@ -90,10 +90,11 @@ fn a_recording_captures_a_state_and_writes_a_pair() {
     let a: Keys = [Button::A].into_iter().collect();
     recording.keys(1000, Keys::default()); // a repeat: not a change
     recording.keys(2000, a);
+    recording.stop(2500);
 
     assert_eq!(recording.state(), &state[..], "the captured state comes back for the export");
     assert_eq!(
         recording.file(),
-        format!("rom crc32=12345678 code=BPEE\nstate crc32={:08x}\n---\n1000 -\n+1000 A", crc32(&state))
+        format!("rom crc32=12345678 code=BPEE\nstate crc32={:08x}\nend 2500\n---\n1000 -\n+1000 A", crc32(&state))
     );
 }

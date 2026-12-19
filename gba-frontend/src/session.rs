@@ -127,6 +127,7 @@ pub struct Recording {
     header: Header,
     log: InputLog,
     state: Vec<u8>,
+    end: Option<u64>,
 }
 
 impl Recording {
@@ -136,7 +137,12 @@ impl Recording {
         let header = Header { rom_crc32, game_code, state_crc32: crc32(&state) };
         let mut log = InputLog::new();
         log.record(cycle, held);
-        Recording { header, log, state }
+        Recording { header, log, state, end: None }
+    }
+
+    /// Turn recording off at `cycle`: where a replay of this recording ends.
+    pub fn stop(&mut self, cycle: u64) {
+        self.end = Some(cycle);
     }
 
     /// The keys held from `cycle` on: a change unless they repeat the last one.
@@ -146,7 +152,7 @@ impl Recording {
 
     /// The replay file (`<name>.replay`), as an export writes it.
     pub fn file(&self) -> String {
-        Replay { header: self.header.clone(), log: self.log.clone() }.to_string()
+        Replay { header: self.header.clone(), end: self.end, log: self.log.clone() }.to_string()
     }
 
     /// The paired start state (`<name>.state`), as an export writes it.
