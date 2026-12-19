@@ -80,7 +80,7 @@ pub fn execute(session: &mut Session, command: Monitor) -> Result<Output, Refusa
                 stop: None,
             })
         }
-        Monitor::Movie { .. } => Err(Refusal::new("not implemented yet")),
+        Monitor::Replay { .. } => Err(Refusal::new("not implemented yet")),
     }
 }
 

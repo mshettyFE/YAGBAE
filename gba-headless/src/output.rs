@@ -1,5 +1,5 @@
 //! The commands that touch files (`shot`, `save`): a bare name inside the session's directory,
-//! never a path. The directory is created on first use, and read by `movie` too.
+//! never a path. The directory is created on first use, and read by `replay` too.
 
 use std::path::{Path, PathBuf};
 

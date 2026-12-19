@@ -69,8 +69,8 @@ pub enum Monitor {
     Save {
         name: String,
     },
-    /// `movie`.
-    Movie {
+    /// `replay`.
+    Replay {
         name: String,
     },
 }
@@ -696,22 +696,22 @@ Write the backup's contents to `<dir>/<name>.sav` and print the path, where `<di
     }
 }
 
-mod movie {
+mod replay {
     use super::*;
-    pub const SUMMARY: &str = "replay a recorded input movie";
+    pub const SUMMARY: &str = "replay a recorded input log";
     pub const HELP: &str = "\
-movie <name>
+replay <name>
 
-Replay the input movie `<dir>/<name>.movie`, where `<dir>` is the `--dir` directory: run the
+Replay the recording `<dir>/<name>.replay`, where `<dir>` is the `--dir` directory: run the
 machine to each recorded change's cycle, apply its buttons, and carry on, stopping at the first
 checkpoint that mismatches. The name is a bare file name: no `/`, no `..`. Ends with a stop line.";
-    pub const EXAMPLE: &str = "movie run";
+    pub const EXAMPLE: &str = "replay run";
     pub fn parse(args: &mut Args) -> Result<Monitor, Refusal> {
         let name = args
             .next_word()
-            .ok_or_else(|| Refusal::new("movie needs a name"))?
+            .ok_or_else(|| Refusal::new("replay needs a name"))?
             .to_string();
-        Ok(Monitor::Movie { name })
+        Ok(Monitor::Replay { name })
     }
 }
 
@@ -821,11 +821,11 @@ pub static COMMANDS: &[Spec] = &[
         parse: save::parse,
     },
     Spec {
-        name: "movie",
-        summary: movie::SUMMARY,
-        help: movie::HELP,
-        example: movie::EXAMPLE,
-        parse: movie::parse,
+        name: "replay",
+        summary: replay::SUMMARY,
+        help: replay::HELP,
+        example: replay::EXAMPLE,
+        parse: replay::parse,
     },
 ];
 

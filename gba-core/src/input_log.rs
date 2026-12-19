@@ -1,6 +1,6 @@
-//! Input movies: the GBA buttons held at each change, stamped by emulated cycle.
+//! Input logs: the GBA buttons held at each change, stamped by emulated cycle.
 //!
-//! A movie is the input side of a run: the host applies a held-button set, and the machine is
+//! An input log is the input side of a run: the host applies a held-button set, and the machine is
 //! deterministic, so the same start plus the same changes give the same run. Changes are
 //! stamped with `Gba::cycles`, so a change can land mid-frame (a game polling `KEYINPUT`, the
 //! keypad IRQ).
@@ -49,7 +49,7 @@ impl InputLog {
     }
 }
 
-/// The movie's body: one `[+]<cycles> <buttons>` line per change, oldest first. The first line
+/// The log's body: one `[+]<cycles> <buttons>` line per change, oldest first. The first line
 /// is an absolute cycle; the rest are gaps, so the file stays small. A header (before `---`)
 /// and `check` lines (checkpoints, the runner's) are ignored by [`InputLog::from_str`] and belong
 /// to the file the runner reads, not this log.
@@ -69,7 +69,7 @@ impl fmt::Display for InputLog {
     }
 }
 
-/// Why a movie's input log couldn't be read.
+/// Why an input log couldn't be read.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum InputLogError {
     /// A body line isn't `[+]<cycles> <buttons>`.
@@ -154,36 +154,36 @@ mod tests {
 
     #[test]
     fn text_round_trip() {
-        let mut movie = InputLog::new();
-        movie.record(0, Keys::default());
-        movie.record(280_896, keys(&[Button::A]));
-        movie.record(280_912, keys(&[Button::A, Button::B]));
-        movie.record(842_688, Keys::default());
-        let text = movie.to_string();
+        let mut log = InputLog::new();
+        log.record(0, Keys::default());
+        log.record(280_896, keys(&[Button::A]));
+        log.record(280_912, keys(&[Button::A, Button::B]));
+        log.record(842_688, Keys::default());
+        let text = log.to_string();
         assert_eq!(
             text,
             "0 -\n+280896 A\n+16 A+B\n+561776 -",
             "gaps since the previous change, the first line absolute"
         );
-        assert_eq!(text.parse::<InputLog>().unwrap(), movie);
+        assert_eq!(text.parse::<InputLog>().unwrap(), log);
     }
 
     /// A held set is one change, however many frames it spans.
     #[test]
     fn a_repeat_is_dropped() {
-        let mut movie = InputLog::new();
-        movie.record(0, Keys::default());
-        movie.record(100, keys(&[Button::A]));
-        movie.record(200, keys(&[Button::A]));
-        assert_eq!(movie.changes().len(), 2);
+        let mut log = InputLog::new();
+        log.record(0, Keys::default());
+        log.record(100, keys(&[Button::A]));
+        log.record(200, keys(&[Button::A]));
+        assert_eq!(log.changes().len(), 2);
     }
 
     /// Parsing ignores the header and checkpoints the runner's file wraps around the log.
     #[test]
     fn header_and_checkpoints_are_ignored() {
         let text = "rom sha1=… code=BPEE\nbios built-in\n---\n0 -\n+280896 A\ncheck 84268800 sha1=…\n";
-        let movie: InputLog = text.parse().unwrap();
-        assert_eq!(movie.changes(), &[InputChange { cycle: 0, buttons: Keys::default() }, InputChange { cycle: 280_896, buttons: keys(&[Button::A]) }]);
+        let log: InputLog = text.parse().unwrap();
+        assert_eq!(log.changes(), &[InputChange { cycle: 0, buttons: Keys::default() }, InputChange { cycle: 280_896, buttons: keys(&[Button::A]) }]);
     }
 
     /// Attaching a log and running reproduces the recorded run, including a change mid-frame.

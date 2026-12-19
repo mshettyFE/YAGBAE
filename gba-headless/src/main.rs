@@ -45,7 +45,7 @@ struct Cli {
     #[arg(long, value_name = "YYYY-MM-DDTHH:MM:SS")]
     rtc: Option<String>,
 
-    /// Where `shot`, `save` and `movie` find and write bare file names. Created on first use.
+    /// Where `shot`, `save` and `replay` find and write bare file names. Created on first use.
     #[arg(long, value_name = "DIR", default_value = "headless-out")]
     dir: PathBuf,
 }

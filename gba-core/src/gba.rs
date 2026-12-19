@@ -11,7 +11,7 @@ use crate::state::{BackupState, CpuState, DmaState, InterruptState, KeypadState,
 use crate::profile::Profile;
 use crate::trace::{CpuStep, StepKind, TimelineCapacity, TimelineEntry};
 use crate::hardware::{Hardware, HardwareState};
-use crate::movie::InputLog;
+use crate::input_log::InputLog;
 use crate::save::StateError;
 use crate::hardware::cartridge::{Cartridge, DateTime, RtcSettings};
 use crate::hardware::ppu::Frame;
@@ -47,7 +47,7 @@ pub struct Gba {
     breakpoints: BTreeSet<u32>,
     /// Whether the last `step` took an interrupt, for `run_until`'s `irq` condition.
     took_interrupt: bool,
-    /// A movie's input log to replay: its changes are applied as the run reaches their cycles.
+    /// An input log to replay: its changes are applied as the run reaches their cycles.
     input: InputLog,
     /// The next change in `input` to apply.
     input_cursor: usize,
@@ -309,7 +309,7 @@ impl Gba {
         self.hardware.set_keys(keys);
     }
 
-    /// Attach a movie's input log to replay: its changes are applied as the run reaches their
+    /// Attach an input log to replay: its changes are applied as the run reaches their
     /// cycles, through `run`, `run_frame`, `run_until` and `step`.
     pub fn attach_input(&mut self, log: InputLog) {
         self.input = log;

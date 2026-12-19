@@ -32,7 +32,7 @@ mod field;
 mod cpu;
 mod gba;
 mod hardware;
-mod movie;
+mod input_log;
 pub mod profile;
 mod save;
 pub mod state;
@@ -41,7 +41,7 @@ pub mod watch;
 
 pub use cpu::disassemble;
 pub use gba::{Gba, MachineState, Stop};
-pub use movie::{InputChange, InputLog, InputLogError};
+pub use input_log::{InputChange, InputLog, InputLogError};
 pub use save::StateError;
 pub use hardware::cartridge::{BackupType, Cartridge, DateTime, RtcSettings};
 pub use hardware::ppu::Frame;

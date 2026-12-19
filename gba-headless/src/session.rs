@@ -15,7 +15,7 @@ use crate::rsp::StopReply;
 
 pub struct Session {
     pub gba: Gba,
-    /// Where the file commands (`shot`, `save`, `movie`) find and write bare names.
+    /// Where the file commands (`shot`, `save`, `replay`) find and write bare names.
     pub dir: PathBuf,
     /// `state save` / `state load` slots: whole-machine snapshots, in memory, for the session.
     pub slots: HashMap<String, MachineState>,

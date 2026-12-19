@@ -88,7 +88,7 @@ impl std::fmt::Display for KeysError {
 impl std::error::Error for KeysError {}
 
 /// `A+B` for the buttons held, or `-` for none: the canonical text form (the timeline's
-/// `input held A+B`, a movie's `+280896 A+B`).
+/// `input held A+B`, an input log's `+280896 A+B`).
 impl std::fmt::Display for BitSet<Button> {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         if self.is_empty() {
