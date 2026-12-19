@@ -1155,6 +1155,22 @@ mod save {
     }
 
     #[test]
+    fn text_tiles_read_a_text_backgrounds_map() {
+        let mut gba = Gba::new(rom(&[B_SELF]));
+        gba.poke16(0x0400_0000, 0); // DISPCNT: mode 0
+        gba.poke16(0x0400_0008, 0); // BG0CNT: character base 0, screen base 0, 16 colours
+        gba.poke16(0x0600_0000, 0x0041); // map entry 0: tile 0x41
+        gba.poke16(0x0600_0002, 0x0042); // cell 1
+        let tiles = gba.text_tiles(0).expect("BG0 is a text background in mode 0");
+        assert_eq!((tiles.len(), tiles[0].len()), (20, 30), "20 rows of 30 cells");
+        assert_eq!((tiles[0][0], tiles[0][1]), (0x41, 0x42));
+        // Mode 1: BG0/BG1 are text, BG2 is affine (mode 0's BG2 is text).
+        gba.poke16(0x0400_0000, 1);
+        assert!(gba.text_tiles(1).is_some());
+        assert_eq!(gba.text_tiles(2), None);
+    }
+
+    #[test]
     fn the_snapshot_shows_the_detected_backup() {
         let mut image = rom(&[B_SELF]);
         image.extend(b"SRAM_V113\0\0\0");

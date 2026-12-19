@@ -39,6 +39,24 @@ pub fn device(gba: &Gba, device: Device) -> Vec<String> {
     }
 }
 
+/// `text`: the visible 30×20 characters of a text background, decoded through a font whose
+/// space (ASCII 32) is tile `offset`. `None` when `bg` isn't a text background in this mode.
+pub fn text(gba: &Gba, bg: u8, offset: u8) -> Option<Vec<String>> {
+    let tiles = gba.text_tiles(bg as usize)?;
+    Some(tiles.iter().map(|row| row.iter().map(|&tile| glyph(tile, offset)).collect()).collect())
+}
+
+/// The character a font tile shows: `offset` is the tile that shows ASCII space, so the code is
+/// `32 + tile - offset`. A tile that falls outside printable ASCII shows `.`.
+fn glyph(tile: u16, offset: u8) -> char {
+    let code = 32i32 + tile as i32 - offset as i32;
+    if (0x20..=0x7E).contains(&code) {
+        code as u8 as char
+    } else {
+        '.'
+    }
+}
+
 /// A snapshot's `Display`, split into the lines the monitor's `Output` wants.
 fn lines(snapshot: &impl Display) -> Vec<String> {
     snapshot.to_string().lines().map(str::to_string).collect()
@@ -83,6 +101,22 @@ mod tests {
         assert_eq!(arm.len(), 2);
         assert!(arm[0].starts_with("0x08000000: eafffffe "));
         assert!(arm[1].starts_with("0x08000004: "));
+    }
+
+    #[test]
+    fn text_decodes_a_font_offset_and_refuses_affine() {
+        let mut gba = gba();
+        gba.poke16(0x0400_0000, 0); // mode 0
+        gba.poke16(0x0400_0008, 0); // BG0: character base 0, screen base 0
+        gba.poke16(0x0600_0000, 0x0041); // tile 0x41
+        let lines = text(&gba, 0, 32).unwrap();
+        assert_eq!(lines.len(), 20);
+        assert!(lines[0].starts_with('A'), "{:?}", lines[0]);
+        // Offset 0x41 (the tile itself) maps that tile to ASCII space.
+        assert!(text(&gba, 0, 0x41).unwrap()[0].starts_with(' '));
+        // Mode 2 has no text backgrounds.
+        gba.poke16(0x0400_0000, 2);
+        assert_eq!(text(&gba, 0, 32), None);
     }
 
     #[test]

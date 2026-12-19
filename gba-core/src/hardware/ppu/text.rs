@@ -6,6 +6,7 @@
 //! to its map entry, its tile's byte, and its palette entry. Reading VRAM and the palette is
 //! the layer on top.
 
+use super::registers::{bgcnt, hofs, vofs};
 use super::{Ppu, Region};
 use crate::field::Field;
 
@@ -219,6 +220,27 @@ impl MapEntry {
 }
 
 impl Ppu {
+    /// Text background `bg`'s visible tiles: one per 8×8 screen cell, 30 across and 20 down,
+    /// sampled at the cell's top-left pixel (so `SCX`/`SCY` place it). `None` when `bg` isn't a
+    /// text background in the current mode. No side effects: it reads VRAM and the registers,
+    /// not the drawn picture.
+    pub(crate) fn text_tiles(&self, bg: usize) -> Option<Vec<[u16; 30]>> {
+        if !self.is_text_background(bg) {
+            return None;
+        }
+        let background = TextBackground::new(self.lcd.stored(bgcnt(bg)), self.lcd.stored(hofs(bg)), self.lcd.stored(vofs(bg)));
+        Some(
+            (0..20)
+                .map(|y| {
+                    std::array::from_fn(|x| {
+                        let position = background.map_position(x * TILE_SIZE, y * TILE_SIZE);
+                        MapEntry::new(self.video.read(Region::Vram, position.entry as u32)).tile
+                    })
+                })
+                .collect(),
+        )
+    }
+
     /// Text background `background`'s pixel at screen `x`, `y`: its map entry, the tile pixel
     /// that entry puts there (flipped), and that pixel's background palette colour, or `None`
     /// where it's transparent (colour index 0).

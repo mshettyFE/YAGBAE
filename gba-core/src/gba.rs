@@ -394,6 +394,14 @@ impl Gba {
         self.hardware.frame()
     }
 
+    /// Background `bg`'s visible text tiles: one per 8×8 screen cell, 30 across and 20 down,
+    /// sampled at the cell's top-left pixel. `None` when it isn't a text background in the
+    /// current mode. No side effects: it reads VRAM and the registers, not the drawn picture.
+    /// For a debugger's `text`.
+    pub fn text_tiles(&self, bg: usize) -> Option<Vec<[u16; 30]>> {
+        self.hardware.text_tiles(bg)
+    }
+
     /// `IE`, `IF`, `IME`, and what's pending.
     pub fn interrupt_state(&self) -> InterruptState {
         self.hardware.interrupt_state()

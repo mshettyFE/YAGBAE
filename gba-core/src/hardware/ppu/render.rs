@@ -175,6 +175,13 @@ pub(super) fn bitmap_mode(dispcnt: u16) -> bool {
 }
 
 impl Ppu {
+    /// Whether background `bg` is a text background in the current mode: mode 0's BG0–BG3,
+    /// mode 1's BG0–BG1. A background the mode doesn't have (mode 1's BG3, any of mode 2's,
+    /// the bitmap modes') isn't.
+    pub(super) fn is_text_background(&self, bg: usize) -> bool {
+        matches!((BG_MODE.get(self.lcd.stored(DISPCNT)), bg), (MODE_0, 0..=3) | (MODE_1, 0..=1))
+    }
+
     /// Draw `line`'s sprites into the sprite line buffer, if it's a visible line: from OAM,
     /// OBJ VRAM and `DISPCNT` as they are now, a line ahead of showing them.
     pub(super) fn sprite_line_for(&mut self, line: usize) {

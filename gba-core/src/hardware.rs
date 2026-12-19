@@ -391,6 +391,11 @@ impl Hardware {
         self.state.ppu.state()
     }
 
+    /// Background `bg`'s visible text tiles, or `None` when it isn't a text background.
+    pub fn text_tiles(&self, bg: usize) -> Option<Vec<[u16; 30]>> {
+        self.state.ppu.text_tiles(bg)
+    }
+
     /// The picture up to the beam. Relies on the events due having run, so the PPU's line is
     /// the current one: `Gba` only stops at a sync point (each step ends with one).
     pub fn frame(&mut self) -> &ppu::Frame {

@@ -39,6 +39,10 @@ pub fn execute(session: &mut Session, command: Monitor) -> Result<Output, Refusa
             Ok(looked(look::disasm(&session.gba, addr, count, state)))
         }
         Monitor::Device { device } => Ok(looked(look::device(&session.gba, device))),
+        Monitor::Text { bg, offset } => match look::text(&session.gba, bg, offset) {
+            Some(lines) => Ok(looked(lines)),
+            None => Err(Refusal::new(format!("background {bg} isn't a text background in this mode"))),
+        },
         Monitor::StateSave { slot } => {
             session.slots.insert(slot, session.gba.machine());
             Ok(Output {
@@ -332,6 +336,20 @@ mod tests {
         assert!(disasm.lines[0].starts_with("0x08000000: eafffffe "));
         let device = execute(&mut session, parse("device ppu").unwrap()).unwrap();
         assert!(device.lines.iter().any(|line| line.starts_with("line:")));
+    }
+
+    #[test]
+    fn text_prints_a_text_backgrounds_characters() {
+        let mut session = session(&[B_SELF]);
+        session.gba.poke16(0x0400_0000, 0); // mode 0
+        session.gba.poke16(0x0400_0008, 0); // BG0: character base 0, screen base 0
+        session.gba.poke16(0x0600_0000, 0x0041); // tile 0x41, 'A' with the default offset 32
+        let output = execute(&mut session, parse("text 0").unwrap()).unwrap();
+        assert_eq!(output.lines.len(), 20);
+        assert_eq!(output.lines[0].chars().count(), 30);
+        assert!(output.lines[0].starts_with('A'), "{:?}", output.lines[0]);
+        session.gba.poke16(0x0400_0000, 2); // mode 2: no text backgrounds
+        assert!(execute(&mut session, parse("text 0").unwrap()).is_err());
     }
 
     #[test]
