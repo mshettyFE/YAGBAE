@@ -7,6 +7,7 @@ use gba_core::state::{Keys, Size};
 use gba_core::watch::{WatchKind, Watchpoint};
 use gba_core::Gba;
 
+use crate::look;
 use crate::monitor::{self, Condition, Monitor, Output, Refusal, StopLine, StopReason};
 use crate::session::{Halt, Session};
 
@@ -33,6 +34,11 @@ pub fn execute(session: &mut Session, command: Monitor) -> Result<Output, Refusa
             let reason = press(session, keys(&buttons), frames);
             Ok(running(session, reason))
         }
+        Monitor::Cpu => Ok(looked(look::cpu(&session.gba))),
+        Monitor::Disasm { addr, count, state } => {
+            Ok(looked(look::disasm(&session.gba, addr, count, state)))
+        }
+        Monitor::Device { device } => Ok(looked(look::device(&session.gba, device))),
         Monitor::StateSave { slot } => {
             session.slots.insert(slot, session.gba.machine());
             Ok(Output {
@@ -63,6 +69,14 @@ fn help(command: Option<String>) -> Result<Output, Refusal> {
         lines: text.lines().map(str::to_string).collect(),
         stop: None,
     })
+}
+
+/// The `Output` for a command that only looked: its lines, and no stop line.
+fn looked(lines: Vec<String>) -> Output {
+    Output {
+        lines,
+        stop: None,
+    }
 }
 
 /// The `Output` for a command that ran the machine: just its terminal stop line.
@@ -307,6 +321,17 @@ mod tests {
         let output = execute(&mut session, parse("help frame").unwrap()).unwrap();
         assert!(output.lines.iter().any(|line| line.contains("frame [n]")));
         assert_eq!(output.stop, None);
+    }
+
+    #[test]
+    fn looking_commands_print_lines() {
+        let mut session = session(&[B_SELF]);
+        let cpu = execute(&mut session, parse("cpu").unwrap()).unwrap();
+        assert!(cpu.lines.iter().any(|line| line.starts_with("banks.user.r8:")));
+        let disasm = execute(&mut session, parse("disasm 0x08000000 1 arm").unwrap()).unwrap();
+        assert!(disasm.lines[0].starts_with("0x08000000: eafffffe "));
+        let device = execute(&mut session, parse("device ppu").unwrap()).unwrap();
+        assert!(device.lines.iter().any(|line| line.starts_with("line:")));
     }
 
     #[test]

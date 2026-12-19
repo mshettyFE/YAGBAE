@@ -6,6 +6,8 @@
 //! `Interrupt`, `Event`, ...) are the emulator's own, re-exported here, not copies of them.
 //! See `design/debugging.md`.
 
+use std::fmt;
+
 // The emulator's own value types, shared rather than mirrored: small, stable, plain data.
 pub use crate::bus::Size;
 pub use crate::hardware::cartridge::BackupType;
@@ -262,4 +264,211 @@ pub struct EepromState {
     pub ready_at: u64,
     /// Before `ready_at`: with nothing to read out, reads show 0.
     pub busy: bool,
+}
+
+// ---------------------------------------------------------------------------------------------
+// Text
+//
+// Each snapshot prints as text, one field per line as `path: value` (`timers[0].reload: 0xFFFF`),
+// so a debugger's `device` is just `to_string`, and a transcript can be grepped and diffed. The
+// raw register forms (hex) sit next to the decoded fields, for reading either way.
+
+/// `path: 0x<word>`.
+fn word(path: &str, value: u32) -> String {
+    format!("{path}: {value:#010x}")
+}
+
+/// `path: 0x<halfword>`.
+fn half(path: &str, value: u16) -> String {
+    format!("{path}: {value:#06x}")
+}
+
+/// `path: <value>`, decimal, or a flag as `true` / `false`.
+fn number(path: &str, value: impl fmt::Display) -> String {
+    format!("{path}: {value}")
+}
+
+/// Everything RSP's ARM register layout leaves out: the banked registers, every mode's `spsr`,
+/// and the pipeline.
+impl fmt::Display for CpuState {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let mut lines = Vec::new();
+        for (mode, registers) in [("user", &self.banks.user), ("fiq", &self.banks.fiq)] {
+            const NAMES: [&str; 7] = ["r8", "r9", "r10", "r11", "r12", "sp", "lr"];
+            for (name, &value) in NAMES.iter().zip(registers) {
+                lines.push(word(&format!("banks.{mode}.{name}"), value));
+            }
+        }
+        for (mode, registers) in [
+            ("irq", self.banks.irq),
+            ("supervisor", self.banks.supervisor),
+            ("abort", self.banks.abort),
+            ("undefined", self.banks.undefined),
+        ] {
+            lines.push(word(&format!("banks.{mode}.sp"), registers[0]));
+            lines.push(word(&format!("banks.{mode}.lr"), registers[1]));
+        }
+        for (mode, spsr) in [
+            ("fiq", self.spsrs.fiq),
+            ("irq", self.spsrs.irq),
+            ("supervisor", self.spsrs.supervisor),
+            ("abort", self.spsrs.abort),
+            ("undefined", self.spsrs.undefined),
+        ] {
+            lines.push(word(&format!("spsrs.{mode}"), spsr));
+        }
+        lines.push(word("pipeline.next", self.pipeline.next_instruction));
+        lines.push(word("pipeline.opcode0", self.pipeline.opcodes[0]));
+        lines.push(word("pipeline.opcode1", self.pipeline.opcodes[1]));
+        f.write_str(&lines.join("\n"))
+    }
+}
+
+impl fmt::Display for PpuState {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let lines = [
+            number("line", self.line),
+            number("frames", self.frames),
+            number("hblank", self.hblank),
+            number("vblank", self.vblank),
+            half("dispstat", self.dispstat),
+            number("vblank_irq", self.vblank_irq),
+            number("hblank_irq", self.hblank_irq),
+            number("vcount_irq", self.vcount_irq),
+            number("match_line", self.match_line),
+            number("line_matches", self.line_matches),
+        ];
+        f.write_str(&lines.join("\n"))
+    }
+}
+
+impl fmt::Display for InterruptState {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let pending = if self.pending.is_empty() {
+            "-".to_string()
+        } else {
+            self.pending.iter().map(|source| format!("{source:?}")).collect::<Vec<_>>().join("+")
+        };
+        let lines = [
+            half("ie", self.enable),
+            half("if", self.requested),
+            number("ime", self.master_enable),
+            format!("pending: {pending}"),
+        ];
+        f.write_str(&lines.join("\n"))
+    }
+}
+
+/// One timer's fields, unprefixed: the caller adds the index (`timers[0].reload: 0xFFFF`).
+impl fmt::Display for TimerState {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let lines = [
+            half("counter", self.counter),
+            half("reload", self.reload),
+            half("control", self.control),
+            number("running", self.running),
+            number("count_up", self.count_up),
+            number("cycles_per_count", self.cycles_per_count),
+            number("irq", self.irq),
+        ];
+        f.write_str(&lines.join("\n"))
+    }
+}
+
+impl fmt::Display for DmaState {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let mut lines = Vec::new();
+        for (at, channel) in self.channels.iter().enumerate() {
+            let path = |field: &str| format!("dma[{at}].{field}");
+            lines.push(word(&path("source"), channel.source));
+            lines.push(word(&path("destination"), channel.destination));
+            lines.push(half(&path("count"), channel.count));
+            lines.push(half(&path("control"), channel.control));
+            lines.push(word(&path("internal.source"), channel.internal.source));
+            lines.push(word(&path("internal.destination"), channel.internal.destination));
+            lines.push(number(&path("internal.count"), channel.internal.count));
+            lines.push(number(&path("active"), channel.active));
+            lines.push(number(&path("enabled"), channel.enabled));
+            lines.push(number(&path("start_timing"), format!("{:?}", channel.start_timing)));
+            lines.push(number(&path("unit"), format!("{:?}", channel.unit)));
+            lines.push(number(&path("repeat"), channel.repeat));
+            lines.push(number(&path("irq"), channel.irq));
+            lines.push(number(&path("sequential"), channel.sequential));
+            lines.push(number(&path("starting"), channel.starting));
+        }
+        f.write_str(&lines.join("\n"))
+    }
+}
+
+impl fmt::Display for KeypadState {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let lines = [
+            number("held", self.held),
+            half("keyinput", self.keyinput),
+            half("control", self.control),
+            number("watched", self.watched),
+            number("irq", self.irq),
+            number("all_watched", self.all_watched),
+            number("condition", self.condition),
+        ];
+        f.write_str(&lines.join("\n"))
+    }
+}
+
+impl fmt::Display for SchedulerState {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let mut lines = vec![number("now", self.now), number("pending", self.pending.len())];
+        for (at, &(time, event)) in self.pending.iter().enumerate() {
+            lines.push(format!("pending[{at}]: {time} {event:?}"));
+        }
+        f.write_str(&lines.join("\n"))
+    }
+}
+
+impl fmt::Display for WaitState {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let mut lines = vec![half("waitcnt", self.waitcnt)];
+        for (at, rom) in self.rom.iter().enumerate() {
+            lines.push(number(&format!("rom[{at}].non_sequential"), rom.non_sequential));
+            lines.push(number(&format!("rom[{at}].sequential"), rom.sequential));
+        }
+        lines.push(number("save", self.save));
+        lines.push(number("prefetch", self.prefetch));
+        f.write_str(&lines.join("\n"))
+    }
+}
+
+impl fmt::Display for BackupState {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let size = self.size.map_or_else(|| "-".to_string(), |size| size.to_string());
+        let lines = [
+            format!("kind: {:?}", self.kind),
+            format!("size: {size}"),
+            number("save_changed", self.save_changed),
+            format!("chip: {}", chip(&self.chip)),
+        ];
+        f.write_str(&lines.join("\n"))
+    }
+}
+
+/// The chip's hold on the save, compressed onto one line: the fields a command cares about.
+fn chip(state: &ChipState) -> String {
+    match state {
+        ChipState::None => "none".to_string(),
+        ChipState::Sram => "sram".to_string(),
+        ChipState::Flash(flash) => format!(
+            "flash step={:?} id={:#06x} bank={} id_mode={}",
+            flash.step, flash.id, flash.bank, flash.id_mode
+        ),
+        ChipState::Eeprom(eeprom) => {
+            let width = eeprom.width.map_or_else(|| "-".to_string(), |width| format!("{width:?}"));
+            format!(
+                "eeprom width={width} input={} output={} ready_at={} busy={}",
+                eeprom.input.len(),
+                eeprom.output.len(),
+                eeprom.ready_at,
+                eeprom.busy
+            )
+        }
+    }
 }

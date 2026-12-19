@@ -1134,6 +1134,27 @@ mod save {
     }
 
     #[test]
+    fn disassembles_from_memory_in_arm_and_thumb() {
+        let gba = Gba::new(rom(&[MOV_R0_1, B_SELF]));
+        let arm = gba.disasm(CARTRIDGE_ENTRY, 2, false);
+        assert_eq!(arm.len(), 2);
+        assert!(arm[0].starts_with("0x08000000: e3a00001 mov r0, #1"), "{}", arm[0]);
+        assert!(arm[1].starts_with("0x08000004: eafffffe b "), "{}", arm[1]);
+        let thumb = gba.disasm(CARTRIDGE_ENTRY, 1, true);
+        assert!(thumb[0].starts_with("0x08000000: 0001 "), "{}", thumb[0]);
+    }
+
+    #[test]
+    fn device_snapshots_print_as_text() {
+        let gba = Gba::new(rom(&[B_SELF]));
+        assert!(gba.cpu_state().to_string().lines().any(|line| line.starts_with("banks.user.r8:")));
+        assert!(gba.ppu_state().to_string().lines().any(|line| line == "line: 0"));
+        assert!(gba.timer_state()[0].to_string().lines().any(|line| line == "reload: 0x0000"));
+        assert!(gba.dma_state().to_string().lines().any(|line| line == "dma[0].source: 0x00000000"));
+        assert!(gba.backup_state().to_string().lines().any(|line| line.starts_with("kind: ")));
+    }
+
+    #[test]
     fn the_snapshot_shows_the_detected_backup() {
         let mut image = rom(&[B_SELF]);
         image.extend(b"SRAM_V113\0\0\0");

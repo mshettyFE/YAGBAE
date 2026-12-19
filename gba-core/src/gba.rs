@@ -6,7 +6,7 @@
 
 use std::collections::BTreeSet;
 
-use crate::cpu::CPU;
+use crate::cpu::{disassemble, CPU};
 use crate::state::{BackupState, CpuState, DmaState, InterruptState, KeypadState, Keys, PpuState, SchedulerState, TimerState, WaitState, TIMERS};
 use crate::profile::Profile;
 use crate::trace::{CpuStep, StepKind, TimelineCapacity, TimelineEntry};
@@ -354,6 +354,26 @@ impl Gba {
     /// pipeline. A copy, so it can be kept and compared with a later one.
     pub fn cpu_state(&self) -> CpuState {
         self.cpu.state()
+    }
+
+    /// Disassemble `count` instructions from `address`, ARM or THUMB, reading each opcode
+    /// through `peek`: one line per instruction, `0x<addr>: <opcode> <text>`.
+    /// No side effects: `peek`, so no cycles or events run.
+    pub fn disasm(&self, address: u32, count: u32, thumb: bool) -> Vec<String> {
+        let mut lines = Vec::with_capacity(count as usize);
+        let mut address = address;
+        for _ in 0..count {
+            if thumb {
+                let opcode = self.peek16(address) as u32;
+                lines.push(format!("{address:#010x}: {opcode:04x} {}", disassemble(address, opcode, true)));
+                address = address.wrapping_add(2);
+            } else {
+                let opcode = self.peek32(address);
+                lines.push(format!("{address:#010x}: {opcode:08x} {}", disassemble(address, opcode, false)));
+                address = address.wrapping_add(4);
+            }
+        }
+        lines
     }
 
     /// Write the current-mode R0–R15 and the CPSR: what a debugger's `G`/`P` set.
