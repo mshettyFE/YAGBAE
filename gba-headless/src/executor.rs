@@ -9,6 +9,7 @@ use gba_core::Gba;
 
 use crate::look;
 use crate::monitor::{self, Condition, Monitor, Output, Refusal, StopLine, StopReason};
+use crate::output;
 use crate::session::{Halt, Session};
 
 /// Run one parsed command. `Err` is a refusal, the line the client sees after `E01`.
@@ -58,6 +59,8 @@ pub fn execute(session: &mut Session, command: Monitor) -> Result<Output, Refusa
             })
         }
         Monitor::TimelineTail { count, rings } => Ok(looked(look::timeline_tail(&session.gba, count, &rings))),
+        Monitor::Shot { name } => output::shot(session, &name).map(|path| looked(vec![path])),
+        Monitor::Save { name } => output::save(session, &name).map(|path| looked(vec![path])),
         Monitor::StateSave { slot } => {
             session.slots.insert(slot, session.gba.machine());
             Ok(Output {
@@ -78,7 +81,6 @@ pub fn execute(session: &mut Session, command: Monitor) -> Result<Output, Refusa
             })
         }
         Monitor::Movie { .. } => Err(Refusal::new("not implemented yet")),
-        _ => Err(Refusal::new("not implemented yet")),
     }
 }
 
@@ -254,7 +256,7 @@ mod tests {
     }
 
     fn session(opcodes: &[u32]) -> Session {
-        Session::new(Gba::new(rom(opcodes)))
+        Session::new(Gba::new(rom(opcodes)), std::path::PathBuf::from("headless-out"))
     }
 
     fn run(session: &mut Session, line: &str) -> StopLine {
@@ -379,6 +381,18 @@ mod tests {
         assert!(execute(&mut session, parse("timeline 5 backup").unwrap()).unwrap().lines.is_empty());
         execute(&mut session, parse("timeline off").unwrap()).unwrap();
         assert!(execute(&mut session, parse("timeline").unwrap()).unwrap().lines.is_empty());
+    }
+
+    #[test]
+    fn shot_and_save_write_into_the_session_directory() {
+        let dir = std::env::temp_dir().join(format!("gba-headless-exec-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let mut session = Session::new(Gba::new(rom(&[B_SELF])), dir.clone());
+        let shot = execute(&mut session, parse("shot frame").unwrap()).unwrap();
+        assert!(shot.lines[0].ends_with("frame.png"), "{}", shot.lines[0]);
+        assert!(std::fs::metadata(&shot.lines[0]).is_ok(), "the file was written");
+        assert!(execute(&mut session, parse("save cool").unwrap()).is_err(), "this ROM has no backup");
+        std::fs::remove_dir_all(&dir).ok();
     }
 
     #[test]

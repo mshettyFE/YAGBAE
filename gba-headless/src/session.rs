@@ -4,6 +4,7 @@
 #![allow(dead_code)]
 
 use std::collections::HashMap;
+use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
@@ -14,6 +15,8 @@ use crate::rsp::StopReply;
 
 pub struct Session {
     pub gba: Gba,
+    /// Where the file commands (`shot`, `save`, `movie`) find and write bare names.
+    pub dir: PathBuf,
     /// `state save` / `state load` slots: whole-machine snapshots, in memory, for the session.
     pub slots: HashMap<String, MachineState>,
     /// Set by the transport when a bare `0x03` arrives; read by a running command to abort.
@@ -23,9 +26,10 @@ pub struct Session {
 }
 
 impl Session {
-    pub fn new(gba: Gba) -> Session {
+    pub fn new(gba: Gba, dir: PathBuf) -> Session {
         Session {
             gba,
+            dir,
             slots: HashMap::new(),
             interrupted: Arc::new(AtomicBool::new(false)),
             last_stop: StopReply::Trap,

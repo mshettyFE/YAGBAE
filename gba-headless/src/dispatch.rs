@@ -261,7 +261,7 @@ mod tests {
     }
 
     fn session(opcodes: &[u32]) -> Session {
-        Session::new(Gba::new(rom(opcodes)))
+        Session::new(Gba::new(rom(opcodes)), std::path::PathBuf::from("headless-out"))
     }
 
     fn expect_reply(outcome: Option<Response>) -> Vec<Reply> {

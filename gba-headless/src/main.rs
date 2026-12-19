@@ -5,6 +5,7 @@ mod dispatch;
 mod executor;
 mod look;
 mod monitor;
+mod output;
 mod rsp;
 mod session;
 mod transport;
@@ -35,6 +36,10 @@ struct Cli {
     /// Start at power-on and let the BIOS boot the ROM, instead of skipping the boot.
     #[arg(long)]
     boot: bool,
+
+    /// Where `shot`, `save` and `movie` find and write bare file names. Created on first use.
+    #[arg(long, value_name = "DIR", default_value = "headless-out")]
+    dir: PathBuf,
 }
 
 fn main() -> ExitCode {
@@ -52,7 +57,7 @@ fn serve(cli: Cli) -> Result<(), Box<dyn std::error::Error>> {
     let rom = std::fs::read(&cli.rom)?;
     eprintln!("gba-headless: {} ({})", cli.rom.display(), cli.label());
     let gba = cli.build(rom)?;
-    let mut session = Session::new(gba);
+    let mut session = Session::new(gba, cli.dir);
     transport::run(&mut session, std::io::stdin().lock(), std::io::stdout().lock())?;
     Ok(())
 }

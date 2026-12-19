@@ -581,8 +581,8 @@ mod shot {
     pub const HELP: &str = "\
 shot <name>
 
-Write the current frame as PNG to <out>/<name>.png and print the path. The name is a bare file
-name: no `/`, no `..`.";
+Write the current frame as PNG to `<dir>/<name>.png` and print the path, where `<dir>` is the
+`--dir` directory. The name is a bare file name: no `/`, no `..`.";
     pub const EXAMPLE: &str = "shot frame";
     pub fn parse(args: &mut Args) -> Result<Monitor, Refusal> {
         let name = args
@@ -684,8 +684,8 @@ mod save {
     pub const HELP: &str = "\
 save <name>
 
-Write the backup's contents to <out>/<name>.sav and print the path. The name is a bare file
-name: no `/`, no `..`.";
+Write the backup's contents to `<dir>/<name>.sav` and print the path, where `<dir>` is the
+`--dir` directory. The name is a bare file name: no `/`, no `..`.";
     pub const EXAMPLE: &str = "save cool";
     pub fn parse(args: &mut Args) -> Result<Monitor, Refusal> {
         let name = args
@@ -702,9 +702,9 @@ mod movie {
     pub const HELP: &str = "\
 movie <name>
 
-Replay the input movie in <out>/<name>.movie: run the machine to each recorded change's cycle,
-apply its buttons, and carry on, stopping at the first checkpoint that mismatches. The name is a
-bare file name: no `/`, no `..`. Ends with a stop line.";
+Replay the input movie `<dir>/<name>.movie`, where `<dir>` is the `--dir` directory: run the
+machine to each recorded change's cycle, apply its buttons, and carry on, stopping at the first
+checkpoint that mismatches. The name is a bare file name: no `/`, no `..`. Ends with a stop line.";
     pub const EXAMPLE: &str = "movie run";
     pub fn parse(args: &mut Args) -> Result<Monitor, Refusal> {
         let name = args

@@ -403,7 +403,7 @@ mod tests {
     /// The I/O loop frames and answers real requests, and acks in ack mode.
     #[test]
     fn loop_answers_qsupported_and_why_stopped() {
-        let mut session = Session::new(gba_core::Gba::new(vec![0u8; 0x100]));
+        let mut session = Session::new(gba_core::Gba::new(vec![0u8; 0x100]), std::path::PathBuf::from("headless-out"));
         let mut input = Vec::new();
         input.extend(encode_frame(b"qSupported"));
         input.extend(encode_frame(b"?"));
