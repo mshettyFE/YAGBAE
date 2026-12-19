@@ -52,6 +52,11 @@ impl Button {
             Button::L => "L",
         }
     }
+
+    /// The button `name` names, as [`Button::name`] writes it, or `None`.
+    pub fn from_name(name: &str) -> Option<Button> {
+        Button::ALL.into_iter().find(|button| button.name() == name)
+    }
 }
 
 impl Member for Button {

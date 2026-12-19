@@ -307,10 +307,7 @@ fn is_number(token: &str) -> bool {
 }
 
 fn parse_button(word: &str) -> Result<Button, Refusal> {
-    Button::ALL
-        .into_iter()
-        .find(|button| button.name() == word)
-        .ok_or_else(|| Refusal::new(format!("unknown button `{word}`")))
+    Button::from_name(word).ok_or_else(|| Refusal::new(format!("unknown button `{word}`")))
 }
 
 fn parse_timeline_ring(word: &str) -> Result<TimelineRing, Refusal> {

@@ -11,6 +11,7 @@ use crate::state::{BackupState, CpuState, DmaState, InterruptState, KeypadState,
 use crate::profile::Profile;
 use crate::trace::{CpuStep, StepKind, TimelineCapacity, TimelineEntry};
 use crate::hardware::{Hardware, HardwareState};
+use crate::movie::InputLog;
 use crate::save::StateError;
 use crate::hardware::cartridge::{Cartridge, RtcSettings};
 use crate::hardware::ppu::Frame;
@@ -46,6 +47,10 @@ pub struct Gba {
     breakpoints: BTreeSet<u32>,
     /// Whether the last `step` took an interrupt, for `run_until`'s `irq` condition.
     took_interrupt: bool,
+    /// A movie's input log to replay: its changes are applied as the run reaches their cycles.
+    input: InputLog,
+    /// The next change in `input` to apply.
+    input_cursor: usize,
 }
 
 /// The mutable portions of GBA. This is the unit a save state is built from.
@@ -80,7 +85,7 @@ impl Gba {
         hardware.insert(cartridge);
         let mut cpu = CPU::default();
         cpu.reset(&mut hardware);
-        Gba { cpu, hardware, breakpoints: BTreeSet::new(), took_interrupt: false }
+        Gba { cpu, hardware, breakpoints: BTreeSet::new(), took_interrupt: false, input: InputLog::new(), input_cursor: 0 }
     }
 
     /// `new`, with the hardware's timers and PPU filling the scheduler as `timing` says: for
@@ -96,7 +101,7 @@ impl Gba {
         let mut cpu = CPU::default();
         hardware.skip_bios();
         cpu.skip_bios(&mut hardware);
-        Gba { cpu, hardware, breakpoints: BTreeSet::new(), took_interrupt: false }
+        Gba { cpu, hardware, breakpoints: BTreeSet::new(), took_interrupt: false, input: InputLog::new(), input_cursor: 0 }
     }
 
     /// Run until something stops it: the end of a frame, a breakpoint, a watchpoint, or
@@ -113,6 +118,7 @@ impl Gba {
     /// `until`. Checked after each step, in the core's loop, so a condition costs no round trip
     /// per step. A real stop reason (breakpoint, watchpoint, frame) is checked first and wins.
     pub fn run_until(&mut self, max_steps: u64, mut stop: impl FnMut(&Gba) -> bool) -> Stop {
+        self.apply_due_input();
         for steps in 0..max_steps {
             if self.hardware.stopped() {
                 return Stop::Stopped;
@@ -129,6 +135,7 @@ impl Gba {
                 }
             }
             let by = self.step();
+            self.apply_due_input();
             if let Some((access, value)) = self.hardware.take_watch_hit() {
                 let by = by.expect("an idle step makes no accesses");
                 return Stop::Watchpoint(WatchHit { by, access, value });
@@ -295,6 +302,31 @@ impl Gba {
     /// watches requests the keypad interrupt, seen by the next step.
     pub fn set_keys(&mut self, keys: Keys) {
         self.hardware.set_keys(keys);
+    }
+
+    /// Attach a movie's input log to replay: its changes are applied as the run reaches their
+    /// cycles, through `run`, `run_frame`, `run_until` and `step`.
+    pub fn attach_input(&mut self, log: InputLog) {
+        self.input = log;
+        self.input_cursor = 0;
+        self.apply_due_input();
+    }
+
+    /// Stop replaying the attached input log.
+    pub fn detach_input(&mut self) {
+        self.input = InputLog::new();
+        self.input_cursor = 0;
+    }
+
+    /// Apply every attached change whose cycle the run has reached.
+    fn apply_due_input(&mut self) {
+        while let Some(change) = self.input.changes().get(self.input_cursor).copied() {
+            if change.cycle > self.hardware.now() {
+                break;
+            }
+            self.input_cursor += 1;
+            self.set_keys(change.buttons);
+        }
     }
 
     /// Whether the CPU is halted (`HALTCNT`), waiting for an enabled interrupt.
