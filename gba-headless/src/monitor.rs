@@ -69,6 +69,10 @@ pub enum Monitor {
     Save {
         name: String,
     },
+    /// `movie`.
+    Movie {
+        name: String,
+    },
 }
 
 /// A device whose snapshot `device` prints.
@@ -692,6 +696,25 @@ name: no `/`, no `..`.";
     }
 }
 
+mod movie {
+    use super::*;
+    pub const SUMMARY: &str = "replay a recorded input movie";
+    pub const HELP: &str = "\
+movie <name>
+
+Replay the input movie in <out>/<name>.movie: run the machine to each recorded change's cycle,
+apply its buttons, and carry on, stopping at the first checkpoint that mismatches. The name is a
+bare file name: no `/`, no `..`. Ends with a stop line.";
+    pub const EXAMPLE: &str = "movie run";
+    pub fn parse(args: &mut Args) -> Result<Monitor, Refusal> {
+        let name = args
+            .next_word()
+            .ok_or_else(|| Refusal::new("movie needs a name"))?
+            .to_string();
+        Ok(Monitor::Movie { name })
+    }
+}
+
 // ---------------------------------------------------------------------------------------------
 // The command table
 // ---------------------------------------------------------------------------------------------
@@ -796,6 +819,13 @@ pub static COMMANDS: &[Spec] = &[
         help: save::HELP,
         example: save::EXAMPLE,
         parse: save::parse,
+    },
+    Spec {
+        name: "movie",
+        summary: movie::SUMMARY,
+        help: movie::HELP,
+        example: movie::EXAMPLE,
+        parse: movie::parse,
     },
 ];
 
