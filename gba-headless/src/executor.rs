@@ -43,6 +43,21 @@ pub fn execute(session: &mut Session, command: Monitor) -> Result<Output, Refusa
             Some(lines) => Ok(looked(lines)),
             None => Err(Refusal::new(format!("background {bg} isn't a text background in this mode"))),
         },
+        Monitor::TimelineOn { capacity } => {
+            session.gba.enable_timeline(capacity);
+            Ok(Output {
+                lines: Vec::new(),
+                stop: None,
+            })
+        }
+        Monitor::TimelineOff => {
+            session.gba.disable_timeline();
+            Ok(Output {
+                lines: Vec::new(),
+                stop: None,
+            })
+        }
+        Monitor::TimelineTail { count, rings } => Ok(looked(look::timeline_tail(&session.gba, count, &rings))),
         Monitor::StateSave { slot } => {
             session.slots.insert(slot, session.gba.machine());
             Ok(Output {
@@ -350,6 +365,20 @@ mod tests {
         assert!(output.lines[0].starts_with('A'), "{:?}", output.lines[0]);
         session.gba.poke16(0x0400_0000, 2); // mode 2: no text backgrounds
         assert!(execute(&mut session, parse("text 0").unwrap()).is_err());
+    }
+
+    #[test]
+    fn timeline_records_filters_and_clears() {
+        let mut session = session(&[B_SELF]);
+        assert!(execute(&mut session, parse("timeline").unwrap()).unwrap().lines.is_empty(), "off: nothing");
+        execute(&mut session, parse("timeline on").unwrap()).unwrap();
+        run(&mut session, "frame 1");
+        let steps = execute(&mut session, parse("timeline 5 steps").unwrap()).unwrap();
+        assert!(!steps.lines.is_empty(), "CPU steps were recorded");
+        assert!(steps.lines.iter().all(|line| line.contains("cpu")), "{:?}", steps.lines);
+        assert!(execute(&mut session, parse("timeline 5 backup").unwrap()).unwrap().lines.is_empty());
+        execute(&mut session, parse("timeline off").unwrap()).unwrap();
+        assert!(execute(&mut session, parse("timeline").unwrap()).unwrap().lines.is_empty());
     }
 
     #[test]

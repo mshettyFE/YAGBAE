@@ -6,6 +6,7 @@
 use std::fmt::Display;
 
 use gba_core::state::{TimerState, TIMERS};
+use gba_core::trace::TimelineRing;
 use gba_core::Gba;
 
 use crate::monitor::{Device, InstructionSet};
@@ -55,6 +56,17 @@ fn glyph(tile: u16, offset: u8) -> char {
     } else {
         '.'
     }
+}
+
+/// `timeline` with neither `on` nor `off`: the last `count` entries, oldest first, optionally
+/// only these rings. Empty when nothing was recorded (tracing off, or nothing yet happened).
+pub fn timeline_tail(gba: &Gba, count: usize, rings: &[TimelineRing]) -> Vec<String> {
+    let entries = gba.timeline();
+    let kept: Vec<_> = entries
+        .iter()
+        .filter(|entry| rings.is_empty() || rings.contains(&entry.kind.ring()))
+        .collect();
+    kept[kept.len().saturating_sub(count)..].iter().map(|entry| entry.to_string()).collect()
 }
 
 /// A snapshot's `Display`, split into the lines the monitor's `Output` wants.
@@ -117,6 +129,18 @@ mod tests {
         // Mode 2 has no text backgrounds.
         gba.poke16(0x0400_0000, 2);
         assert_eq!(text(&gba, 0, 32), None);
+    }
+
+    #[test]
+    fn timeline_tail_filters_and_takes_the_last() {
+        let mut gba = gba();
+        assert!(timeline_tail(&gba, 1000, &[]).is_empty(), "off: nothing");
+        gba.enable_timeline(gba_core::trace::TimelineCapacity::default());
+        let _ = gba.run(10);
+        assert_eq!(timeline_tail(&gba, 3, &[]).len(), 3, "the last three");
+        let steps = timeline_tail(&gba, 1000, &[TimelineRing::Steps]);
+        assert!(!steps.is_empty() && steps.iter().all(|line| line.contains("cpu")));
+        assert!(timeline_tail(&gba, 1000, &[TimelineRing::Backup]).is_empty(), "no backup access");
     }
 
     #[test]
