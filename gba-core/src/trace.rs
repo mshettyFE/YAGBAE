@@ -472,11 +472,7 @@ impl fmt::Display for TimelineEntry {
                 };
                 write!(f, "{:>12}  dma{channel} {unit} {source:#010x} -> {destination:#010x}", self.time)
             }
-            TimelineKind::Input(held) => {
-                let names: Vec<String> = held.iter().map(|key| format!("{key:?}")).collect();
-                let held = if names.is_empty() { "nothing".to_string() } else { names.join(" ") };
-                write!(f, "{:>12}  input held {held}", self.time)
-            }
+            TimelineKind::Input(held) => write!(f, "{:>12}  input held {held}", self.time),
             TimelineKind::Backup(command) => write!(f, "{:>12}  backup {command}", self.time),
         }
     }

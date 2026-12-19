@@ -151,13 +151,13 @@ fn dma_steps_print_channel_size_and_addresses() {
     assert_eq!(half, "          64  dma3 half 0x03000000 -> 0x06000000");
 }
 
-/// Input changes print the keys held from then on, in bit order, or "nothing".
+/// Input changes print the keys held from then on, in bit order, or `-`.
 #[test]
 fn input_changes_print_the_keys_held() {
     use crate::state::Button;
     let entry = |held: Keys| TimelineEntry { seq: 0, time: 64, kind: TimelineKind::Input(held) }.to_string();
-    assert_eq!(entry([Button::Start, Button::A].into_iter().collect()), "          64  input held A Start");
-    assert_eq!(entry(Keys::default()), "          64  input held nothing");
+    assert_eq!(entry([Button::Start, Button::A].into_iter().collect()), "          64  input held A+Start");
+    assert_eq!(entry(Keys::default()), "          64  input held -");
 }
 
 /// Each backup entry's line: what happened to the save, in words.

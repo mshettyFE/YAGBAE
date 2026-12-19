@@ -70,6 +70,50 @@ impl Member for Button {
 /// says is held down (`Gba::set_keys`), and what `KEYCNT` watches.
 pub type Keys = BitSet<Button>;
 
+/// Why a button-set word couldn't be read.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum KeysError {
+    /// The word names no button.
+    UnknownButton(String),
+}
+
+impl std::fmt::Display for KeysError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            KeysError::UnknownButton(name) => write!(f, "unknown button `{name}`"),
+        }
+    }
+}
+
+impl std::error::Error for KeysError {}
+
+/// `A+B` for the buttons held, or `-` for none: the canonical text form (the timeline's
+/// `input held A+B`, a movie's `+280896 A+B`).
+impl std::fmt::Display for BitSet<Button> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        if self.is_empty() {
+            return f.write_str("-");
+        }
+        let names: Vec<&str> = self.iter().map(Button::name).collect();
+        f.write_str(&names.join("+"))
+    }
+}
+
+impl std::str::FromStr for BitSet<Button> {
+    type Err = KeysError;
+
+    fn from_str(word: &str) -> Result<Self, KeysError> {
+        if word == "-" {
+            return Ok(BitSet::default());
+        }
+        let mut keys = BitSet::default();
+        for name in word.split('+') {
+            keys.insert(Button::from_name(name).ok_or_else(|| KeysError::UnknownButton(name.to_string()))?);
+        }
+        Ok(keys)
+    }
+}
+
 /// The bits that are keys, 0–9, in either register.
 const KEYS: Field<u16> = Field::new(0, Button::ALL.len() as u32);
 

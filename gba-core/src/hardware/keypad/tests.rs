@@ -183,3 +183,15 @@ fn button_names_are_distinct() {
     let names: Vec<&str> = Button::ALL.iter().map(|button| button.name()).collect();
     assert_eq!(names, ["A", "B", "Select", "Start", "Right", "Left", "Up", "Down", "R", "L"]);
 }
+
+/// The canonical text form: `A+B` in bit order, `-` for none; parsing is its inverse, and an
+/// unknown name is refused.
+#[test]
+fn keys_text_round_trips() {
+    let held: Keys = [Button::Start, Button::A].into_iter().collect();
+    assert_eq!(held.to_string(), "A+Start", "bit order, `+`-joined");
+    assert_eq!(Keys::default().to_string(), "-");
+    assert_eq!("A+Start".parse::<Keys>().unwrap(), held);
+    assert_eq!("-".parse::<Keys>().unwrap(), Keys::default());
+    assert_eq!("A+Zap".parse::<Keys>(), Err(KeysError::UnknownButton("Zap".to_string())));
+}

@@ -12,7 +12,7 @@
 use std::fmt;
 use std::str::FromStr;
 
-use crate::state::{Button, Keys};
+use crate::state::{Keys, KeysError};
 
 /// One input change: the buttons held from `cycle` on.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -49,26 +49,6 @@ impl InputLog {
     }
 }
 
-/// `A`, `A+B`, or `-` for none.
-fn buttons(keys: Keys) -> String {
-    if keys.is_empty() {
-        return "-".to_string();
-    }
-    keys.iter().map(Button::name).collect::<Vec<_>>().join("+")
-}
-
-/// The held set a `A+B`/`-` word names.
-fn parse_buttons(word: &str) -> Result<Keys, InputLogError> {
-    if word == "-" {
-        return Ok(Keys::default());
-    }
-    let mut keys = Keys::default();
-    for part in word.split('+') {
-        keys.insert(Button::from_name(part).ok_or_else(|| InputLogError(format!("unknown button `{part}`")))?);
-    }
-    Ok(keys)
-}
-
 /// The movie's body: one `[+]<cycles> <buttons>` line per change, oldest first. The first line
 /// is an absolute cycle; the rest are gaps, so the file stays small. A header (before `---`)
 /// and `check` lines (checkpoints, the runner's) are ignored by [`InputLog::from_str`] and belong
@@ -82,24 +62,48 @@ impl fmt::Display for InputLog {
                 None => change.cycle.to_string(),
                 Some(previous) => format!("+{}", change.cycle - previous),
             };
-            lines.push(format!("{stamp} {}", buttons(change.buttons)));
+            lines.push(format!("{stamp} {}", change.buttons));
             previous = Some(change.cycle);
         }
         f.write_str(&lines.join("\n"))
     }
 }
 
-/// Why a movie couldn't be read.
+/// Why a movie's input log couldn't be read.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct InputLogError(String);
+pub enum InputLogError {
+    /// A body line isn't `[+]<cycles> <buttons>`.
+    Line(String),
+    /// A cycles stamp isn't a number.
+    Cycles(String),
+    /// A `+gap` line has no earlier change to measure from.
+    NoPreviousChange,
+    /// A cycle count overflowed.
+    Overflow,
+    /// The held-buttons word isn't `A+B` or `-`.
+    Buttons(KeysError),
+}
 
 impl fmt::Display for InputLogError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str(&self.0)
+        match self {
+            InputLogError::Line(line) => write!(f, "`{line}`: expected `<cycles> <buttons>`"),
+            InputLogError::Cycles(text) => write!(f, "`{text}` is not a cycle count"),
+            InputLogError::NoPreviousChange => f.write_str("a `+gap` with no change before it"),
+            InputLogError::Overflow => f.write_str("a cycle count overflowed"),
+            InputLogError::Buttons(error) => write!(f, "{error}"),
+        }
     }
 }
 
-impl std::error::Error for InputLogError {}
+impl std::error::Error for InputLogError {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        match self {
+            InputLogError::Buttons(error) => Some(error),
+            _ => None,
+        }
+    }
+}
 
 impl FromStr for InputLog {
     type Err = InputLogError;
@@ -117,15 +121,16 @@ impl FromStr for InputLog {
             }
             let (stamp, held) = line
                 .split_once(char::is_whitespace)
-                .ok_or_else(|| InputLogError(format!("`{line}`: expected `<cycles> <buttons>`")))?;
+                .ok_or_else(|| InputLogError::Line(line.to_string()))?;
             let cycle = match stamp.strip_prefix('+') {
                 Some(gap) => {
-                    let base = previous.ok_or_else(|| InputLogError(format!("`{line}`: a gap before any change")))?;
-                    base.checked_add(parse_cycles(gap)?).ok_or_else(|| InputLogError(format!("`{line}`: cycle overflows")))?
+                    let base = previous.ok_or(InputLogError::NoPreviousChange)?;
+                    base.checked_add(parse_cycles(gap)?).ok_or(InputLogError::Overflow)?
                 }
                 None => parse_cycles(stamp)?,
             };
-            changes.push(InputChange { cycle, buttons: parse_buttons(held.trim())? });
+            let buttons = held.trim().parse::<Keys>().map_err(InputLogError::Buttons)?;
+            changes.push(InputChange { cycle, buttons });
             previous = Some(cycle);
         }
         Ok(InputLog { changes })
@@ -133,12 +138,13 @@ impl FromStr for InputLog {
 }
 
 fn parse_cycles(text: &str) -> Result<u64, InputLogError> {
-    text.parse().map_err(|_| InputLogError(format!("`{text}` is not a cycle count")))
+    text.parse().map_err(|_| InputLogError::Cycles(text.to_string()))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::state::Button;
 
     const ROM: &[u8] = include_bytes!(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/roms/thumb.gba"));
 

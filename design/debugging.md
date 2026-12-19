@@ -334,7 +334,7 @@ held from then on). Recorded by `Hardware::set_keys` **only when the keys change
 sets them every frame, and repeats would fill the ring and bury the presses. A few per second
 at most, so 1024 entries by default is minutes of play. They mark when each press arrived
 relative to the program's `KEYINPUT` reads and the keypad IRQ, which is what replay debugging
-needs. Text form: `          64  input held A Start` (or `nothing`).
+needs. Text form: `          64  input held A+Start` (or `-`).
 
 ### Backup entries
 
