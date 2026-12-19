@@ -207,3 +207,15 @@ fn ring_names_are_distinct() {
     let names: Vec<&str> = TimelineRing::ALL.iter().map(|ring| ring.name()).collect();
     assert_eq!(names, ["events", "io", "steps", "dma", "input", "backup"]);
 }
+
+/// The capacity is per ring: `all` sets every ring; `set` changes one; `default` is the core's.
+#[test]
+fn capacity_is_per_ring() {
+    let mut capacity = TimelineCapacity::all(7);
+    for ring in TimelineRing::ALL {
+        assert_eq!(capacity.get(ring), 7);
+    }
+    capacity.set(TimelineRing::Backup, 9);
+    assert_eq!((capacity.get(TimelineRing::Backup), capacity.get(TimelineRing::Events)), (9, 7));
+    assert_eq!(TimelineCapacity::default().get(TimelineRing::Backup), 262_144);
+}

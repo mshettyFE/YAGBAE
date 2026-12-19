@@ -21,19 +21,31 @@ pub const MAX_CATCH_UP: u64 = 4;
 /// Where the game code is in the header.
 const GAME_CODE_OFFSET: usize = 0xAC;
 
-/// A BGR555 colour (red in bits 0–4, green 5–9, blue 10–14) as 8-bit RGB: each 5-bit channel
-/// widened by repeating its top bits, so 0 stays 0 and 31 becomes 255.
+/// A BGR555 colour as egui's `Color32` (`Frame::rgb8`).
 pub fn color(bgr555: u16) -> Color32 {
-    let channel = |shift: u32| {
-        let c = (bgr555 >> shift & 0x1F) as u8;
-        c << 3 | c >> 2
-    };
-    Color32::from_rgb(channel(0), channel(5), channel(10))
+    let [r, g, b] = Frame::rgb8(bgr555);
+    Color32::from_rgb(r, g, b)
 }
 
 /// The frame as an image.
 pub fn image(frame: &Frame) -> ColorImage {
     ColorImage::new([SCREEN_WIDTH, SCREEN_HEIGHT], frame.pixels().iter().map(|&pixel| color(pixel)).collect())
+}
+
+/// The frame as an 8-bit RGB PNG (the runner's `shot` encodes the same way): BGR555 widened to
+/// 8 bits a channel (`c << 3 | c >> 2`).
+pub fn png(frame: &Frame) -> Result<Vec<u8>, png::EncodingError> {
+    let mut bytes = Vec::new();
+    {
+        let mut encoder = png::Encoder::new(&mut bytes, SCREEN_WIDTH as u32, SCREEN_HEIGHT as u32);
+        encoder.set_color(png::ColorType::Rgb);
+        encoder.set_depth(png::BitDepth::Eight);
+        let mut writer = encoder.write_header()?;
+        let pixels: Vec<u8> = frame.pixels().iter().flat_map(|&pixel| Frame::rgb8(pixel)).collect();
+        writer.write_image_data(&pixels)?;
+        writer.finish()?;
+    }
+    Ok(bytes)
 }
 
 /// The GBA buttons held, from which host keys are down. Unless allowed, Left+Right and Up+Down
@@ -120,6 +132,13 @@ pub fn state_path(rom: &Path, directory: Option<&Path>) -> PathBuf {
     directory.join(name).with_extension("state")
 }
 
+/// Where a screenshot goes: `<rom name>.png`, beside the save.
+pub fn screenshot_path(rom: &Path, directory: Option<&Path>) -> PathBuf {
+    let name = rom.file_stem().map(|stem| stem.to_os_string()).unwrap_or_else(|| "game".into());
+    let directory = directory.or_else(|| rom.parent()).unwrap_or(Path::new(""));
+    directory.join(name).with_extension("png")
+}
+
 /// A replay being recorded: the start state (captured when recording is turned on) and the input
 /// log from that cycle on. `start` is what a "turn on replay" action calls; `file` and `state`
 /// are the pair an export writes (`<name>.replay` and `<name>.state`).
@@ -162,7 +181,7 @@ impl Recording {
 }
 
 /// The system clock as a GBA date and time, clamped to the chip's 2000–2099. UTC: local time
-/// would need a time crate (`design/frontend.md`, step 2). `web-time`'s `SystemTime`, not
+/// would need a time crate. `web-time`'s `SystemTime`, not
 /// `std`'s: the latter panics on `wasm32-unknown-unknown` (the same reason `main`/`app` use
 /// `web_time::Instant`).
 pub fn now() -> DateTime {

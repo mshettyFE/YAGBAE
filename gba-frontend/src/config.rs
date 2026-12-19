@@ -2,6 +2,7 @@
 //! produces as it runs (save files, the RTC's settings) lives beside the ROM, not here.
 
 
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
@@ -10,7 +11,7 @@ use toml::{Table, Value};
 use eframe::egui;
 use gba_core::state::Button;
 
-use crate::keys::{ButtonKeys, Hotkeys, KeyTaken, KeyUse};
+use crate::keys::{Action, ButtonKeys, Chord, Hotkeys, KeyTaken, KeyUse};
 
 /// The largest integer scale accepted.
 const MAX_SCALE: u32 = 16;
@@ -46,11 +47,13 @@ pub struct Video {
     /// Integer scaling of the 240 × 160 picture; 0: the largest that fits the window.
     pub scale: u32,
     pub pacing: Pacing,
+    /// Frames per paced frame while fast-forwarding (4 is about 4×).
+    pub fast_forward: u32,
 }
 
 impl Default for Video {
     fn default() -> Video {
-        Video { scale: 0, pacing: Pacing::Timer }
+        Video { scale: 0, pacing: Pacing::Timer, fast_forward: 4 }
     }
 }
 
@@ -75,42 +78,69 @@ pub struct Input {
 }
 
 impl Input {
-    /// Whether the bindings are consistent: no key drives two buttons, and none is both a
-    /// button's and a hotkey's (pressing it would do both). In the application, `rebind_button`
-    /// refuses a taken key; this catches a file that has one.
+    /// Whether the bindings are consistent: no key drives two buttons; no two actions share a
+    /// chord; and no *bare* action chord uses a button's key (a modified one is fine: button
+    /// input is suppressed while its modifiers are held). In the application the rebind methods
+    /// refuse a taken binding; this catches a file that has one.
     pub fn check(&self) -> Result<(), String> {
         let buttons = self.buttons.bindings();
-        for (at, &(key, button)) in buttons.iter().enumerate() {
-            if let Some(&(_, earlier)) = buttons[..at].iter().find(|&&(bound, _)| bound == key) {
+        let mut by_key = HashMap::new();
+        for &(key, button) in &buttons {
+            if let Some(&earlier) = by_key.get(&key) {
                 return Err(format!("input.buttons: {key:?} is both {earlier:?}'s and {button:?}'s"));
             }
+            by_key.insert(key, button);
         }
-        for (key, hotkey) in self.hotkeys.bindings() {
-            if let Some(&(_, button)) = buttons.iter().find(|&&(bound, _)| bound == key) {
-                return Err(format!("input.hotkeys.{hotkey}: {key:?} is already {button:?}'s"));
+        let hotkeys = self.hotkeys.bindings();
+        let mut by_chord: HashMap<Chord, Action> = HashMap::new();
+        for &(chord, action) in &hotkeys {
+            if let Some(&earlier) = by_chord.get(&chord) {
+                return Err(format!("input.hotkeys.{}: {chord} is already {}'s", action.name(), earlier.name()));
+            }
+            by_chord.insert(chord, action);
+        }
+        for &(chord, action) in &hotkeys {
+            if chord.has_modifiers() {
+                continue;
+            }
+            if let Some(&(_, button)) = buttons.iter().find(|&(key, _)| *key == chord.key) {
+                return Err(format!("input.hotkeys.{}: {chord} is already {button:?}'s key", action.name()));
             }
         }
         Ok(())
     }
 
-    /// Bind `button` to `key`, unless the key has another use (another button, or a hotkey):
-    /// then `Err` saying which, and nothing changes. `button`'s own key is fine (no change).
+    /// Bind `button` to `key`, unless the key has another use (another button, or a bare action
+    /// chord): then `Err` saying which, and nothing changes. `button`'s own key is fine.
     #[cfg_attr(not(test), expect(dead_code, reason = "no rebinding screen yet"))]
     pub fn rebind_button(&mut self, button: Button, key: egui::Key) -> Result<(), KeyTaken> {
-        match self.use_of(key) {
-            Some(by) if by != KeyUse::Button(button) => Err(KeyTaken { key, by }),
-            _ => {
-                self.buttons.set(button, key);
-                Ok(())
-            }
+        let chord = Chord::key(key);
+        if let Some((_, other)) = self.buttons.bindings().into_iter().find(|&(bound, other)| bound == key && other != button) {
+            return Err(KeyTaken { chord, by: KeyUse::Button(other) });
         }
+        if let Some((_, action)) = self.hotkeys.bindings().into_iter().find(|&(bound, _)| bound == chord) {
+            return Err(KeyTaken { chord, by: KeyUse::Action(action) });
+        }
+        self.buttons.set(button, key);
+        Ok(())
     }
 
-    /// What `key` is bound to, if anything.
-    fn use_of(&self, key: egui::Key) -> Option<KeyUse> {
-        let button = self.buttons.bindings().into_iter().find(|&(bound, _)| bound == key).map(|(_, button)| KeyUse::Button(button));
-        let hotkey = || self.hotkeys.bindings().into_iter().find(|&(bound, _)| bound == key).map(|(_, hotkey)| KeyUse::Hotkey(hotkey));
-        button.or_else(hotkey)
+    /// Bind `action` to `chord` (or unbind it with `None`), unless the chord has another use:
+    /// another action, or a button's key when the chord is bare. Then `Err`, nothing changes.
+    #[cfg_attr(not(test), expect(dead_code, reason = "no rebinding screen yet"))]
+    pub fn rebind_action(&mut self, action: Action, chord: Option<Chord>) -> Result<(), KeyTaken> {
+        if let Some(chord) = chord {
+            if let Some((_, other)) = self.hotkeys.bindings().into_iter().find(|&(bound, other)| bound == chord && other != action) {
+                return Err(KeyTaken { chord, by: KeyUse::Action(other) });
+            }
+            if !(chord.ctrl || chord.shift || chord.alt) {
+                if let Some((_, button)) = self.buttons.bindings().into_iter().find(|&(bound, _)| bound == chord.key) {
+                    return Err(KeyTaken { chord, by: KeyUse::Button(button) });
+                }
+            }
+        }
+        self.hotkeys.set(action, chord);
+        Ok(())
     }
 }
 

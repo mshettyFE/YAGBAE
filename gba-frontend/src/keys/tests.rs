@@ -23,10 +23,55 @@ fn setting_a_key() {
     assert_eq!(key_of(&keys, Button::B), egui::Key::X);
 }
 
-/// A refusal's message names the key's use, for the application to show.
+/// A chord reads and writes as the file writes it: `Ctrl+Shift+R`, `Shift+Tab`, `F12`.
+#[test]
+fn chords_round_trip() {
+    let cases = [
+        ("Tab", Chord::key(egui::Key::Tab)),
+        ("Shift+Tab", Chord::shift(egui::Key::Tab)),
+        ("F12", Chord::key(egui::Key::F12)),
+        ("Ctrl+Shift+R", Chord { ctrl: true, shift: true, alt: false, key: egui::Key::R }),
+        ("Alt+P", Chord { ctrl: false, shift: false, alt: true, key: egui::Key::P }),
+    ];
+    for (text, chord) in cases {
+        assert_eq!(text.parse::<Chord>(), Ok(chord), "reading {text}");
+        assert_eq!(chord.to_string(), text, "writing {chord}");
+    }
+    for bad in ["Kay", "Ctrl+", "Meta+Q", "Ctrl+Shift+"] {
+        assert!(bad.parse::<Chord>().is_err(), "{bad} should be refused");
+    }
+}
+
+/// The default chords don't clash with the default buttons or each other.
+#[test]
+fn the_default_hotkeys_are_distinct() {
+    let hotkeys = Hotkeys::default();
+    let mut chords: Vec<Chord> = hotkeys.bindings().into_iter().map(|(chord, _)| chord).collect();
+    chords.sort_by_key(|chord| chord.to_string());
+    chords.dedup();
+    assert_eq!(chords.len(), Action::all().count(), "no two actions share a chord");
+    assert_eq!(Hotkeys::default().bindings().len(), Action::all().count(), "all bound by default");
+}
+
+/// Every action's name is unique, and reads back to its action (`from_name`): two rows can't
+/// share a name, and a name can't point at the wrong action.
+#[test]
+fn every_action_has_one_unique_name() {
+    let mut names: Vec<&str> = ACTION_INFO.iter().map(|info| info.name).collect();
+    let rows = names.len();
+    names.sort_unstable();
+    names.dedup();
+    assert_eq!(names.len(), rows, "no two actions share a name");
+    for info in ACTION_INFO {
+        assert_eq!(Action::from_name(info.name), Some(info.action), "`{}` reads back to its action", info.name);
+        assert_eq!(info.action.name(), info.name, "`{}` names itself", info.name);
+    }
+}
+
+/// A refusal's message names the binding's use, for the application to show.
 #[test]
 fn a_refusal_says_what_has_the_key() {
-    let button = KeyTaken { key: egui::Key::Z, by: KeyUse::Button(Button::B) };
-    let hotkey = KeyTaken { key: egui::Key::Tab, by: KeyUse::Hotkey("fast_forward") };
-    assert_eq!((button.to_string(), hotkey.to_string()), ("Z is already B's key".into(), "Tab is already the fast_forward hotkey".into()));
+    let button = KeyTaken { chord: Chord::key(egui::Key::Z), by: KeyUse::Button(Button::B) };
+    let action = KeyTaken { chord: Chord::key(egui::Key::Tab), by: KeyUse::Action(Action::FastForward) };
+    assert_eq!((button.to_string(), action.to_string()), ("Z is already B's key".into(), "Tab is already the fast_forward action".into()));
 }

@@ -1,5 +1,5 @@
 use super::*;
-use crate::keys::{KeyTaken, KeyUse};
+use crate::keys::{Action, Chord, KeyTaken, KeyUse};
 
 /// The defaults round-trip: as a table, and as the file `--write-config` writes.
 #[test]
@@ -18,12 +18,15 @@ fn the_default_file() {
         "[video]",
         "scale = 0",
         "pacing = \"timer\"",
+        "fast_forward = 4",
         "[input]",
         "allow_opposite_directions = false",
         "[input.buttons]",
         "a = \"X\"",
         "up = \"ArrowUp\"",
         "[input.hotkeys]",
+        "fast_forward = \"Tab\"",
+        "pause = \"P\"",
         "write_after_ms = 1000",
     ] {
         assert!(file.contains(line), "{line:?} missing from:\n{file}");
@@ -40,7 +43,7 @@ fn an_empty_file_is_the_defaults() {
 #[test]
 fn a_file_overrides_only_what_it_names() {
     let config = Config::parse("[video]\nscale = 4\n\n[input.buttons]\na = \"K\"").unwrap();
-    assert_eq!(config.video, Video { scale: 4, pacing: Pacing::Timer });
+    assert_eq!(config.video, Video { scale: 4, pacing: Pacing::Timer, fast_forward: Video::default().fast_forward });
     assert_eq!((config.input.buttons.a, config.input.buttons.b), (egui::Key::K, egui::Key::Z));
     assert_eq!(config.system, System::default());
 }
@@ -68,7 +71,7 @@ fn every_setting() {
     "#;
     let config = Config::parse(text).unwrap();
     assert_eq!(config.system, System { bios: Some("~/gba/bios.bin".into()), skip_boot: false });
-    assert_eq!(config.video, Video { scale: 4, pacing: Pacing::Vsync });
+    assert_eq!(config.video, Video { scale: 4, pacing: Pacing::Vsync, fast_forward: Video::default().fast_forward });
     assert!(config.input.allow_opposite_directions);
     assert_eq!(config.input.buttons.start, egui::Key::Space);
     assert_eq!(config.saves, Saves { directory: Some("/saves".into()), write_after_ms: 250 });
@@ -104,6 +107,14 @@ fn merging() {
     assert_eq!(base.get("t"), Some(&Value::Integer(5)));
 }
 
+/// A hotkey override reads as a chord, and only what it names changes.
+#[test]
+fn a_hotkey_override() {
+    let config = Config::parse("[input.hotkeys]\nfast_forward = \"Ctrl+F\"").unwrap();
+    assert_eq!(config.input.hotkeys.get(Action::FastForward), Some(Chord { ctrl: true, shift: false, alt: false, key: egui::Key::F }));
+    assert_eq!(config.input.hotkeys.get(Action::Pause), Hotkeys::default().get(Action::Pause), "the rest unchanged");
+}
+
 /// Mistakes are errors that say what's wrong: the key, or for syntax, the line.
 /// The default bindings pass the consistency check, and so do bindings after a rebind.
 #[test]
@@ -122,7 +133,9 @@ fn mistakes() {
         ("[input.keyboard]\na = \"X\"", "keyboard"), // the buttons are [input.buttons]
         ("[input.buttons]\nb = \"X\"", "input.buttons: X is both A's and B's"),
         ("[input.buttons]\na = \"Kay\"", "unknown variant `Kay`"),
-        ("[input.hotkeys]\nfast_forward = \"Tab\"", "fast_forward"), // not built yet
+        ("[input.hotkeys]\nslow_motion = \"Shift+S\"", "slow_motion"), // not built yet
+        ("[input.hotkeys]\npause = \"Tab\"", "input.hotkeys.pause"), // Tab is fast_forward's
+        ("[input.hotkeys]\npause = \"S\"", "input.hotkeys.pause"), // S is button R's
         ("[video]\npacing = \"fast\"", "fast"),
         ("[video]\nscale = 17", "video.scale is 17"),
         ("[games.BPEE]\nbackup_type = \"sram\"", "games"), // per-game overrides are in games.toml
@@ -161,8 +174,39 @@ mod rebinding {
     #[test]
     fn to_a_taken_key_is_refused() {
         let mut input = Input::default();
-        assert_eq!(input.rebind_button(Button::A, egui::Key::Z), Err(KeyTaken { key: egui::Key::Z, by: KeyUse::Button(Button::B) }));
+        assert_eq!(input.rebind_button(Button::A, egui::Key::Z), Err(KeyTaken { chord: Chord::key(egui::Key::Z), by: KeyUse::Button(Button::B) }));
         assert_eq!(input, Input::default());
+    }
+
+    #[test]
+    fn an_action_to_a_free_chord() {
+        let mut input = Input::default();
+        let ctrl_p = Chord { ctrl: true, shift: false, alt: false, key: egui::Key::P };
+        assert_eq!(input.rebind_action(Action::Pause, Some(ctrl_p)), Ok(()));
+        assert_eq!((input.hotkeys.get(Action::Pause), input.check()), (Some(ctrl_p), Ok(())));
+    }
+
+    /// Onto another action's chord, or a bare button key: refused, and nothing changes.
+    #[test]
+    fn an_action_to_a_taken_binding_is_refused() {
+        let mut input = Input::default();
+        let taken = Chord::key(egui::Key::Tab);
+        assert_eq!(input.rebind_action(Action::Pause, Some(taken)), Err(KeyTaken { chord: taken, by: KeyUse::Action(Action::FastForward) }));
+        let button = Chord::key(egui::Key::S); // button R's key
+        assert_eq!(input.rebind_action(Action::Pause, Some(button)), Err(KeyTaken { chord: button, by: KeyUse::Button(Button::R) }));
+        assert_eq!(input, Input::default());
+    }
+
+    /// A *modified* chord on a button's key is fine: the button is suppressed while it's held.
+    /// An action can be unbound with `None`.
+    #[test]
+    fn a_modified_chord_on_a_button_key_is_fine() {
+        let mut input = Input::default();
+        let shifted = Chord { ctrl: false, shift: true, alt: false, key: egui::Key::S };
+        assert_eq!(input.rebind_action(Action::Pause, Some(shifted)), Ok(()));
+        assert_eq!(input.rebind_action(Action::FastForward, None), Ok(()));
+        assert_eq!((input.hotkeys.get(Action::Pause), input.hotkeys.get(Action::FastForward)), (Some(shifted), None));
+        assert_eq!(input.check(), Ok(()));
     }
 
     #[test]

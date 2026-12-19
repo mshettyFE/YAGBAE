@@ -9,6 +9,7 @@ eframe = "0.35.0"
 # egui as eframe has it, with serde: config files name keys by egui::Key's variants.
 egui = { version = "0.35.0", features = ["serde"] }
 gba-core.workspace = true
+png = "0.18"
 serde = { version = "1.0.229", features = ["derive"] }
 toml = "1.2.3"
 web-time = "1.1.0"

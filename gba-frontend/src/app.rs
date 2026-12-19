@@ -11,22 +11,40 @@ use gba_core::state::{Button, Keys};
 use gba_core::{Gba, SCREEN_HEIGHT, SCREEN_WIDTH};
 
 use crate::config::Pacing;
+use crate::keys::{Action, ActionKind, Hotkeys};
 use crate::rtc;
-use crate::session::{Recording, SaveTimer, frames_due, image, keys_held};
+use crate::session::{Recording, SaveTimer, frames_due, image, keys_held, png};
 use crate::store::Store;
 
 /// The window's size when the config asks for "the largest that fits" (scale 0).
 pub const DEFAULT_WINDOW_SCALE: u32 = 3;
 const SCREEN: [f32; 2] = [SCREEN_WIDTH as f32, SCREEN_HEIGHT as f32];
-/// Starts or writes a replay. A fixed key stands in until the action/hotkey system
-///  names actions.
-const REPLAY_KEY: egui::Key = egui::Key::F7;
+
+/// The flags the toggle actions flip, and the pause.
+/// Hold flags are per-update, not kept here.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Controls {
+    pub paused: bool,
+    pub fast_forward_toggle: bool,
+}
+
+/// What this update's actions ask for, besides their own side effects.
+#[derive(Clone, Copy, Debug, Default)]
+struct Demands {
+    /// Run one frame (a frame advance while paused).
+    advance: bool,
+    /// Fast-forward's chord is held.
+    fast_forward_held: bool,
+}
 
 pub struct Emulator {
     pub gba: Gba,
     pub bindings: [(egui::Key, Button); 10],
+    pub hotkeys: Hotkeys,
     pub allow_opposite: bool,
     pub pacing: Pacing,
+    /// The fast-forward multiple (`video.fast_forward`).
+    pub fast_forward: u32,
     /// 0: the largest that fits.
     pub scale: u32,
     pub save_path: PathBuf,
@@ -35,6 +53,10 @@ pub struct Emulator {
     /// Where the save is written (files, natively).
     pub store: Box<dyn Store>,
     pub save_timer: SaveTimer,
+    /// Where a screenshot goes: `<rom name>.png`.
+    pub screenshot_path: PathBuf,
+    /// The toggled settings, and the hold flags for this update.
+    pub controls: Controls,
     /// The replay being recorded, if "turn on replay" was pressed (pressed again, the pair is
     /// written).
     pub recording: Option<Recording>,
@@ -81,53 +103,117 @@ impl Emulator {
         fit.floor().max(1.0)
     }
 
+    /// The current frame as a PNG beside the save (`screenshot`).
+    fn screenshot(&mut self) {
+        let bytes = match png(self.gba.frame()) {
+            Ok(bytes) => bytes,
+            Err(error) => {
+                eprintln!("screenshot: {error}");
+                return;
+            }
+        };
+        match self.store.save(&self.screenshot_path, &bytes) {
+            Ok(()) => println!("screenshot: {}", self.screenshot_path.display()),
+            Err(error) => eprintln!("{error}"),
+        }
+    }
+
     /// "Turn on replay": capture the start state and open the log at the current cycle. Pressed
     /// again, write the pair (`<rom>.replay` and `<rom>.state`).
     fn toggle_replay(&mut self, held: Keys) {
         match self.recording.take() {
             Some(mut recording) => {
-                recording.stop(self.gba.cycles());
+                let end = self.gba.cycles();
+                recording.stop(end);
                 if let Err(error) = self.store.save(&self.replay_path, recording.file().as_bytes()) {
                     eprintln!("{error}");
                 }
                 if let Err(error) = self.store.save(&self.state_path, recording.state()) {
                     eprintln!("{error}");
                 }
-                println!("replay: {} + {}", self.replay_path.display(), self.state_path.display());
+                println!("replay: wrote {} and {} (to cycle {end})", self.replay_path.display(), self.state_path.display());
             }
             None => {
+                let cycle = self.gba.cycles();
                 let state = self.gba.save_state();
-                self.recording = Some(Recording::start(self.rom_crc32, self.game_code.clone(), state, self.gba.cycles(), held));
-                println!("recording; {} again writes the replay", REPLAY_KEY.name());
+                let key = self.hotkeys.get(Action::ReplayRecord).map_or_else(|| "the replay action".to_string(), |chord| chord.to_string());
+                self.recording = Some(Recording::start(self.rom_crc32, self.game_code.clone(), state, cycle, held));
+                println!("replay: recording from cycle {cycle}; {key} again writes {}", self.replay_path.display());
             }
+        }
+    }
+
+    /// Fire the press/toggle actions whose chords were pressed, and report what they ask for.
+    /// Returns the held GBA buttons, where a button is suppressed when the key it is bound to is
+    /// the base of a *held* action chord: the chord does its action, and the game doesn't also
+    /// see the button.
+    fn dispatch(&mut self, ctx: &egui::Context) -> (Keys, Demands) {
+        let bound = self.hotkeys.bindings();
+        let (buttons, fired, fast_forward_held) = ctx.input(|input| {
+            let (mut suppressed, mut fired, mut fast_forward_held) = (Vec::new(), Vec::new(), false);
+            for &(chord, action) in &bound {
+                let held = chord.held(input);
+                if held {
+                    suppressed.push(chord.key);
+                }
+                let fires = match action.kind() {
+                    ActionKind::Hold => false,
+                    ActionKind::Press | ActionKind::Toggle => chord.pressed(input),
+                    ActionKind::Repeat => chord.repeated(input),
+                };
+                if fires {
+                    fired.push(action);
+                }
+                if action == Action::FastForward {
+                    fast_forward_held = held;
+                }
+            }
+            let buttons = keys_held(&self.bindings, |key| input.key_down(key) && !suppressed.contains(&key), self.allow_opposite);
+            (buttons, fired, fast_forward_held)
+        });
+
+        let mut demands = Demands { fast_forward_held, ..Demands::default() };
+        for action in fired {
+            match action {
+                Action::Pause => self.controls.paused = !self.controls.paused,
+                Action::FastForwardToggle => self.controls.fast_forward_toggle = !self.controls.fast_forward_toggle,
+                Action::FrameAdvance => demands.advance = true,
+                Action::Screenshot => self.screenshot(),
+                Action::ReplayRecord => self.toggle_replay(buttons),
+                Action::FastForward => {}
+            }
+        }
+        (buttons, demands)
+    }
+
+    /// How many frames to run this update: none while paused (unless a frame advance fired),
+    /// otherwise the paced count times the fast-forward multiple.
+    fn frames_for(&mut self, fast_forward: bool, advance: bool) -> u64 {
+        if self.controls.paused {
+            return u64::from(advance);
+        }
+        let speed = if fast_forward { u64::from(self.fast_forward.max(1)) } else { 1 };
+        match self.pacing {
+            Pacing::Timer => {
+                let (due, skipped) = frames_due(self.started.elapsed(), self.frames);
+                self.frames += (due + skipped) * speed;
+                due * speed
+            }
+            Pacing::Vsync => speed,
         }
     }
 }
 
 impl eframe::App for Emulator {
     fn logic(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
-        let held = ctx.input(|input| keys_held(&self.bindings, |key| input.key_down(key), self.allow_opposite));
+        let (held, demands) = self.dispatch(ctx);
         self.gba.set_keys(held);
-
-        // "Turn on replay", on the key's falling edge (not its repeats).
-        let replay_pressed = ctx.input(|input| {
-            input.events.iter().any(|event| matches!(event, egui::Event::Key { key: REPLAY_KEY, pressed: true, repeat: false, .. }))
-        });
-        if replay_pressed {
-            self.toggle_replay(held);
-        }
         if let Some(recording) = &mut self.recording {
             recording.keys(self.gba.cycles(), held);
         }
 
-        let run = match self.pacing {
-            Pacing::Timer => {
-                let (run, skipped) = frames_due(self.started.elapsed(), self.frames);
-                self.frames += run + skipped;
-                run
-            }
-            Pacing::Vsync => 1,
-        };
+        let fast_forward = self.controls.fast_forward_toggle || demands.fast_forward_held;
+        let run = self.frames_for(fast_forward, demands.advance);
         for _ in 0..run {
             self.gba.run_frame();
         }
@@ -180,7 +266,6 @@ pub fn save_timer(write_after_ms: u64) -> SaveTimer {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::config::Pacing;
     use crate::keys::ButtonKeys;
     use crate::store::Files;
     use gba_core::crc32;
@@ -191,13 +276,17 @@ mod tests {
         Emulator {
             gba: Gba::new(B_SELF.to_le_bytes().to_vec()),
             bindings: ButtonKeys::default().bindings(),
+            hotkeys: Hotkeys::default(),
             allow_opposite: false,
             pacing: Pacing::Timer,
+            fast_forward: 4,
             scale: 1,
             save_path: dir.join("game.sav"),
             rtc_path: None,
             store: Box::new(Files),
             save_timer: save_timer(1000),
+            screenshot_path: dir.join("game.png"),
+            controls: Controls::default(),
             recording: None,
             rom_crc32: 0x1234_5678,
             game_code: Some("TEST".into()),
@@ -229,5 +318,19 @@ mod tests {
         assert!(replay.contains(&format!("state crc32={:08x}", crc32(&state))), "the header names the state beside it: {replay}");
         assert!(replay.ends_with(&format!("---\n{cycle} -")), "the log starts at the captured cycle: {replay}");
         std::fs::remove_dir_all(&dir).ok();
+    }
+
+    /// Pausing stops frames; a frame advance runs exactly one; fast-forward multiplies.
+    #[test]
+    fn run_control() {
+        let dir = std::env::temp_dir().join(format!("gba-frontend-run-{}", std::process::id()));
+        let mut emulator = emulator(&dir);
+
+        emulator.controls.paused = true;
+        assert_eq!(emulator.frames_for(false, false), 0, "paused: no frames");
+        assert_eq!(emulator.frames_for(false, true), 1, "a frame advance while paused");
+        emulator.controls.paused = false;
+        let normally = emulator.frames_for(false, false);
+        assert_eq!(emulator.frames_for(true, false), normally * 4, "fast-forward is a multiple");
     }
 }

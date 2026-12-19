@@ -89,7 +89,6 @@ fn timers(state: [TimerState; TIMERS]) -> Vec<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::monitor::Device;
 
     const B_SELF: u32 = 0xEAFF_FFFE; // b .
     const ENTRY: u32 = 0x0800_0000;

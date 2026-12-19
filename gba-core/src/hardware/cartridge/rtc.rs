@@ -135,7 +135,7 @@ impl Rtc {
     }
 
     /// The clock's time now, with the game's offset applied: what the host keeps for the next
-    /// run (`design/frontend.md`, step 2).
+    /// run .
     pub fn now(&self, now: u64) -> DateTime {
         DateTime::from_seconds(self.seconds(now))
     }

@@ -81,6 +81,14 @@ fn replay_and_state_paths() {
     assert_eq!(replay_path(Path::new("/games/emerald.gba"), None), Path::new("/games/emerald.replay"));
     assert_eq!(replay_path(Path::new("/games/emerald.gba"), Some(Path::new("/saves"))), Path::new("/saves/emerald.replay"));
     assert_eq!(state_path(Path::new("/games/emerald.gba"), None), Path::new("/games/emerald.state"));
+    assert_eq!(screenshot_path(Path::new("/games/emerald.gba"), None), Path::new("/games/emerald.png"));
+}
+
+#[test]
+fn a_screenshot_is_a_png() {
+    let mut gba = gba_core::Gba::new(vec![0u8; 0x100]);
+    let bytes = png(gba.frame()).unwrap();
+    assert_eq!(&bytes[..8], b"\x89PNG\r\n\x1a\n", "a PNG signature");
 }
 
 #[test]

@@ -20,7 +20,7 @@ use gba_core::{Cartridge, Gba, crc32};
 use app::Emulator;
 use config::Config;
 use games::Games;
-use session::{game_code, replay_path, save_path, state_path};
+use session::{game_code, replay_path, save_path, screenshot_path, state_path};
 use store::{Files, Store};
 use web_time::Instant;
 
@@ -151,6 +151,7 @@ fn run(rom_path: &Path, config: Option<PathBuf>) -> Result<(), String> {
     let save_path = save_path(rom_path, config.saves.directory.as_deref());
     let replay_path = replay_path(rom_path, config.saves.directory.as_deref());
     let state_path = state_path(rom_path, config.saves.directory.as_deref());
+    let screenshot_path = screenshot_path(rom_path, config.saves.directory.as_deref());
     if let Some(save) = store.load(&save_path)? {
         cartridge = cartridge.with_save(&save);
     }
@@ -174,13 +175,17 @@ fn run(rom_path: &Path, config: Option<PathBuf>) -> Result<(), String> {
     let emulator = Emulator {
         gba,
         bindings: config.input.buttons.bindings(),
+        hotkeys: config.input.hotkeys.clone(),
         allow_opposite: config.input.allow_opposite_directions,
         pacing: config.video.pacing,
+        fast_forward: config.video.fast_forward,
         scale: config.video.scale,
         save_path,
         rtc_path,
         store: Box::new(store),
         save_timer: app::save_timer(config.saves.write_after_ms),
+        screenshot_path,
+        controls: app::Controls::default(),
         recording: None,
         rom_crc32,
         game_code: code,

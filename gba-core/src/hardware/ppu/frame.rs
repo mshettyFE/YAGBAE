@@ -65,6 +65,15 @@ impl Frame {
     pub fn pixels(&self) -> &[u16] {
         &self.pixels[..]
     }
+
+    /// A BGR555 colour (red in bits 0–4, green 5–9, blue 10–14) as 8-bit RGB: each 5-bit channel
+    /// widened by repeating its top bits, so 0 stays 0 and 31 becomes 255.
+    pub const fn rgb8(bgr555: u16) -> [u8; 3] {
+        let r = (bgr555 & 0x1F) as u8;
+        let g = ((bgr555 >> 5) & 0x1F) as u8;
+        let b = ((bgr555 >> 10) & 0x1F) as u8;
+        [r << 3 | r >> 2, g << 3 | g >> 2, b << 3 | b >> 2]
+    }
 }
 
 /// Where pixel `x`, `y` is in the buffer. Checks `x` (an `x` past the line would otherwise land

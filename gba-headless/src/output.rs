@@ -53,8 +53,8 @@ fn write(path: &Path, bytes: &[u8]) -> Result<(), Refusal> {
     std::fs::write(path, bytes).map_err(|error| Refusal::new(format!("couldn't write {}: {error}", path.display())))
 }
 
-/// The frame as an 8-bit RGB PNG: BGR555 widened to 8 bits a channel (`c << 3 | c >> 2`, so 0
-/// stays 0 and 31 becomes 255), the frontend's own conversion.
+/// The frame as an 8-bit RGB PNG: BGR555 widened by `Frame::rgb8`, the same colours the
+/// frontend shows.
 fn png(frame: &Frame) -> Result<Vec<u8>, png::EncodingError> {
     let mut bytes = Vec::new();
     {
@@ -62,20 +62,11 @@ fn png(frame: &Frame) -> Result<Vec<u8>, png::EncodingError> {
         encoder.set_color(png::ColorType::Rgb);
         encoder.set_depth(png::BitDepth::Eight);
         let mut writer = encoder.write_header()?;
-        let pixels: Vec<u8> = frame.pixels().iter().flat_map(|&pixel| rgb(pixel)).collect();
+        let pixels: Vec<u8> = frame.pixels().iter().flat_map(|&pixel| Frame::rgb8(pixel)).collect();
         writer.write_image_data(&pixels)?;
         writer.finish()?;
     }
     Ok(bytes)
-}
-
-/// A BGR555 colour (red in bits 0–4, green 5–9, blue 10–14) as 8-bit RGB.
-fn rgb(bgr555: u16) -> [u8; 3] {
-    let channel = |shift: u32| {
-        let c = (bgr555 >> shift & 0x1F) as u8;
-        c << 3 | c >> 2
-    };
-    [channel(0), channel(5), channel(10)]
 }
 
 #[cfg(test)]

@@ -79,3 +79,14 @@ fn debug_is_a_summary() {
     frame.set_pixel(1, 1, WHITE);
     assert_eq!(format!("{frame:?}"), "Frame(240 × 160, 1 pixels not black)");
 }
+
+#[test]
+fn rgb8_widens_each_channel() {
+    assert_eq!(Frame::rgb8(0x0000), [0, 0, 0]);
+    assert_eq!(Frame::rgb8(0x7FFF), [255, 255, 255]);
+    assert_eq!(Frame::rgb8(0x001F), [255, 0, 0], "red is bits 0–4");
+    assert_eq!(Frame::rgb8(0x03E0), [0, 255, 0], "green is bits 5–9");
+    assert_eq!(Frame::rgb8(0x7C00), [0, 0, 255], "blue is bits 10–14");
+    assert_eq!(Frame::rgb8(0x0010), [132, 0, 0], "16 << 3 | 16 >> 2");
+    assert_eq!(Frame::rgb8(0x8000), [0, 0, 0], "bit 15 isn't a colour");
+}
