@@ -139,7 +139,7 @@ impl Hardware {
             Some(Owner::Ppu) => self.state.ppu.write(offset, value, mask, self.state.latches.in_bios(), self.state.scheduler.now),
             Some(Owner::Dma) => self.state.dma.write(offset, value, mask),
             Some(Owner::Timers) => self.state.timers.write(offset, value, mask, &mut self.state.scheduler),
-            Some(Owner::Apu) => self.state.apu.write(offset, value, mask),
+            Some(Owner::Apu) => self.state.apu.write(offset, value, mask, &mut self.state.scheduler),
             Some(Owner::SystemControl) => self.state.system_control.write(value, mask),
             Some(Owner::Keypad) => self.state.keypad.write(offset, value, mask, &mut self.state.interrupts),
             Some(Owner::Serial) => self.state.serial.write(offset, value, mask, &mut self.state.interrupts),

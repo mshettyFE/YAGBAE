@@ -12,7 +12,7 @@
 //! This layer stores writes regardless and only clears the registers on the disabling write;
 //! the engine step should add the read/write gating, which a program only sees while sound is off.
 
-use super::clocked::{Clocked, Signals};
+use super::clocked::{Clocked, Signals, Timing};
 use super::io::ByteMask;
 use super::scheduler::Scheduler;
 use crate::field::Field;
@@ -130,6 +130,8 @@ const FIFO_LEFT: [Field<u16>; 2] = [Field::bit(9), Field::bit(13)];
 
 /// `SOUNDBIAS`'s reset value (GBATEK): bias 0x100, PWM rate 0 (9-bit, 32.768 kHz).
 const SOUNDBIAS_DEFAULT: u16 = 0x0200;
+/// `SOUNDBIAS` bits 14-15: the amplitude resolution / sampling cycle (9, 8, 7 or 6 bits).
+const SOUNDBIAS_RESOLUTION: Field<u16> = Field::new(14, 2);
 
 /// A Direct Sound FIFO's capacity: 8 x 32-bit words (32 bytes, GBATEK).
 const FIFO_BYTES: usize = 32;
@@ -269,6 +271,13 @@ pub struct Apu {
     /// Polling mode: cycles counted towards the next frame-sequencer tick.
     #[serde(default)]
     frame_count: u32,
+    /// The scheduler's timing mode: a register write that changes the sample event (the master
+    /// enable) schedules it only when scheduling, so polling keeps its own count.
+    #[serde(default)]
+    timing: Timing,
+    /// Polling mode: cycles counted towards the next sample event.
+    #[serde(default)]
+    sample_count: u32,
 }
 
 impl Default for Apu {
@@ -289,11 +298,18 @@ impl Default for Apu {
             playing: [false; 4],
             sweep: Sweep::default(),
             frame_count: 0,
+            timing: Timing::default(),
+            sample_count: 0,
         }
     }
 }
 
 impl Apu {
+    /// An APU whose register writes know the scheduler's timing mode.
+    pub fn new(timing: Timing) -> Apu {
+        Apu { timing, ..Apu::default() }
+    }
+
     /// `SOUND3CNT_L`'s Wave RAM fields and the master enable, as `WaveRam` takes them.
     fn wave_mode(&self) -> WaveMode {
         let control = self.stored[SOUND3CNT_L_AT];
@@ -373,8 +389,32 @@ impl Apu {
         }
     }
 
-    /// Write the register at `offset`: the bytes `mask` selects, of the bits that exist.
-    pub fn write(&mut self, offset: u32, value: u16, mask: ByteMask) {
+    /// The DAC's sampling cycle: `SOUNDBIAS`'s resolution picks 9, 8, 7 or 6 bits, one sample
+    /// every `2^bits` master cycles — 512, 256, 128 or 64, i.e. 32.768 down to 262.144 kHz.
+    fn sample_period(&self) -> u32 {
+        1 << (9 - SOUNDBIAS_RESOLUTION.get(self.stored[SOUNDBIAS_AT]) as u32)
+    }
+
+    /// The master enable came on: start the sample event (scheduling mode).
+    fn start_sample(&mut self, scheduler: &mut Scheduler) {
+        self.sample_count = 0;
+        if self.timing == Timing::Scheduling {
+            scheduler.schedule(ApuEvent::Sample.into(), scheduler.now + self.sample_period() as u64);
+        }
+    }
+
+    /// The master enable went off: stop the sample event.
+    fn cancel_sample(&mut self, scheduler: &mut Scheduler) {
+        self.sample_count = 0;
+        if self.timing == Timing::Scheduling {
+            scheduler.cancel(ApuEvent::Sample.into());
+        }
+    }
+
+    /// Write the register at `offset`: the bytes `mask` selects, of the bits that exist. A
+    /// control write can also reschedule the sample event (`SOUNDCNT_X`), so this needs the
+    /// scheduler.
+    pub fn write(&mut self, offset: u32, value: u16, mask: ByteMask, scheduler: &mut Scheduler) {
         match offset {
             WAVE_FIRST..=WAVE_LAST => {
                 let mode = self.wave_mode();
@@ -392,8 +432,9 @@ impl Apu {
             }
             CONTROL_FIRST..=CONTROL_LAST => {
                 let (index, register) = register(offset);
-                self.stored[index] = mask.merge_writable(self.stored[index], value, register.writable);
-                self.side_effects(offset, value);
+                let old = self.stored[index];
+                self.stored[index] = mask.merge_writable(old, value, register.writable);
+                self.side_effects(offset, value, old, scheduler);
             }
             _ => unreachable!("no APU register at IO offset {offset:#x}"),
         }
@@ -402,7 +443,7 @@ impl Apu {
     /// What a write triggers beyond storing: a channel's frequency writes update its sample
     /// clock and its trigger restarts it (channels 1/2/4 also restart their waveform phase);
     /// the FIFO resets in `SOUNDCNT_H`; the PSG register clear when `SOUNDCNT_X` disables sound.
-    fn side_effects(&mut self, offset: u32, value: u16) {
+    fn side_effects(&mut self, offset: u32, value: u16, old: u16, scheduler: &mut Scheduler) {
         match offset {
             SOUND1CNT_X => {
                 self.clocks.set_square(0, self.stored[SOUND1CNT_X_AT]);
@@ -456,12 +497,20 @@ impl Apu {
                     self.fifo_b.clear();
                 }
             }
-            // While the master enable is clear the PSG registers reset to zero (GBATEK);
-            // the FIFOs are left alone.
-            SOUNDCNT_X if !MASTER_ENABLE.flag(self.stored[SOUNDCNT_X_AT]) => {
-                self.stored[..=SOUNDCNT_L_AT].fill(0);
-                self.stored[SOUNDCNT_H_AT] &= 0xFF00;
-                self.playing = [false; 4];
+            SOUNDCNT_X => {
+                if MASTER_ENABLE.flag(self.stored[SOUNDCNT_X_AT]) {
+                    // 0 -> 1: the master enable starts the DAC's sample event.
+                    if !MASTER_ENABLE.flag(old) {
+                        self.start_sample(scheduler);
+                    }
+                } else {
+                    // While the master enable is clear the PSG registers reset to zero (GBATEK);
+                    // the FIFOs are left alone. The sample event stops too.
+                    self.stored[..=SOUNDCNT_L_AT].fill(0);
+                    self.stored[SOUNDCNT_H_AT] &= 0xFF00;
+                    self.playing = [false; 4];
+                    self.cancel_sample(scheduler);
+                }
             }
             _ => {}
         }
@@ -471,15 +520,19 @@ impl Apu {
 /// The APU's events, declared in the order same-time events run (see `Event`).
 #[derive(serde::Serialize, serde::Deserialize, Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum ApuEvent {
-    /// The frame sequencer's 512 Hz tick (`frame_sequencer.rs`).
+    /// The frame sequencer's 512 Hz tick (`frame_sequencer.rs`). First, so its unit clocks run
+    /// before a sample at the same cycle.
     FrameSequencer,
+    /// The DAC's sampling cycle, paced by `SOUNDBIAS`. A stub: nothing advances the channel
+    /// clocks or mixes yet, so this only populates the scheduler.
+    Sample,
 }
 
 impl Clocked for Apu {
     type Event = ApuEvent;
 
-    /// Power-on: seed the first frame-sequencer tick. The sequencer runs whether sound is on or
-    /// off; `on_event` does the work only while the master enable is set.
+    /// Power-on: seed the first frame-sequencer tick. The frame sequencer runs whether sound is
+    /// on or off; the sample event waits for the master enable (`start_sample`).
     fn start(&mut self, scheduler: &mut Scheduler) {
         scheduler.schedule(ApuEvent::FrameSequencer.into(), scheduler.now + FRAME_CYCLES as u64);
     }
@@ -488,39 +541,61 @@ impl Clocked for Apu {
     /// the tick's units — length (256 Hz) and envelope (64 Hz) on the active channels, and
     /// channel 1's sweep (128 Hz).
     fn on_event(&mut self, event: ApuEvent, _signals: &mut Signals) {
-        let ApuEvent::FrameSequencer = event;
-        let tick = self.sequencer.tick();
-        if !MASTER_ENABLE.flag(self.stored[SOUNDCNT_X_AT]) {
-            return;
-        }
-        if tick.length {
-            for channel in 0..4 {
-                if self.playing[channel] && self.lengths[channel].step() {
-                    self.playing[channel] = false;
+        match event {
+            ApuEvent::FrameSequencer => {
+                let tick = self.sequencer.tick();
+                if !MASTER_ENABLE.flag(self.stored[SOUNDCNT_X_AT]) {
+                    return;
+                }
+                if tick.length {
+                    for channel in 0..4 {
+                        if self.playing[channel] && self.lengths[channel].step() {
+                            self.playing[channel] = false;
+                        }
+                    }
+                }
+                if tick.envelope {
+                    if self.playing[0] { self.ch1.envelope_step(); }
+                    if self.playing[1] { self.ch2.envelope_step(); }
+                    if self.playing[3] { self.ch4.envelope_step(); }
+                }
+                if tick.sweep && self.playing[0] {
+                    self.sweep_tick();
                 }
             }
-        }
-        if tick.envelope {
-            if self.playing[0] { self.ch1.envelope_step(); }
-            if self.playing[1] { self.ch2.envelope_step(); }
-            if self.playing[3] { self.ch4.envelope_step(); }
-        }
-        if tick.sweep && self.playing[0] {
-            self.sweep_tick();
+            // Stub: the sample pipeline (advance the channel clocks by the elapsed cycles, step
+            // their generators, mix) isn't built yet.
+            ApuEvent::Sample => {}
         }
     }
 
     fn schedule_next(&mut self, event: ApuEvent, at: u64, scheduler: &mut Scheduler) {
-        let ApuEvent::FrameSequencer = event;
-        scheduler.schedule(event.into(), at + FRAME_CYCLES as u64);
+        match event {
+            ApuEvent::FrameSequencer => scheduler.schedule(ApuEvent::FrameSequencer.into(), at + FRAME_CYCLES as u64),
+            // The sample event runs while the master enable is set; disabling stopped the chain.
+            ApuEvent::Sample if MASTER_ENABLE.flag(self.stored[SOUNDCNT_X_AT]) => {
+                scheduler.schedule(ApuEvent::Sample.into(), at + self.sample_period() as u64);
+            }
+            ApuEvent::Sample => {}
+        }
     }
 
-    /// Polling mode, once per cycle: the frame sequencer's counter, pushed at `now`.
+    /// Polling mode, once per cycle: the frame sequencer's counter and, while sound is enabled,
+    /// the sample event's, both pushed at `now`.
     fn poll(&mut self, scheduler: &mut Scheduler) {
         self.frame_count += 1;
         if self.frame_count == FRAME_CYCLES {
             self.frame_count = 0;
             scheduler.push(ApuEvent::FrameSequencer.into(), scheduler.now);
+        }
+        if !MASTER_ENABLE.flag(self.stored[SOUNDCNT_X_AT]) {
+            self.sample_count = 0;
+            return;
+        }
+        self.sample_count += 1;
+        if self.sample_count >= self.sample_period() {
+            self.sample_count = 0;
+            scheduler.push(ApuEvent::Sample.into(), scheduler.now);
         }
     }
 }

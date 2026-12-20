@@ -156,7 +156,7 @@ impl Hardware {
                 ppu: Ppu::new(rendering),
                 dma: Dma::default(),
                 timers: Timers::new(timing),
-                apu: Apu::default(),
+                apu: Apu::new(timing),
                 system_control: SystemControl::default(),
                 keypad: Keypad::default(),
                 serial: Serial::default(),

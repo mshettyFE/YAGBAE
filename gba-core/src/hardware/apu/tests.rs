@@ -4,6 +4,12 @@
 use super::*;
 use super::sample_clocks::{noise_reload, square_reload, wave_reload};
 
+/// `Apu::write` with a throwaway scheduler: these register tests don't exercise the sample
+/// event's timing.
+fn write(apu: &mut Apu, offset: u32, value: u16, mask: ByteMask) {
+    apu.write(offset, value, mask, &mut crate::hardware::scheduler::Scheduler::default());
+}
+
 const SOUND1CNT_L: u32 = 0x060;
 const SOUND1CNT_H: u32 = 0x062;
 const SOUND1CNT_X: u32 = 0x064;
@@ -63,7 +69,7 @@ fn control_registers_keep_the_bits_that_exist() {
     ];
     for (offset, mask) in cases {
         let mut apu = Apu::default();
-        apu.write(offset, 0xFFFF, ByteMask::Both);
+        write(&mut apu, offset, 0xFFFF, ByteMask::Both);
         assert_eq!(apu.read(offset), mask, "at {offset:#x}");
     }
 }
@@ -73,7 +79,7 @@ fn control_registers_keep_the_bits_that_exist() {
 fn unused_registers_drop_writes_and_read_zero() {
     let mut apu = Apu::default();
     for offset in [0x066, 0x06A, 0x06E, 0x076, 0x07A, 0x07E, 0x086, 0x08A, 0x08C, 0x08E] {
-        apu.write(offset, 0xFFFF, ByteMask::Both);
+        write(&mut apu, offset, 0xFFFF, ByteMask::Both);
         assert_eq!(apu.read(offset), 0, "at {offset:#x}");
     }
 }
@@ -82,9 +88,9 @@ fn unused_registers_drop_writes_and_read_zero() {
 #[test]
 fn byte_writes_merge_into_the_halfword() {
     let mut apu = Apu::default();
-    apu.write(SOUNDCNT_L, 0x000F, ByteMask::Low);
+    write(&mut apu, SOUNDCNT_L, 0x000F, ByteMask::Low);
     assert_eq!(apu.read(SOUNDCNT_L), 0x0007, "bit 3 isn't writable");
-    apu.write(SOUNDCNT_L, 0xDD00, ByteMask::High);
+    write(&mut apu, SOUNDCNT_L, 0xDD00, ByteMask::High);
     assert_eq!(apu.read(SOUNDCNT_L), 0xDD07);
 }
 
@@ -92,7 +98,7 @@ fn byte_writes_merge_into_the_halfword() {
 #[test]
 fn soundcnt_x_status_bits_are_read_only() {
     let mut apu = Apu::default();
-    apu.write(SOUNDCNT_X, 0x000F, ByteMask::Both);
+    write(&mut apu, SOUNDCNT_X, 0x000F, ByteMask::Both);
     assert_eq!(apu.read(SOUNDCNT_X), 0x0000);
 }
 
@@ -102,7 +108,7 @@ fn soundcnt_x_status_bits_are_read_only() {
 fn wave_ram_round_trips() {
     let mut apu = Apu::default();
     for offset in offsets(WAVE_FIRST, WAVE_LAST) {
-        apu.write(offset, 0x1000 | offset as u16, ByteMask::Both);
+        write(&mut apu, offset, 0x1000 | offset as u16, ByteMask::Both);
     }
     for offset in offsets(WAVE_FIRST, WAVE_LAST) {
         assert_eq!(apu.read(offset), 0x1000 | offset as u16, "at {offset:#x}");
@@ -114,12 +120,12 @@ fn wave_ram_round_trips() {
 #[test]
 fn wave_ram_bank_select_reaches_the_window() {
     let mut apu = Apu::default();
-    apu.write(SOUNDCNT_X, MASTER_ENABLE.mask(), ByteMask::Both); // enable
-    apu.write(WAVE0_L, 0x1111, ByteMask::Both); // bit 6 clear: window -> bank 1
-    apu.write(SOUND3CNT_L, WAVE_BANK.mask(), ByteMask::Both); // bit 6 set: window -> bank 0
+    write(&mut apu, SOUNDCNT_X, MASTER_ENABLE.mask(), ByteMask::Both); // enable
+    write(&mut apu, WAVE0_L, 0x1111, ByteMask::Both); // bit 6 clear: window -> bank 1
+    write(&mut apu, SOUND3CNT_L, WAVE_BANK.mask(), ByteMask::Both); // bit 6 set: window -> bank 0
     assert_eq!(apu.read(WAVE0_L), 0, "bank 0 is empty");
-    apu.write(WAVE0_L, 0x2222, ByteMask::Both);
-    apu.write(SOUND3CNT_L, 0, ByteMask::Both);
+    write(&mut apu, WAVE0_L, 0x2222, ByteMask::Both);
+    write(&mut apu, SOUND3CNT_L, 0, ByteMask::Both);
     assert_eq!(apu.read(WAVE0_L), 0x1111);
 }
 
@@ -128,8 +134,8 @@ fn wave_ram_bank_select_reaches_the_window() {
 #[test]
 fn fifo_writes_push_little_endian_bytes() {
     let mut apu = Apu::default();
-    apu.write(FIFO_A_L, 0x1234, ByteMask::Both);
-    apu.write(FIFO_A_H, 0xAABB, ByteMask::Both);
+    write(&mut apu, FIFO_A_L, 0x1234, ByteMask::Both);
+    write(&mut apu, FIFO_A_H, 0xAABB, ByteMask::Both);
     assert_eq!(apu.read(FIFO_A_L), 0, "write-only");
     assert_eq!(drain(&mut apu.fifo_a), [0x34, 0x12, 0xBB, 0xAA]);
     assert_eq!(drain(&mut apu.fifo_b), [], "A's write didn't reach B");
@@ -139,8 +145,8 @@ fn fifo_writes_push_little_endian_bytes() {
 #[test]
 fn fifo_byte_writes_push_one_byte() {
     let mut apu = Apu::default();
-    apu.write(FIFO_A_L, 0x0055, ByteMask::Low);
-    apu.write(FIFO_A_H, 0x6600, ByteMask::High);
+    write(&mut apu, FIFO_A_L, 0x0055, ByteMask::Low);
+    write(&mut apu, FIFO_A_H, 0x6600, ByteMask::High);
     assert_eq!(drain(&mut apu.fifo_a), [0x55, 0x66]);
 }
 
@@ -148,13 +154,13 @@ fn fifo_byte_writes_push_one_byte() {
 #[test]
 fn soundcnt_h_reset_bits_clear_the_fifos() {
     let mut apu = Apu::default();
-    apu.write(FIFO_A_L, 0x0102, ByteMask::Both);
-    apu.write(FIFO_B_L, 0x0304, ByteMask::Both);
-    apu.write(SOUNDCNT_H, FIFO_A_RESET.mask(), ByteMask::Both);
+    write(&mut apu, FIFO_A_L, 0x0102, ByteMask::Both);
+    write(&mut apu, FIFO_B_L, 0x0304, ByteMask::Both);
+    write(&mut apu, SOUNDCNT_H, FIFO_A_RESET.mask(), ByteMask::Both);
     assert_eq!(apu.read(SOUNDCNT_H), 0, "the reset bits aren't stored");
     assert_eq!(drain(&mut apu.fifo_a), [], "A reset");
     assert_eq!(drain(&mut apu.fifo_b), [0x04, 0x03], "B untouched");
-    apu.write(SOUNDCNT_H, FIFO_B_RESET.mask(), ByteMask::Both);
+    write(&mut apu, SOUNDCNT_H, FIFO_B_RESET.mask(), ByteMask::Both);
     assert_eq!(drain(&mut apu.fifo_b), [], "B reset");
 }
 
@@ -163,15 +169,15 @@ fn soundcnt_h_reset_bits_clear_the_fifos() {
 #[test]
 fn clearing_the_master_enable_resets_the_psg_registers() {
     let mut apu = Apu::default();
-    apu.write(SOUND1CNT_L, 0x007F, ByteMask::Both);
-    apu.write(SOUND3CNT_L, 0x00E0, ByteMask::Both);
-    apu.write(SOUNDCNT_L, 0xFF77, ByteMask::Both);
-    apu.write(SOUNDCNT_H, 0x770F, ByteMask::Both);
-    apu.write(SOUNDBIAS, 0xC3FE, ByteMask::Both);
-    apu.write(WAVE0_L, 0xABCD, ByteMask::Both);
-    apu.write(FIFO_A_L, 0x1234, ByteMask::Both);
+    write(&mut apu, SOUND1CNT_L, 0x007F, ByteMask::Both);
+    write(&mut apu, SOUND3CNT_L, 0x00E0, ByteMask::Both);
+    write(&mut apu, SOUNDCNT_L, 0xFF77, ByteMask::Both);
+    write(&mut apu, SOUNDCNT_H, 0x770F, ByteMask::Both);
+    write(&mut apu, SOUNDBIAS, 0xC3FE, ByteMask::Both);
+    write(&mut apu, WAVE0_L, 0xABCD, ByteMask::Both);
+    write(&mut apu, FIFO_A_L, 0x1234, ByteMask::Both);
 
-    apu.write(SOUNDCNT_X, 0x0000, ByteMask::Both);
+    write(&mut apu, SOUNDCNT_X, 0x0000, ByteMask::Both);
 
     for offset in offsets(CONTROL_FIRST, SOUNDCNT_L) {
         assert_eq!(apu.read(offset), 0, "PSG register {offset:#x} cleared");
@@ -186,8 +192,8 @@ fn clearing_the_master_enable_resets_the_psg_registers() {
 #[test]
 fn setting_the_master_enable_keeps_the_psg_registers() {
     let mut apu = Apu::default();
-    apu.write(SOUND1CNT_L, 0x007F, ByteMask::Both);
-    apu.write(SOUNDCNT_X, 0x0080, ByteMask::Both);
+    write(&mut apu, SOUND1CNT_L, 0x007F, ByteMask::Both);
+    write(&mut apu, SOUNDCNT_X, 0x0080, ByteMask::Both);
     assert_eq!(apu.read(SOUND1CNT_L), 0x007F);
     assert_eq!(apu.read(SOUNDCNT_X), 0x0080);
 }
@@ -218,7 +224,7 @@ fn the_noise_trigger_resets_the_counter() {
     for _ in 0..10 {
         apu.ch4.step(false);
     }
-    apu.write(SOUND4CNT_H, TRIGGER.mask(), ByteMask::Both);
+    write(&mut apu, SOUND4CNT_H, TRIGGER.mask(), ByteMask::Both);
     assert_eq!(apu.ch4, super::Noise::default(), "the trigger reseeded the counter");
 }
 
@@ -230,8 +236,8 @@ fn the_square_triggers_reset_the_phase() {
         apu.ch1.step(2);
         apu.ch2.step(2);
     }
-    apu.write(SOUND1CNT_X, TRIGGER.mask(), ByteMask::Both);
-    apu.write(SOUND2CNT_H, TRIGGER.mask(), ByteMask::Both);
+    write(&mut apu, SOUND1CNT_X, TRIGGER.mask(), ByteMask::Both);
+    write(&mut apu, SOUND2CNT_H, TRIGGER.mask(), ByteMask::Both);
     assert_eq!(apu.ch1, super::Square::default(), "channel 1");
     assert_eq!(apu.ch2, super::Square::default(), "channel 2");
 }
@@ -240,16 +246,16 @@ fn the_square_triggers_reset_the_phase() {
 #[test]
 fn triggers_load_the_envelopes() {
     let mut apu = Apu::default();
-    apu.write(SOUND1CNT_H, 0xA000, ByteMask::Both); // initial volume 10 (bits 12–15)
-    apu.write(SOUND1CNT_X, TRIGGER.mask(), ByteMask::Both);
+    write(&mut apu, SOUND1CNT_H, 0xA000, ByteMask::Both); // initial volume 10 (bits 12–15)
+    write(&mut apu, SOUND1CNT_X, TRIGGER.mask(), ByteMask::Both);
     assert_eq!(apu.ch1.volume(), 10);
 
-    apu.write(SOUND2CNT_L, 0x5000, ByteMask::Both); // initial volume 5
-    apu.write(SOUND2CNT_H, TRIGGER.mask(), ByteMask::Both);
+    write(&mut apu, SOUND2CNT_L, 0x5000, ByteMask::Both); // initial volume 5
+    write(&mut apu, SOUND2CNT_H, TRIGGER.mask(), ByteMask::Both);
     assert_eq!(apu.ch2.volume(), 5);
 
-    apu.write(SOUND4CNT_L, 0x7000, ByteMask::Both); // initial volume 7
-    apu.write(SOUND4CNT_H, TRIGGER.mask(), ByteMask::Both);
+    write(&mut apu, SOUND4CNT_L, 0x7000, ByteMask::Both); // initial volume 7
+    write(&mut apu, SOUND4CNT_H, TRIGGER.mask(), ByteMask::Both);
     assert_eq!(apu.ch4.volume(), 7);
 }
 
@@ -257,12 +263,12 @@ fn triggers_load_the_envelopes() {
 #[test]
 fn gains_read_the_registers() {
     let mut apu = Apu::default();
-    apu.write(SOUND3CNT_H, 2 << 13, ByteMask::Both); // wave volume 50%
+    write(&mut apu, SOUND3CNT_H, 2 << 13, ByteMask::Both); // wave volume 50%
     assert_eq!(apu.wave_gain(), super::level::wave_gain(2, false));
-    apu.write(SOUND3CNT_H, 1 << 15, ByteMask::Both); // forced 75%
+    write(&mut apu, SOUND3CNT_H, 1 << 15, ByteMask::Both); // forced 75%
     assert_eq!(apu.wave_gain(), super::level::wave_gain(0, true));
 
-    apu.write(SOUNDCNT_H, 1 << 2, ByteMask::Both); // FIFO A 100%, B 50%
+    write(&mut apu, SOUNDCNT_H, 1 << 2, ByteMask::Both); // FIFO A 100%, B 50%
     assert_eq!(apu.fifo_gain(0), super::level::fifo_gain(true));
     assert_eq!(apu.fifo_gain(1), super::level::fifo_gain(false));
 }
@@ -271,13 +277,13 @@ fn gains_read_the_registers() {
 #[test]
 fn frequency_writes_update_the_clocks() {
     let mut apu = Apu::default();
-    apu.write(SOUND1CNT_X, 0x0123, ByteMask::Both);
+    write(&mut apu, SOUND1CNT_X, 0x0123, ByteMask::Both);
     assert_eq!(apu.clocks.square(0).reload(), square_reload(0x0123));
-    apu.write(SOUND2CNT_H, 0x0456, ByteMask::Both);
+    write(&mut apu, SOUND2CNT_H, 0x0456, ByteMask::Both);
     assert_eq!(apu.clocks.square(1).reload(), square_reload(0x0456));
-    apu.write(SOUND3CNT_X, 0x0789, ByteMask::Both);
+    write(&mut apu, SOUND3CNT_X, 0x0789, ByteMask::Both);
     assert_eq!(apu.clocks.wave().reload(), wave_reload(0x0789));
-    apu.write(SOUND4CNT_H, 0x0053, ByteMask::Both); // ratio 3, shift 5
+    write(&mut apu, SOUND4CNT_H, 0x0053, ByteMask::Both); // ratio 3, shift 5
     assert_eq!(apu.clocks.noise().reload(), noise_reload(3, 5));
 }
 
@@ -288,8 +294,8 @@ fn the_mixer_reads_the_control_registers() {
     use super::level::{master_gain, psg_volume_gain};
 
     let mut apu = Apu::default();
-    apu.write(SOUNDCNT_L, 0xFF57, ByteMask::Both); // right master 7, left master 5, all enables
-    apu.write(SOUNDCNT_H, 0x1306, ByteMask::Both); // PSG/A 100%, A right+left, B right
+    write(&mut apu, SOUNDCNT_L, 0xFF57, ByteMask::Both); // right master 7, left master 5, all enables
+    write(&mut apu, SOUNDCNT_H, 0x1306, ByteMask::Both); // PSG/A 100%, A right+left, B right
     let control = apu.mixer();
 
     assert_eq!(control.right.psg, master_gain(7).then(psg_volume_gain(2)));
@@ -304,6 +310,7 @@ fn the_mixer_reads_the_control_registers() {
 /// modes handling the same events.
 mod clocked {
     use crate::bus::Bus;
+    use crate::hardware::apu::ApuEvent;
     use crate::hardware::clocked::Timing;
     use crate::hardware::Hardware;
     use crate::state::Event;
@@ -320,6 +327,7 @@ mod clocked {
     const SOUND4CNT_L: u32 = IO + 0x078;
     const SOUND4CNT_H: u32 = IO + 0x07C;
     const SOUNDCNT_X: u32 = IO + 0x084;
+    const SOUNDBIAS: u32 = IO + 0x088;
     /// A channel control's bit 15: (re)start.
     const TRIGGER: u16 = 0x8000;
     /// `SOUNDCNT_X` bit 7: the master enable.
@@ -471,6 +479,33 @@ mod clocked {
         assert_eq!(hw.peek::<u16>(SOUNDCNT_X) & 0xF, 0b1111, "all four on");
         hw.poke(SOUNDCNT_X, 0u16);
         assert_eq!(hw.peek::<u16>(SOUNDCNT_X) & 0xF, 0, "disabled");
+    }
+
+    /// The sample event is gated by the master enable: none at power-on, one after it starts.
+    #[test]
+    fn the_sample_event_waits_for_the_master_enable() {
+        let mut hw = Hardware::new(Timing::Scheduling);
+        // Sound is off, so the earliest event is still the PPU's HBlankStart.
+        assert_eq!(hw.state.scheduler.next_due(), Some(960));
+        hw.poke(SOUNDCNT_X, ENABLE);
+        assert_eq!(hw.state.scheduler.next_due(), Some(512), "the first (default 9-bit) sample");
+    }
+
+    /// The sample event's period is `SOUNDBIAS`'s resolution: 6-bit means every 64 cycles.
+    #[test]
+    fn the_sample_event_follows_soundbias() {
+        let mut hw = Hardware::new(Timing::Scheduling);
+        hw.enable_timeline(TimelineCapacity::all(1 << 16));
+        hw.poke(SOUNDBIAS, 3u16 << 14); // 6-bit: 64 cycles
+        hw.poke(SOUNDCNT_X, ENABLE);
+        run_to(&mut hw, 4 * 64);
+        let samples: Vec<u64> = hw
+            .timeline()
+            .iter()
+            .filter(|entry| matches!(entry.kind, TimelineKind::Event(Event::Apu(ApuEvent::Sample))))
+            .map(|entry| entry.time)
+            .collect();
+        assert_eq!(samples, [64, 128, 192, 256]);
     }
 
     /// The scheduler equivalence check: the two modes handle the same `(time, event)` stream
