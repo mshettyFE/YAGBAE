@@ -17,6 +17,7 @@ use crate::field::Field;
 
 mod envelope;
 mod level;
+mod mixer;
 mod sample_clocks;
 mod noise;
 mod square;
@@ -103,6 +104,15 @@ const WAVE_VOLUME: Field<u16> = Field::new(13, 2);
 const WAVE_FORCE: Field<u16> = Field::bit(15);
 /// `SOUNDCNT_H` bits 2 and 3: the DMA A / B volume (100% when set).
 const FIFO_VOLUME: [Field<u16>; 2] = [Field::bit(2), Field::bit(3)];
+/// `SOUNDCNT_L` bits 0-2 / 4-6: the PSG channels' master volume, right / left.
+const MASTER_VOLUME: [Field<u16>; 2] = [Field::new(0, 3), Field::new(4, 3)];
+/// `SOUNDCNT_L` bits 8-11 / 12-15: the PSG channels' right / left enables (channel 1 = bit 0).
+const PSG_ENABLED: [Field<u16>; 2] = [Field::new(8, 4), Field::new(12, 4)];
+/// `SOUNDCNT_H` bits 0-1: the PSG channels' volume (0=25%, 1=50%, 2=100%).
+const PSG_VOLUME: Field<u16> = Field::new(0, 2);
+/// `SOUNDCNT_H` bits 8 and 12 / 9 and 13: the FIFO A / B enables, right / left (A = index 0).
+const FIFO_RIGHT: [Field<u16>; 2] = [Field::bit(8), Field::bit(12)];
+const FIFO_LEFT: [Field<u16>; 2] = [Field::bit(9), Field::bit(13)];
 
 /// `SOUNDBIAS`'s reset value (GBATEK): bias 0x100, PWM rate 0 (9-bit, 32.768 kHz).
 const SOUNDBIAS_DEFAULT: u16 = 0x0200;
@@ -263,13 +273,30 @@ impl Apu {
     #[allow(dead_code)]
     fn wave_gain(&self) -> level::Gain {
         let control = self.stored[SOUND3CNT_H_AT];
-        level::wave_gain(WAVE_VOLUME.get(control), WAVE_FORCE.flag(control))
+        level::wave_gain(WAVE_VOLUME.get(control) as u8, WAVE_FORCE.flag(control))
     }
 
     /// A Direct Sound FIFO's volume, as `level::fifo_gain` takes it.
     #[allow(dead_code)]
     fn fifo_gain(&self, channel: usize) -> level::Gain {
         level::fifo_gain(FIFO_VOLUME[channel].flag(self.stored[SOUNDCNT_H_AT]))
+    }
+
+    /// The mixer's per-side settings, from `SOUNDCNT_L` and `SOUNDCNT_H`
+    #[allow(dead_code)]
+    fn mixer(&self) -> mixer::Control {
+        let l = self.stored[SOUNDCNT_L_AT];
+        let h = self.stored[SOUNDCNT_H_AT];
+        let psg_volume = level::psg_volume_gain(PSG_VOLUME.get(h) as u8);
+        let output = |master: Field<u16>, enabled: Field<u16>, fifo: [Field<u16>; 2]| mixer::OutputMix {
+            psg: level::master_gain(master.get(l) as u8).then(psg_volume),
+            psg_enabled: enabled.get(l) as u8,
+            fifo_enabled: fifo[0].flag(h) as u8 | (fifo[1].flag(h) as u8) << 1,
+        };
+        mixer::Control {
+            right: output(MASTER_VOLUME[0], PSG_ENABLED[0], FIFO_RIGHT),
+            left: output(MASTER_VOLUME[1], PSG_ENABLED[1], FIFO_LEFT),
+        }
     }
 
     /// The register at `offset`. Write-only FIFOs and unused halfwords read 0.

@@ -280,3 +280,22 @@ fn frequency_writes_update_the_clocks() {
     apu.write(SOUND4CNT_H, 0x0053, ByteMask::Both); // ratio 3, shift 5
     assert_eq!(apu.clocks.noise().reload(), noise_reload(3, 5));
 }
+
+/// The mixer's control is read from `SOUNDCNT_L` and `SOUNDCNT_H`: the per-side PSG gain and
+/// enables, and the per-side FIFO enables.
+#[test]
+fn the_mixer_reads_the_control_registers() {
+    use super::level::{master_gain, psg_volume_gain};
+
+    let mut apu = Apu::default();
+    apu.write(SOUNDCNT_L, 0xFF57, ByteMask::Both); // right master 7, left master 5, all enables
+    apu.write(SOUNDCNT_H, 0x1306, ByteMask::Both); // PSG/A 100%, A right+left, B right
+    let control = apu.mixer();
+
+    assert_eq!(control.right.psg, master_gain(7).then(psg_volume_gain(2)));
+    assert_eq!(control.left.psg, master_gain(5).then(psg_volume_gain(2)));
+    assert_eq!(control.right.psg_enabled, 0xF);
+    assert_eq!(control.left.psg_enabled, 0xF);
+    assert_eq!(control.right.fifo_enabled, 0b11, "A and B right");
+    assert_eq!(control.left.fifo_enabled, 0b01, "A left only");
+}

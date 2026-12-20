@@ -23,7 +23,7 @@ without touching the generators, and each generator can be tested on its own.
 
 The same split runs through volume. The **envelope** (a shared type, `envelope.rs`) gives the
 square and noise volume; the control register gives the wave and FIFO volume; `level.rs`
-normalizes all of them to one amplitude scale, so the mixer later needs no per-source cleverness.
+normalizes all of them to one amplitude scale, so the mixer needs no per-source cleverness.
 
 ## The six sources
 
@@ -195,6 +195,9 @@ pub struct Gain(u32);          // a normalized volume, 0..=GAIN_FULL (256)
 
 - **`_gain`** reads the volume and returns a `Gain`, the same units for every channel:
   `psg_gain(volume)` (envelope 0–15), `wave_gain(volume, force75)`, `fifo_gain(volume100)`.
+  The two *global* PSG volumes live here too: `master_gain(volume)` (`SOUNDCNT_L`, 0–7 per side)
+  and `psg_volume_gain(volume)` (`SOUNDCNT_H`, 25/50/100%), which the mixer composes with
+  `Gain::then`.
 - **`_level`** normalizes the raw code from its own bit depth and applies the gain:
   `psg_level(high, gain)`, `wave_level(digit, gain)`, `fifo_level(sample, gain)`. The depths
   are named (`PSG_BITS = 1`, `WAVE_BITS = 4`, `FIFO_BITS = 8`) and the full-scale magnitude is
@@ -203,19 +206,49 @@ pub struct Gain(u32);          // a normalized volume, 0..=GAIN_FULL (256)
 Design decisions in it:
 
 - **`Gain` and `Level` are distinct types.** A gain is a factor, a level an amplitude; sharing
-  a type let one pass for the other. `Gain::scale` is the only bridge.
+  a type let one pass for the other. `Gain::scale` (a raw code) and `Gain::scale_level` (a
+  normalized `Level`) are the only bridges.
 - **Magnitudes are unsigned.** `FULL`, `GAIN_FULL` and `Gain`'s value are magnitudes, so
   `u32`; only `Level` and the raw code are signed. `scale` does the arithmetic in unsigned
   magnitudes and applies the sign last.
 - **The raw code is 8-bit, not `i32`.** A code is a bit, a 4-bit digit or an 8-bit sample; typing
   it `i32` had it masquerading as a `Level`.
 - **The per-source share of the mix is not here.** GBATEK: a PSG channel spans ±0x80, a FIFO
-  ±0x200. That weighting is the *mixer's*, so `level.rs` returns a normalized amplitude and the
-  mixer will weight a FIFO ×4. `FULL` is the level unit (it happens to equal a PSG's share, so
+  ±0x200. That weighting is the *mixer's*, so `level.rs` returns a normalized amplitude and
+  `mixer.rs` weights a FIFO ×4. `FULL` is the level unit (it happens to equal a PSG's share, so
   the mixer's PSG weight comes out to 1).
 
 The `_gain`/`_level` functions and the channels' `level`/`volume` methods are
 `#[allow(dead_code)]` until the driver and the mixer call them.
+
+## Mixer: `mixer.rs`
+
+The last stage of the y axis: the six channels' levels into the DAC's unsigned 10-bit stereo
+sample. It is a pure function (`Control::mix`) with no state, so the driver (below) can call it
+at the mix rate.
+
+- **Shares.** A PSG channel's `Level` is already ±`FULL` (0x80) and a FIFO's is the same scale,
+  so the mixer weights a FIFO ×4 — GBATEK: a FIFO reaches the full range (±0x200) against a
+  PSG's quarter (±0x80). That one per-source difference is one constant (`FIFO_SHARE`).
+- **Global volumes.** Each channel's own volume (the envelope, a wave level, a FIFO's 50/100%)
+  is already in its `Level`. The mixer applies the two that are global to the PSG: `SOUNDCNT_L`'s
+  per-side master volume (0–7) and `SOUNDCNT_H`'s PSG volume (25/50/100%), composed into one
+  `Gain` per side (`Gain::then`).
+- **Enables.** `SOUNDCNT_L`'s per-side PSG enables and `SOUNDCNT_H`'s per-side FIFO enables
+  gate each source on each output. `SOUNDCNT_L` really carries *two* master volumes (bits 0–2
+  right, 4–6 left), so `Control` is one `OutputMix` per output. `SOUNDCNT_H`'s FIFO enables are
+  interleaved (A right=8, A left=9, B right=12, B left=13), so `apu.rs` gathers them into a bit
+  per FIFO.
+- **Bias and clip.** Each enabled source is scaled (the global PSG gain on each PSG channel,
+  the ×4 share on each FIFO; `scale_level` wants a single channel's ±`FULL` level, so scaling
+  happens before summing), the sources are summed, the bias `0x200` lifts the signed mix into
+  the DAC's `0..=0x3FF`, and values outside clip (GBATEK: the six together can reach ±0x600).
+
+The register bit positions stay in `apu.rs` (`Apu::mixer`), which builds a `mixer::Control`;
+`mixer.rs` knows only volumes, enables and shares.
+
+*verify*: GBATEK gives the master volume's range (0–7) but not its ratio; `level.rs` reads
+0 = mute, 7 = full. It also reads `SOUNDCNT_H`'s PSG volume value 3 ("Prohibited") as 100%.
 
 ## Debugging
 
@@ -229,9 +262,6 @@ gaps were found.
 - **Frame sequencer.** 512 Hz: length at 256 Hz, envelope at 64 Hz, sweep at 128 Hz. Steps the
   envelope (`Envelope::step`) and, later, length and sweep. This is what turns the `*verify*`
   `Envelope::step` into a lived code path.
-- **Mixer.** `SOUNDCNT_L` master volume (0–7) and the per-channel L/R enables, `SOUNDCNT_H`'s
-  PSG volume and FIFO L/R enables and volumes; weight each source (the PSG/FIFO shares),
-  sum, add the bias `0x200`, clip to `0..0x3FF`. Deliberately next, and not before.
 - **`SOUNDBIAS` / DAC.** The PWM carrier and depth (9-bit/32.768 kHz down to 6-bit/262.144 kHz).
 - **Driving the clocks.** Calling `Divider::tick` (or predicting the next step) and
   `Fifo::pop` on timer overflows; the APU as a `Clocked` producer on the scheduler.
@@ -258,8 +288,10 @@ decoupled.
 - **Envelope**: loading its fields, saturating up and down, step-time-0 = off.
 - **Sample clocks**: the reload formulas, `Divider` counting/reload-waiting/restart, and that
   frequency writes and triggers reach the clocks.
-- **Levels**: every channel at its full scale, the gains (mute/25/50/75/100%, 50/100%), and the
-  gain/level distinction.
+- **Levels**: every channel at its full scale, the gains (mute/25/50/75/100%, 50/100%), the
+  global master/PSG gains, and the gain/level distinction.
+- **Mixer**: silence at the bias, a PSG channel's quarter, the FIFO ×4 share, the enables per
+  side, the master/PSG volumes, and clipping at both ends of the DAC's range.
 
 ## Order of work
 
@@ -274,5 +306,5 @@ decoupled.
 5. **Sample clocks** — the shared `Divider` and the per-channel reloads. **Done.**
 6. **Envelope** — the shared square/noise volume, wired to triggers. **Done.**
 7. **Levels and gains** — normalized `Level`, distinct `Gain`, unsigned magnitudes. **Done.**
-8. **Mixer** — scale each source, sum, bias, clip. **Next.**
+8. **Mixer** — scale each source, sum, bias, clip. **Done.**
 9. Frame sequencer, `SOUNDBIAS`/DAC, clock driving and FIFO/DMA, then the host output.

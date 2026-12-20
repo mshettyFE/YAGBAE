@@ -35,3 +35,26 @@ fn fifo_levels() {
     assert_eq!(fifo_level(127, fifo_gain(true)), 127);
     assert_eq!(fifo_level(127, fifo_gain(false)), 63, "50%");
 }
+
+/// The envelope gain scales the whole envelope, not just its maximum.
+#[test]
+fn envelope_gain_spans_zero_to_full() {
+    assert_eq!(psg_level(true, psg_gain(7)), MAX * 7 / 15);
+    assert_eq!(psg_level(true, psg_gain(8)), MAX * 8 / 15);
+    assert_eq!(psg_level(false, psg_gain(8)), -(MAX * 8 / 15));
+}
+
+/// The global volumes: master 0-7 and the `SOUNDCNT_H` PSG volume, composed with `then`.
+#[test]
+fn global_gains() {
+    assert_eq!(master_gain(0), Gain(0));
+    assert_eq!(master_gain(7), Gain(GAIN_FULL));
+    assert_eq!(master_gain(4), Gain(GAIN_FULL * 4 / 7));
+    assert_eq!(psg_volume_gain(0), Gain(GAIN_FULL * 25 / 100));
+    assert_eq!(psg_volume_gain(1), Gain(GAIN_FULL * 50 / 100));
+    assert_eq!(psg_volume_gain(2), Gain(GAIN_FULL));
+    assert_eq!(psg_volume_gain(3), Gain(GAIN_FULL), "3 is Prohibited; 100%");
+    assert_eq!(master_gain(7).then(psg_volume_gain(1)), psg_volume_gain(1));
+    assert_eq!(psg_volume_gain(1).scale_level(FULL as Level), FULL as Level / 2);
+    assert_eq!(master_gain(0).scale_level(FULL as Level), 0);
+}

@@ -13,6 +13,21 @@ pub const FULL: u32 = 0x80;
 /// Maximum gain value: magnitudes run `0..=GAIN_FULL`, the same units for every channel.
 const GAIN_FULL: u32 = 256;
 
+/// A percentage volume's full scale
+const PERCENT_FULL: u32 = 100;
+
+/// The PSG master-volume field's full-scale value: `SOUNDCNT_L` bits 0-2 (right) and 4-6 (left),
+/// 3 bits, so `2^3 - 1`.
+const MASTER_VOLUME_FULL: u8 = 7;
+
+/// The envelope volume field's full-scale value: the square/noise control bits 12-15, 4 bits,
+/// so `2^4 - 1`.
+const ENVELOPE_FULL: u8 = 15;
+
+/// A 2-bit volume field's mask: the wave volume (`SOUND3CNT_H` bits 13-14) and the PSG volume
+/// (`SOUNDCNT_H` bits 0-1).
+const VOLUME_MASK: u8 = 0b11;
+
 /// The channels' sample depths, in bits: a PSG bit, a 4-bit wave digit, an 8-bit Direct Sound
 /// sample. A signed code of `n` bits reaches a magnitude of `2^(n-1)`.
 const PSG_BITS: u32 = 1;
@@ -37,24 +52,43 @@ impl Gain {
         let magnitude = magnitude as Level;
         if value < 0 { -magnitude } else { magnitude }
     }
+
+    /// Scale a normalized `Level` (already \pm`FULL`, from the `_level` functions) by this gain.
+    pub fn scale_level(self, level: Level) -> Level {
+        level * self.0 as Level / GAIN_FULL as Level
+    }
+
+    /// This gain composed with `other`.
+    pub fn then(self, other: Gain) -> Gain {
+        Gain(self.0 * other.0 / GAIN_FULL)
+    }
 }
 
 /// A square or noise channel's volume: the envelope volume (0–15).
 /// *verify*: the envelope-to-gain scaling.
 pub fn psg_gain(volume: u8) -> Gain {
-    let scaling_factor = volume as u32 /15; 
-    Gain(scaling_factor * GAIN_FULL)
+    Gain(volume.min(ENVELOPE_FULL) as u32 * GAIN_FULL / ENVELOPE_FULL as u32)
 }
 
 /// `SOUND3CNT_H`'s wave volume (bits 13–14): mute, 100%, 50% or 25%. Bit 15 forces 75%.
-pub fn wave_gain(volume: u16, force75: bool) -> Gain {
-    let scaling_factor =  if force75 { 75 } else { [0, 100, 50, 25][(volume & 3) as usize] };
-    Gain(scaling_factor * GAIN_FULL   / 100)
+pub fn wave_gain(volume: u8, force75: bool) -> Gain {
+    let scaling_factor = if force75 { 75 } else { [0, PERCENT_FULL, 50, 25][(volume & VOLUME_MASK) as usize] };
+    Gain(scaling_factor * GAIN_FULL / PERCENT_FULL)
 }
 
 /// `SOUNDCNT_H`'s FIFO volume bit: 50% or 100%.
 pub fn fifo_gain(volume100: bool) -> Gain {
-    Gain(if volume100 { 100 } else { 50 } * GAIN_FULL / 100)
+    Gain(if volume100 { PERCENT_FULL } else { 50 } * GAIN_FULL / PERCENT_FULL)
+}
+
+/// `SOUNDCNT_L` bits 0-2 / 4-6: the PSG channels' master volume (0-7) for one side.
+pub fn master_gain(volume: u8) -> Gain {
+    Gain((volume & MASTER_VOLUME_FULL) as u32 * GAIN_FULL / MASTER_VOLUME_FULL as u32)
+}
+
+/// `SOUNDCNT_H` bits 0-1: the PSG channels' volume. *verify*: value 3 is "Prohibited"; 100% here.
+pub fn psg_volume_gain(volume: u8) -> Gain {
+    Gain([25, 50, PERCENT_FULL, PERCENT_FULL][(volume & VOLUME_MASK) as usize] * GAIN_FULL / PERCENT_FULL)
 }
 
 /// A square or noise channel's level: its high/low bit at `gain`.
