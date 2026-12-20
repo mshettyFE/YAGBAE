@@ -82,6 +82,7 @@ fn replay_and_state_paths() {
     assert_eq!(replay_path(Path::new("/games/emerald.gba"), Some(Path::new("/saves"))), Path::new("/saves/emerald.replay"));
     assert_eq!(state_path(Path::new("/games/emerald.gba"), None), Path::new("/games/emerald.state"));
     assert_eq!(screenshot_path(Path::new("/games/emerald.gba"), None), Path::new("/games/emerald.png"));
+    assert_eq!(timeline_path(Path::new("/games/emerald.gba"), None), Path::new("/games/emerald.timeline"));
 }
 
 #[test]

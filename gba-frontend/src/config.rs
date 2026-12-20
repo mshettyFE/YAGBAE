@@ -10,6 +10,7 @@ use toml::{Table, Value};
 
 use eframe::egui;
 use gba_core::state::Button;
+use gba_core::trace::TimelineCapacity;
 
 use crate::keys::{Action, ButtonKeys, Chord, Hotkeys, KeyTaken, KeyUse};
 
@@ -23,6 +24,7 @@ pub struct Config {
     pub video: Video,
     pub input: Input,
     pub saves: Saves,
+    pub debug: Debug,
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq)]
@@ -159,6 +161,65 @@ impl Default for Saves {
     }
 }
 
+/// The debugger's recording: the timeline, and whether it starts on.
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct Debug {
+    /// Record the timeline from start-up. The `timeline` action switches it while running.
+    pub on: bool,
+    /// Each ring's size.
+    pub timeline: Timeline,
+}
+
+impl Debug {
+    /// The timeline's ring sizes, as the core's capacity (all at least 1).
+    pub fn capacity(&self) -> TimelineCapacity {
+        self.timeline.capacity()
+    }
+}
+
+impl Default for Debug {
+    fn default() -> Debug {
+        Debug { on: false, timeline: TimelineCapacity::default().into() }
+    }
+}
+
+/// The timeline's ring sizes (`[debug.timeline]`): the most entries each kind of history keeps.
+#[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct Timeline {
+    pub events: usize,
+    pub io: usize,
+    pub steps: usize,
+    pub dma: usize,
+    pub input: usize,
+    pub backup: usize,
+}
+
+impl Timeline {
+    pub fn capacity(self) -> TimelineCapacity {
+        TimelineCapacity { events: self.events, io: self.io, steps: self.steps, dma: self.dma, input: self.input, backup: self.backup }
+    }
+
+    /// Each ring's name and size, for validation and messages.
+    pub fn sizes(self) -> [(&'static str, usize); 6] {
+        [
+            ("events", self.events),
+            ("io", self.io),
+            ("steps", self.steps),
+            ("dma", self.dma),
+            ("input", self.input),
+            ("backup", self.backup),
+        ]
+    }
+}
+
+impl From<TimelineCapacity> for Timeline {
+    fn from(capacity: TimelineCapacity) -> Timeline {
+        Timeline { events: capacity.events, io: capacity.io, steps: capacity.steps, dma: capacity.dma, input: capacity.input, backup: capacity.backup }
+    }
+}
+
 impl Config {
     /// The defaults as a table: what a file is merged onto.
     pub fn defaults() -> Table {
@@ -193,6 +254,11 @@ impl Config {
         let config: Config = Value::Table(table).try_into().map_err(|error: toml::de::Error| error.to_string())?;
         if config.video.scale > MAX_SCALE {
             return Err(format!("video.scale is {}; at most {MAX_SCALE} (0 = the largest that fits)", config.video.scale));
+        }
+        for (name, size) in config.debug.timeline.sizes() {
+            if size == 0 {
+                return Err(format!("debug.timeline.{name} must be at least 1"));
+            }
         }
         config.input.check()?;
         Ok(config)

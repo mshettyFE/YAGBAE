@@ -489,6 +489,11 @@ impl Gba {
         self.hardware.timeline_dump()
     }
 
+    /// Whether the timeline is recording.
+    pub fn timeline_enabled(&self) -> bool {
+        self.hardware.timeline_enabled()
+    }
+
     /// Start profiling: count every bus access (fetches, data reads, writes) per address. Off
     /// by default, since it costs a map update per access; switch on or off between runs.
     pub fn enable_profile(&mut self) {

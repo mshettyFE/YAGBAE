@@ -139,6 +139,13 @@ pub fn screenshot_path(rom: &Path, directory: Option<&Path>) -> PathBuf {
     directory.join(name).with_extension("png")
 }
 
+/// Where a timeline dump goes: `<rom name>.timeline`, beside the save.
+pub fn timeline_path(rom: &Path, directory: Option<&Path>) -> PathBuf {
+    let name = rom.file_stem().map(|stem| stem.to_os_string()).unwrap_or_else(|| "game".into());
+    let directory = directory.or_else(|| rom.parent()).unwrap_or(Path::new(""));
+    directory.join(name).with_extension("timeline")
+}
+
 /// A replay being recorded: the start state (captured when recording is turned on) and the
 /// bounds of the run. The input log itself lives in the `Gba` (`start_recording` /
 /// `stop_recording`), recorded from `set_keys` once; `file` takes it at export.

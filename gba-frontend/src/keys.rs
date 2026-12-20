@@ -186,6 +186,8 @@ pub enum Action {
     FrameAdvance,
     Screenshot,
     ReplayRecord,
+    TimelineToggle,
+    Dump,
 }
 
 /// How an action reacts to its chord.
@@ -217,6 +219,8 @@ const ACTION_INFO: &[ActionInfo] = &[
     ActionInfo { action: Action::FrameAdvance, name: "frame_advance", kind: ActionKind::Repeat, default: Some(Chord::key(egui::Key::N)) },
     ActionInfo { action: Action::Screenshot, name: "screenshot", kind: ActionKind::Press, default: Some(Chord::key(egui::Key::F12)) },
     ActionInfo { action: Action::ReplayRecord, name: "replay", kind: ActionKind::Toggle, default: Some(Chord::key(egui::Key::F7)) },
+    ActionInfo { action: Action::TimelineToggle, name: "timeline", kind: ActionKind::Toggle, default: Some(Chord::shift(egui::Key::T)) },
+    ActionInfo { action: Action::Dump, name: "dump", kind: ActionKind::Press, default: Some(Chord::shift(egui::Key::D)) },
 ];
 
 impl Action {

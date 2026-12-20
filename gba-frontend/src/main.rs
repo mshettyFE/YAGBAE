@@ -20,7 +20,7 @@ use gba_core::{Cartridge, Gba, crc32};
 use app::Emulator;
 use config::Config;
 use games::Games;
-use session::{game_code, replay_path, save_path, screenshot_path, state_path};
+use session::{game_code, replay_path, save_path, screenshot_path, state_path, timeline_path};
 use store::{Files, Store};
 use web_time::Instant;
 
@@ -152,6 +152,7 @@ fn run(rom_path: &Path, config: Option<PathBuf>) -> Result<(), String> {
     let replay_path = replay_path(rom_path, config.saves.directory.as_deref());
     let state_path = state_path(rom_path, config.saves.directory.as_deref());
     let screenshot_path = screenshot_path(rom_path, config.saves.directory.as_deref());
+    let timeline_path = timeline_path(rom_path, config.saves.directory.as_deref());
     if let Some(save) = store.load(&save_path)? {
         cartridge = cartridge.with_save(&save);
     }
@@ -171,7 +172,11 @@ fn run(rom_path: &Path, config: Option<PathBuf>) -> Result<(), String> {
         _ => None,
     };
 
-    let gba = if config.system.skip_boot { Gba::with_bios(cartridge, &bios) } else { Gba::boot(cartridge, &bios) };
+    let mut gba = if config.system.skip_boot { Gba::with_bios(cartridge, &bios) } else { Gba::boot(cartridge, &bios) };
+    if config.debug.on {
+        gba.enable_timeline(config.debug.capacity());
+        println!("timeline: on");
+    }
     let emulator = Emulator {
         gba,
         bindings: config.input.buttons.bindings(),
@@ -191,6 +196,8 @@ fn run(rom_path: &Path, config: Option<PathBuf>) -> Result<(), String> {
         game_code: code,
         replay_path,
         state_path,
+        timeline_path,
+        timeline_capacity: config.debug.capacity(),
         started: Instant::now(),
         frames: 0,
         texture: None,

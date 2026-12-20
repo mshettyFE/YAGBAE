@@ -66,6 +66,10 @@ pub struct Emulator {
     /// Where a replay and its paired start state go.
     pub replay_path: PathBuf,
     pub state_path: PathBuf,
+    /// Where a timeline dump goes: `<rom name>.timeline`.
+    pub timeline_path: PathBuf,
+    /// The ring sizes the timeline is enabled with (`[debug.timeline]`).
+    pub timeline_capacity: gba_core::trace::TimelineCapacity,
     /// When emulation started, and the frames counted since (run, or given up on).
     pub started: Instant,
     pub frames: u64,
@@ -145,6 +149,39 @@ impl Emulator {
         }
     }
 
+    /// Turn the timeline on (with the configured ring sizes) or off, while running.
+    fn toggle_timeline(&mut self) {
+        if self.gba.timeline_enabled() {
+            self.gba.disable_timeline();
+            println!("timeline: off");
+        } else {
+            self.gba.enable_timeline(self.timeline_capacity);
+            println!("timeline: on");
+        }
+    }
+
+    /// Write the timeline (if on) and the active input recording to files: `<name>.timeline`, and
+    /// the `<name>.replay`/`<name>.state` pair when a replay is being recorded.
+    fn dump(&self) {
+        match self.gba.timeline_dump() {
+            Some(timeline) => match self.store.save(&self.timeline_path, timeline.as_bytes()) {
+                Ok(()) => println!("timeline: wrote {}", self.timeline_path.display()),
+                Err(error) => eprintln!("{error}"),
+            },
+            None => println!("timeline: off; bind `timeline` and turn it on to record"),
+        }
+        if let Some(recording) = &self.recording {
+            let log = self.gba.recording().cloned().unwrap_or_default();
+            if let Err(error) = self.store.save(&self.replay_path, recording.file(&log).as_bytes()) {
+                eprintln!("{error}");
+            }
+            if let Err(error) = self.store.save(&self.state_path, recording.state()) {
+                eprintln!("{error}");
+            }
+            println!("dump: wrote {} and {}", self.replay_path.display(), self.state_path.display());
+        }
+    }
+
     /// Fire the press/toggle actions whose chords were pressed, and report what they ask for.
     /// Returns the held GBA buttons, where a button is suppressed when the key it is bound to is
     /// the base of a *held* action chord: the chord does its action, and the game doesn't also
@@ -182,6 +219,8 @@ impl Emulator {
                 Action::FrameAdvance => demands.advance = true,
                 Action::Screenshot => self.screenshot(),
                 Action::ReplayRecord => self.toggle_replay(),
+                Action::TimelineToggle => self.toggle_timeline(),
+                Action::Dump => self.dump(),
                 Action::FastForward => {}
             }
         }
@@ -291,6 +330,8 @@ mod tests {
             game_code: Some("TEST".into()),
             replay_path: dir.join("game.replay"),
             state_path: dir.join("game.state"),
+            timeline_path: dir.join("game.timeline"),
+            timeline_capacity: gba_core::trace::TimelineCapacity::all(16),
             started: Instant::now(),
             frames: 0,
             texture: None,
@@ -316,6 +357,31 @@ mod tests {
         assert!(replay.starts_with("rom crc32=12345678 code=TEST\n"), "{replay}");
         assert!(replay.contains(&format!("state crc32={:08x}", crc32(&state))), "the header names the state beside it: {replay}");
         assert!(replay.ends_with(&format!("---\n{cycle} -")), "the log starts at the captured cycle: {replay}");
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    /// The timeline toggle turns tracing on with the configured rings and off again; the dump
+    /// writes the timeline, and an active recording's pair.
+    #[test]
+    fn timeline_toggle_and_dump() {
+        let dir = std::env::temp_dir().join(format!("gba-frontend-timeline-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let mut emulator = emulator(&dir);
+
+        emulator.toggle_timeline();
+        assert!(emulator.gba.timeline_enabled(), "the toggle turned it on");
+        emulator.gba.run(1);
+        emulator.dump();
+        let timeline = std::fs::read_to_string(&emulator.timeline_path).unwrap();
+        assert!(timeline.starts_with("# timeline:"), "{timeline}");
+
+        emulator.toggle_timeline();
+        assert!(!emulator.gba.timeline_enabled(), "the toggle turned it off");
+
+        emulator.toggle_replay();
+        emulator.gba.run(1);
+        emulator.dump();
+        assert!(emulator.replay_path.exists() && emulator.state_path.exists(), "the pair is written");
         std::fs::remove_dir_all(&dir).ok();
     }
 

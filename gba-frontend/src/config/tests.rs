@@ -27,6 +27,10 @@ fn the_default_file() {
         "[input.hotkeys]",
         "fast_forward = \"Tab\"",
         "pause = \"P\"",
+        "[debug]",
+        "on = false",
+        "[debug.timeline]",
+        "events = 4096",
         "write_after_ms = 1000",
     ] {
         assert!(file.contains(line), "{line:?} missing from:\n{file}");
@@ -37,6 +41,21 @@ fn the_default_file() {
 #[test]
 fn an_empty_file_is_the_defaults() {
     assert_eq!(Config::parse(""), Ok(Config::default()));
+}
+
+#[test]
+fn the_debug_table_sets_the_timeline() {
+    let config = Config::parse("[debug]\non = true\n\n[debug.timeline]\nevents = 8\n").unwrap();
+    assert!(config.debug.on);
+    assert_eq!(config.debug.timeline.events, 8);
+    assert_eq!(config.debug.capacity().events, 8);
+    assert_eq!(config.debug.timeline.io, TimelineCapacity::default().io, "the rest keep their defaults");
+}
+
+#[test]
+fn a_zero_ring_is_refused() {
+    let error = Config::parse("[debug.timeline]\nbackup = 0").unwrap_err();
+    assert!(error.contains("debug.timeline.backup"), "{error}");
 }
 
 /// A file overrides only what it names, down to single keys in nested tables.
