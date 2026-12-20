@@ -2,6 +2,7 @@
 //! properly
 
 mod bus_latch;
+pub(crate) mod apu;
 pub(crate) mod cartridge;
 mod clocked;
 pub(crate) mod dma;
@@ -30,6 +31,7 @@ use memory_map::{Mapping, Target, decode};
 use ppu::{Ppu, Region};
 pub(crate) use ppu::Rendering;
 use bus_latch::BusLatches;
+use apu::Apu;
 use cartridge::{Cartridge, Save};
 use dma::{DMA_FIRST, DMA_LAST, Dma, Transfer};
 use scheduler::{Event, Scheduler};
@@ -108,6 +110,10 @@ pub(crate) struct HardwareState {
     dma: Dma,
     /// Producer: the four timers' overflows (see `timers`).
     timers: Timers,
+    /// The sound registers. Consumer: their read/write mechanics (see `apu`); the engine is
+    /// not here yet. `default` so a state from before the APU decodes.
+    #[serde(default)]
+    apu: Apu,
     /// `POSTFLG`, and `HALTCNT`'s power-down (see `system_control`).
     system_control: SystemControl,
     /// The buttons, as the host last set them (see `keypad`).
@@ -150,6 +156,7 @@ impl Hardware {
                 ppu: Ppu::new(rendering),
                 dma: Dma::default(),
                 timers: Timers::new(timing),
+                apu: Apu::default(),
                 system_control: SystemControl::default(),
                 keypad: Keypad::default(),
                 serial: Serial::default(),

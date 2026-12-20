@@ -1,0 +1,196 @@
+//! The APU registers: reset values, which bits are writable and readable, byte writes, Wave
+//! RAM, the FIFOs, and the `SOUNDCNT_X` / `SOUNDCNT_H` side effects.
+
+use super::*;
+
+const SOUND1CNT_L: u32 = 0x060;
+const SOUND1CNT_H: u32 = 0x062;
+const SOUND1CNT_X: u32 = 0x064;
+const SOUND2CNT_L: u32 = 0x068;
+const SOUND2CNT_H: u32 = 0x06C;
+const SOUND3CNT_L: u32 = 0x070;
+const SOUND3CNT_H: u32 = 0x072;
+const SOUND3CNT_X: u32 = 0x074;
+const SOUND4CNT_L: u32 = 0x078;
+const SOUND4CNT_H: u32 = 0x07C;
+const WAVE0_L: u32 = 0x090;
+const FIFO_A_L: u32 = 0x0A0;
+const FIFO_A_H: u32 = 0x0A2;
+const FIFO_B_L: u32 = 0x0A4;
+
+/// Every control halfword at `offset`, in order.
+fn offsets(first: u32, last: u32) -> impl Iterator<Item = u32> {
+    (first..=last).step_by(2)
+}
+
+/// `apu`'s FIFO `a`'s bytes, oldest first.
+fn drain(fifo: &mut Fifo) -> Vec<u8> {
+    std::iter::from_fn(|| fifo.pop()).collect()
+}
+
+/// Power-on: `SOUNDBIAS` alone is non-zero; the rest of the block reads 0.
+#[test]
+fn reset_defaults_to_soundbias_only() {
+    let apu = Apu::default();
+    assert_eq!(apu.read(SOUNDBIAS), 0x0200);
+    for offset in offsets(CONTROL_FIRST, CONTROL_LAST).filter(|&offset| offset != SOUNDBIAS) {
+        assert_eq!(apu.read(offset), 0, "at {offset:#x}");
+    }
+    for offset in offsets(WAVE_FIRST, WAVE_LAST).chain(offsets(FIFO_FIRST, FIFO_LAST)) {
+        assert_eq!(apu.read(offset), 0, "at {offset:#x}");
+    }
+}
+
+/// A write of all ones leaves each control register's bits that exist
+#[test]
+fn control_registers_keep_the_bits_that_exist() {
+    let cases = [
+        (SOUND1CNT_L, 0x007F),
+        (SOUND1CNT_H, 0xFFC0),
+        (SOUND1CNT_X, 0x4000),
+        (SOUND2CNT_L, 0xFFC0),
+        (SOUND2CNT_H, 0x4000),
+        (SOUND3CNT_L, 0x00E0),
+        (SOUND3CNT_H, 0xE000),
+        (SOUND3CNT_X, 0x4000),
+        (SOUND4CNT_L, 0xFF00),
+        (SOUND4CNT_H, 0x40FF),
+        (SOUNDCNT_L, 0xFF77),
+        (SOUNDCNT_H, 0x770F),
+        (SOUNDCNT_X, 0x0080),
+        (SOUNDBIAS, 0xC3FE),
+    ];
+    for (offset, mask) in cases {
+        let mut apu = Apu::default();
+        apu.write(offset, 0xFFFF, ByteMask::Both);
+        assert_eq!(apu.read(offset), mask, "at {offset:#x}");
+    }
+}
+
+/// Unused halfwords (the gaps in the block) drop writes and read 0.
+#[test]
+fn unused_registers_drop_writes_and_read_zero() {
+    let mut apu = Apu::default();
+    for offset in [0x066, 0x06A, 0x06E, 0x076, 0x07A, 0x07E, 0x086, 0x08A, 0x08C, 0x08E] {
+        apu.write(offset, 0xFFFF, ByteMask::Both);
+        assert_eq!(apu.read(offset), 0, "at {offset:#x}");
+    }
+}
+
+/// A byte write touches only its byte, of the bits that exist (`SOUNDCNT_L` bit 3 doesn't).
+#[test]
+fn byte_writes_merge_into_the_halfword() {
+    let mut apu = Apu::default();
+    apu.write(SOUNDCNT_L, 0x000F, ByteMask::Low);
+    assert_eq!(apu.read(SOUNDCNT_L), 0x0007, "bit 3 isn't writable");
+    apu.write(SOUNDCNT_L, 0xDD00, ByteMask::High);
+    assert_eq!(apu.read(SOUNDCNT_L), 0xDD07);
+}
+
+/// `SOUNDCNT_X`'s status bits (0–3) are read-only: they come from the channels, not a write.
+#[test]
+fn soundcnt_x_status_bits_are_read_only() {
+    let mut apu = Apu::default();
+    apu.write(SOUNDCNT_X, 0x000F, ByteMask::Both);
+    assert_eq!(apu.read(SOUNDCNT_X), 0x0000);
+}
+
+/// Wave RAM round-trips, all 8 halfwords (the banks aren't modelled yet).
+#[test]
+fn wave_ram_round_trips() {
+    let mut apu = Apu::default();
+    for offset in offsets(WAVE_FIRST, WAVE_LAST) {
+        apu.write(offset, 0x1000 | offset as u16, ByteMask::Both);
+    }
+    for offset in offsets(WAVE_FIRST, WAVE_LAST) {
+        assert_eq!(apu.read(offset), 0x1000 | offset as u16, "at {offset:#x}");
+    }
+}
+
+/// A write to a FIFO queues its bytes little-endian (Data0 first); status/control bits don't
+/// leak into it, and a read is 0.
+#[test]
+fn fifo_writes_push_little_endian_bytes() {
+    let mut apu = Apu::default();
+    apu.write(FIFO_A_L, 0x1234, ByteMask::Both);
+    apu.write(FIFO_A_H, 0xAABB, ByteMask::Both);
+    assert_eq!(apu.read(FIFO_A_L), 0, "write-only");
+    assert_eq!(drain(&mut apu.fifo_a), [0x34, 0x12, 0xBB, 0xAA]);
+    assert_eq!(drain(&mut apu.fifo_b), [], "A's write didn't reach B");
+}
+
+/// A byte write queues just its byte.
+#[test]
+fn fifo_byte_writes_push_one_byte() {
+    let mut apu = Apu::default();
+    apu.write(FIFO_A_L, 0x0055, ByteMask::Low);
+    apu.write(FIFO_A_H, 0x6600, ByteMask::High);
+    assert_eq!(drain(&mut apu.fifo_a), [0x55, 0x66]);
+}
+
+/// `SOUNDCNT_H` bits 11 and 15 reset their FIFO; they aren't stored.
+#[test]
+fn soundcnt_h_reset_bits_clear_the_fifos() {
+    let mut apu = Apu::default();
+    apu.write(FIFO_A_L, 0x0102, ByteMask::Both);
+    apu.write(FIFO_B_L, 0x0304, ByteMask::Both);
+    apu.write(SOUNDCNT_H, FIFO_A_RESET.mask(), ByteMask::Both);
+    assert_eq!(apu.read(SOUNDCNT_H), 0, "the reset bits aren't stored");
+    assert_eq!(drain(&mut apu.fifo_a), [], "A reset");
+    assert_eq!(drain(&mut apu.fifo_b), [0x04, 0x03], "B untouched");
+    apu.write(SOUNDCNT_H, FIFO_B_RESET.mask(), ByteMask::Both);
+    assert_eq!(drain(&mut apu.fifo_b), [], "B reset");
+}
+
+/// Clearing the master enable resets the PSG registers (`0x060`–`0x080`) and `SOUNDCNT_H`'s
+/// low byte, but leaves `SOUNDBIAS`, Wave RAM and the FIFOs.
+#[test]
+fn clearing_the_master_enable_resets_the_psg_registers() {
+    let mut apu = Apu::default();
+    apu.write(SOUND1CNT_L, 0x007F, ByteMask::Both);
+    apu.write(SOUND3CNT_L, 0x00E0, ByteMask::Both);
+    apu.write(SOUNDCNT_L, 0xFF77, ByteMask::Both);
+    apu.write(SOUNDCNT_H, 0x770F, ByteMask::Both);
+    apu.write(SOUNDBIAS, 0xC3FE, ByteMask::Both);
+    apu.write(WAVE0_L, 0xABCD, ByteMask::Both);
+    apu.write(FIFO_A_L, 0x1234, ByteMask::Both);
+
+    apu.write(SOUNDCNT_X, 0x0000, ByteMask::Both);
+
+    for offset in offsets(CONTROL_FIRST, SOUNDCNT_L) {
+        assert_eq!(apu.read(offset), 0, "PSG register {offset:#x} cleared");
+    }
+    assert_eq!(apu.read(SOUNDCNT_H), 0x7700, "SOUNDCNT_H keeps its high byte");
+    assert_eq!(apu.read(SOUNDBIAS), 0xC3FE, "SOUNDBIAS is kept");
+    assert_eq!(apu.read(WAVE0_L), 0xABCD, "Wave RAM is kept");
+    assert_eq!(drain(&mut apu.fifo_a), [0x34, 0x12], "the FIFO is kept");
+}
+
+/// Setting the master enable keeps the PSG registers.
+#[test]
+fn setting_the_master_enable_keeps_the_psg_registers() {
+    let mut apu = Apu::default();
+    apu.write(SOUND1CNT_L, 0x007F, ByteMask::Both);
+    apu.write(SOUNDCNT_X, 0x0080, ByteMask::Both);
+    assert_eq!(apu.read(SOUND1CNT_L), 0x007F);
+    assert_eq!(apu.read(SOUNDCNT_X), 0x0080);
+}
+
+/// Through the bus: the sound block is owned now, so it no longer shows up as missing
+/// hardware, while the gap before it still does.
+#[test]
+fn the_bus_routes_sound_registers_to_the_apu() {
+    use crate::bus::Access::NonSeq;
+    use crate::bus::Bus;
+    use crate::hardware::Hardware;
+
+    let mut hw = Hardware::default();
+    hw.write16(0x0400_0060, 0xFFFF, NonSeq);
+    assert_eq!(hw.read16(0x0400_0060, NonSeq).value, 0x007F);
+
+    hw.enable_profile();
+    hw.write16(0x0400_0060, 1, NonSeq); // the APU: implemented
+    hw.write16(0x0400_0058, 1, NonSeq); // the gap: still unimplemented
+    let missing: Vec<u32> = hw.missing_hardware().entries.into_iter().map(|(key, _)| key.address).collect();
+    assert_eq!(missing, [0x0400_0058]);
+}

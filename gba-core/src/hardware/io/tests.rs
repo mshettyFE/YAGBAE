@@ -129,12 +129,12 @@ fn byte_masks_merge_writes() {
 #[test]
 fn unowned_registers_fall_back_to_storage() {
     let mut hw = Hardware::default();
-    let sound1cnt = IO + 0x060; // SOUND1CNT_L and _H: no sound yet
-    hw.write32(sound1cnt, 0xAABB_CCDD, NonSeq);
-    assert_eq!(hw.read32(sound1cnt, NonSeq).value, 0xAABB_CCDD);
-    hw.write8(sound1cnt + 1, 0x11, NonSeq);
-    assert_eq!(read16(&mut hw, sound1cnt), 0x11DD);
-    assert_eq!(hw.read8(sound1cnt + 3, NonSeq).value, 0xAA);
+    let unowned = IO + 0x058; // the gap between the PPU's registers and the APU's
+    hw.write32(unowned, 0xAABB_CCDD, NonSeq);
+    assert_eq!(hw.read32(unowned, NonSeq).value, 0xAABB_CCDD);
+    hw.write8(unowned + 1, 0x11, NonSeq);
+    assert_eq!(read16(&mut hw, unowned), 0x11DD);
+    assert_eq!(hw.read8(unowned + 3, NonSeq).value, 0xAA);
 }
 
 /// IME's register is bit 0 only; the halfword after it (0x20A) is fallback storage, so a word
@@ -222,7 +222,7 @@ mod profile {
     use crate::bus::Size;
     use crate::profile::{AccessKey, AccessKind};
 
-    const SOUND1CNT_L: u32 = IO + 0x060; // no device yet
+    const UNOWNED: u32 = IO + 0x058; // the gap before the APU: no device yet
 
     fn key(address: u32, size: Size, kind: AccessKind) -> AccessKey {
         AccessKey { address, size, kind }
@@ -269,13 +269,13 @@ mod profile {
         read16(&mut hw, DISPSTAT_ADDR); // implemented
         hw.write16(IME, 1, NonSeq); // implemented
         hw.write32(IME, 0x0001_0001, NonSeq); // IME plus unimplemented 0x20A
-        hw.write16(SOUND1CNT_L, 1, NonSeq); // unimplemented
+        hw.write16(UNOWNED, 1, NonSeq); // unimplemented
         hw.read16(0x0100_0000, NonSeq); // unmapped
         hw.write32(0x0300_0000, 1, NonSeq); // RAM
         let missing: Vec<AccessKey> = hw.missing_hardware().entries.into_iter().map(|(key, _)| key).collect();
         assert_eq!(
             missing,
-            [key(0x0100_0000, Size::Half, AccessKind::Read), key(SOUND1CNT_L, Size::Half, AccessKind::Write), key(IME, Size::Word, AccessKind::Write)]
+            [key(0x0100_0000, Size::Half, AccessKind::Read), key(UNOWNED, Size::Half, AccessKind::Write), key(IME, Size::Word, AccessKind::Write)]
         );
     }
 
@@ -285,14 +285,14 @@ mod profile {
     fn ignores_the_debugger_and_toggles() {
         let mut hw = Hardware::default();
         hw.enable_profile();
-        hw.peek::<u16>(SOUND1CNT_L);
-        hw.poke::<u16>(SOUND1CNT_L, 1);
+        hw.peek::<u16>(UNOWNED);
+        hw.poke::<u16>(UNOWNED, 1);
         assert!(hw.profile().is_empty());
-        hw.write16(SOUND1CNT_L, 1, NonSeq);
+        hw.write16(UNOWNED, 1, NonSeq);
         assert_eq!(hw.profile().total(), 1);
         hw.disable_profile();
         assert!(hw.profile().is_empty());
-        hw.write16(SOUND1CNT_L, 1, NonSeq);
+        hw.write16(UNOWNED, 1, NonSeq);
         hw.enable_profile();
         assert!(hw.profile().is_empty(), "nothing counted while off");
     }

@@ -27,10 +27,13 @@ fn booted(rom: &[u8]) -> Gba {
 
 /// IO registers where the real boot and `skip_bios` differ, and why. Everything else in the IO
 /// block reads the same.
-const IO_DIFFERENCES: [(u32, &str); 5] = [
+///
+/// `SOUND3CNT_L` (`0x070`) used to be here: this BIOS's `RegisterRamReset` writes `0x70`, which
+/// the old plain storage kept. With the APU modelling `SOUNDCNT_X`, the BIOS's later disable
+/// (`bit 7` clear) resets the PSG registers (`hardware/apu.rs`), so both boots read 0.
+const IO_DIFFERENCES: [(u32, &str); 4] = [
     (0x004, "DISPSTAT: its flags depend on the line the boot ended on"),
     (0x006, "VCOUNT: the line the boot ended on"),
-    (0x070, "SOUND3CNT_L: this BIOS's RegisterRamReset writes 0x70; not on its list of the official BIOS's values"),
     (0x158, "JOYSTAT: RegisterRamReset clears JOY_TRANS, and writing JOY_TRANS sets bit 1 (GBATEK); whether the official BIOS's does is unknown, so skip_bios leaves it 0"),
     (0x300, "POSTFLG: this BIOS doesn't set it; the official one does (GBATEK), and skip_bios follows that"),
 ];

@@ -10,6 +10,7 @@
 //! debugger's `peek`. Running due events first (the IO sync point) is the bus path's job, in
 //! `Hardware::read` / `write`.
 
+use super::apu::{APU_FIRST, APU_LAST};
 use super::dma::{DMA_FIRST, DMA_LAST};
 use super::interrupts::{IE, IF, IME};
 use super::keypad::{KEYCNT, KEYINPUT};
@@ -58,6 +59,7 @@ enum Owner {
     Ppu,
     Dma,
     Timers,
+    Apu,
     SystemControl,
     Keypad,
     Serial,
@@ -72,6 +74,7 @@ fn owner(offset: u32) -> Option<Owner> {
         LCD_FIRST..=LCD_LAST => Some(Owner::Ppu),
         DMA_FIRST..=DMA_LAST => Some(Owner::Dma),
         TIMERS_FIRST..=TIMERS_LAST => Some(Owner::Timers),
+        APU_FIRST..=APU_LAST => Some(Owner::Apu),
         SYSTEM_CONTROL => Some(Owner::SystemControl),
         KEYINPUT | KEYCNT => Some(Owner::Keypad),
         SIO_FIRST..=SIO_LAST | RCNT | JOYCNT | JOY_FIRST..=JOY_LAST => Some(Owner::Serial),
@@ -118,6 +121,7 @@ impl Hardware {
             Some(Owner::Ppu) => self.state.ppu.read(offset),
             Some(Owner::Dma) => self.state.dma.read(offset),
             Some(Owner::Timers) => self.state.timers.read(offset, self.state.scheduler.now),
+            Some(Owner::Apu) => self.state.apu.read(offset),
             Some(Owner::SystemControl) => self.state.system_control.read(),
             Some(Owner::Keypad) => self.state.keypad.read(offset),
             Some(Owner::Serial) => self.state.serial.read(offset),
@@ -135,6 +139,7 @@ impl Hardware {
             Some(Owner::Ppu) => self.state.ppu.write(offset, value, mask, self.state.latches.in_bios(), self.state.scheduler.now),
             Some(Owner::Dma) => self.state.dma.write(offset, value, mask),
             Some(Owner::Timers) => self.state.timers.write(offset, value, mask, &mut self.state.scheduler),
+            Some(Owner::Apu) => self.state.apu.write(offset, value, mask),
             Some(Owner::SystemControl) => self.state.system_control.write(value, mask),
             Some(Owner::Keypad) => self.state.keypad.write(offset, value, mask, &mut self.state.interrupts),
             Some(Owner::Serial) => self.state.serial.write(offset, value, mask, &mut self.state.interrupts),

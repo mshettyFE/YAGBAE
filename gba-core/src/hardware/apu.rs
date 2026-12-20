@@ -1,0 +1,253 @@
+//! The APU (sound): the sound registers' storage and their read/write mechanics.
+//! Values from GBATEK ("GBA Sound").
+//!
+//! Offsets, halfword-aligned as the dispatch delivers them:
+//!   `0x060`–`0x08E`  the control registers (the odd gaps are unused)
+//!   `0x090`–`0x09E`  Wave RAM, two 32-digit (4-bit) banks
+//!   `0x0A0`–`0x0A6`  FIFO A and B (write-only)
+//!
+//! *verify*: while the master enable (`SOUNDCNT_X` bit 7) is clear, GBATEK says the PSG
+//! registers `0x060`–`0x081` are reset to zero.
+//! This layer stores writes regardless and only clears the registers on the disabling write;
+//! the engine step should add the read/write gating, which a program only sees while sound is off.
+
+use super::io::ByteMask;
+use crate::field::Field;
+
+/// The APU's IO range, halfword offsets: `SOUND1CNT_L` through `FIFO_B_H`.
+pub const APU_FIRST: u32 = 0x060;
+pub const APU_LAST: u32 = 0x0A6;
+
+/// The control registers: `SOUND1CNT_L` through the unused halfword after `SOUNDBIAS`.
+const CONTROL_FIRST: u32 = 0x060;
+const CONTROL_LAST: u32 = 0x08E;
+/// Wave RAM: two banks of 32 4-bit digits, 16 bytes.
+const WAVE_FIRST: u32 = 0x090;
+const WAVE_LAST: u32 = 0x09E;
+/// FIFO A and B: each 4 bytes, two halfwords.
+const FIFO_FIRST: u32 = 0x0A0;
+const FIFO_LAST: u32 = 0x0A6;
+
+const HALFWORD: u32 = size_of::<u16>() as u32;
+
+/// How many halfwords each block holds.
+const CONTROL_HALFWORDS: usize = ((CONTROL_LAST - CONTROL_FIRST) / HALFWORD + 1) as usize;
+const WAVE_HALFWORDS: usize = ((WAVE_LAST - WAVE_FIRST) / HALFWORD + 1) as usize;
+
+const _: () = assert!(APU_FIRST == CONTROL_FIRST);
+const _: () = assert!(CONTROL_LAST + HALFWORD == WAVE_FIRST);
+const _: () = assert!(WAVE_LAST + HALFWORD == FIFO_FIRST);
+const _: () = assert!(FIFO_LAST == APU_LAST);
+const _: () = assert!(CONTROL_HALFWORDS == 24 && WAVE_HALFWORDS == 8);
+
+/// The index in `stored` of a control register, from its IO offset.
+const fn control_at(offset: u32) -> usize {
+    ((offset - CONTROL_FIRST) / HALFWORD) as usize
+}
+
+const SOUNDCNT_L: u32 = 0x080;
+const SOUNDCNT_H: u32 = 0x082;
+const SOUNDCNT_X: u32 = 0x084;
+const SOUNDBIAS: u32 = 0x088;
+
+const SOUNDCNT_L_AT: usize = control_at(SOUNDCNT_L);
+const SOUNDCNT_H_AT: usize = control_at(SOUNDCNT_H);
+const SOUNDCNT_X_AT: usize = control_at(SOUNDCNT_X);
+const SOUNDBIAS_AT: usize = control_at(SOUNDBIAS);
+
+/// `SOUNDCNT_X` bit 7: the PSG/FIFO master enable.
+const MASTER_ENABLE: Field<u16> = Field::bit(7);
+/// `SOUNDCNT_H` bit 11 / bit 15: writing 1 resets FIFO A / B.
+const FIFO_A_RESET: Field<u16> = Field::bit(11);
+const FIFO_B_RESET: Field<u16> = Field::bit(15);
+
+/// `SOUNDBIAS`'s reset value (GBATEK): bias 0x100, PWM rate 0 (9-bit, 32.768 kHz).
+const SOUNDBIAS_DEFAULT: u16 = 0x0200;
+
+/// A Direct Sound FIFO's capacity: 8 x 32-bit words (32 bytes, GBATEK).
+const FIFO_BYTES: usize = 32;
+
+/// How one control halfword behaves.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Register {
+    /// Read and written; a write changes these bits, a read returns them.
+    ReadWrite(u16),
+    /// `SOUNDCNT_X`: bit 7 is written; bits 0–3 are the channels' status (from the engine,
+    /// 0 until it exists) and are read-only.
+    Status(u16),
+    /// Nothing there: writes are dropped, reads return 0.
+    Unused,
+}
+
+use Register::{ReadWrite, Status, Unused};
+
+/// Every control halfword from `CONTROL_FIRST`, in address order. The masks are the bits a
+/// read returns.
+const LAYOUT: [Register; CONTROL_HALFWORDS] = [
+    ReadWrite(0x007F), // 0x060 SOUND1CNT_L: sweep shift/direction/time
+    ReadWrite(0xFFC0), // 0x062 SOUND1CNT_H: duty, envelope step/direction/volume
+    ReadWrite(0x4000), // 0x064 SOUND1CNT_X: length flag (bit 14; frequency/restart write-only)
+    Unused,            // 0x066
+    ReadWrite(0xFFC0), // 0x068 SOUND2CNT_L
+    Unused,            // 0x06A
+    ReadWrite(0x4000), // 0x06C SOUND2CNT_H
+    Unused,            // 0x06E
+    ReadWrite(0x00E0), // 0x070 SOUND3CNT_L: wave dimension, bank, channel on
+    ReadWrite(0xE000), // 0x072 SOUND3CNT_H: length (write-only), volume, force 75%
+    ReadWrite(0x4000), // 0x074 SOUND3CNT_X
+    Unused,            // 0x076
+    ReadWrite(0xFF00), // 0x078 SOUND4CNT_L: length (write-only), envelope
+    Unused,            // 0x07A
+    ReadWrite(0x40FF), // 0x07C SOUND4CNT_H: dividing ratio, width, shift, length flag
+    Unused,            // 0x07E
+    ReadWrite(0xFF77), // 0x080 SOUNDCNT_L: PSG master volume and per-channel enables
+    ReadWrite(0x770F), // 0x082 SOUNDCNT_H: DMA sound volume/enables/timers (bits 11,15 reset)
+    Status(0x0080),    // 0x084 SOUNDCNT_X: master enable; bits 0–3 are channel status
+    Unused,            // 0x086
+    ReadWrite(0xC3FE), // 0x088 SOUNDBIAS: bias level (1–9), PWM rate (14–15)
+    Unused,            // 0x08A
+    Unused,            // 0x08C
+    Unused,            // 0x08E
+];
+
+/// The control halfword at IO `offset`: its index in `stored` and its behaviour.
+fn register(offset: u32) -> (usize, Register) {
+    debug_assert!((CONTROL_FIRST..=CONTROL_LAST).contains(&offset), "no APU register at IO offset {offset:#x}");
+    let index = control_at(offset);
+    (index, LAYOUT[index])
+}
+
+/// One Direct Sound FIFO: bytes queued, oldest replayed first. A stub: nothing drains it yet,
+/// so it fills to `FIFO_BYTES` and then drops writes.
+#[derive(serde::Serialize, serde::Deserialize, Clone, Debug, PartialEq, Eq)]
+struct Fifo {
+    data: [u8; FIFO_BYTES],
+    /// Where the next byte goes.
+    write: usize,
+    /// How many bytes are queued (`read` is `write - len`, modulo `FIFO_BYTES`).
+    len: usize,
+}
+
+impl Default for Fifo {
+    fn default() -> Fifo {
+        Fifo { data: [0; FIFO_BYTES], write: 0, len: 0 }
+    }
+}
+
+impl Fifo {
+    /// Queue `byte`; drop it when full (nothing drains the FIFO yet).
+    fn push(&mut self, byte: u8) {
+        if self.len == FIFO_BYTES {
+            return;
+        }
+        self.data[self.write] = byte;
+        self.write = (self.write + 1) % FIFO_BYTES;
+        self.len += 1;
+    }
+
+    /// The oldest queued byte, or `None` when empty. For the sound engine, which will drain
+    /// the FIFO on timer overflows.
+    #[allow(dead_code)]
+    fn pop(&mut self) -> Option<u8> {
+        if self.len == 0 {
+            return None;
+        }
+        let read = (self.write + FIFO_BYTES - self.len) % FIFO_BYTES;
+        self.len -= 1;
+        Some(self.data[read])
+    }
+
+    /// Forget everything queued (a `SOUNDCNT_H` FIFO reset).
+    fn clear(&mut self) {
+        self.write = 0;
+        self.len = 0;
+    }
+}
+
+/// The sound registers. `stored` is every control halfword as written (its writable bits),
+/// readable or not; Wave RAM is `wave`; the FIFOs' contents are `fifo_a` / `fifo_b`.
+#[derive(serde::Serialize, serde::Deserialize, Clone, Debug, PartialEq, Eq)]
+pub struct Apu {
+    stored: [u16; CONTROL_HALFWORDS],
+    wave: [u16; WAVE_HALFWORDS],
+    fifo_a: Fifo,
+    fifo_b: Fifo,
+}
+
+impl Default for Apu {
+    fn default() -> Apu {
+        let mut stored = [0; CONTROL_HALFWORDS];
+        stored[SOUNDBIAS_AT] = SOUNDBIAS_DEFAULT;
+        Apu { stored, wave: [0; WAVE_HALFWORDS], fifo_a: Fifo::default(), fifo_b: Fifo::default() }
+    }
+}
+
+impl Apu {
+    /// The register at `offset`. Write-only FIFOs and unused halfwords read 0.
+    pub fn read(&self, offset: u32) -> u16 {
+        match offset {
+            WAVE_FIRST..=WAVE_LAST => self.wave[((offset - WAVE_FIRST) / HALFWORD) as usize],
+            FIFO_FIRST..=FIFO_LAST => 0,
+            CONTROL_FIRST..=CONTROL_LAST => match register(offset) {
+                (index, ReadWrite(_) | Status(_)) => self.stored[index],
+                (_, Unused) => 0,
+            },
+            _ => unreachable!("no APU register at IO offset {offset:#x}"),
+        }
+    }
+
+    /// Write the register at `offset`: the bytes `mask` selects, of the bits that exist.
+    pub fn write(&mut self, offset: u32, value: u16, mask: ByteMask) {
+        match offset {
+            WAVE_FIRST..=WAVE_LAST => {
+                let index = ((offset - WAVE_FIRST) / HALFWORD) as usize;
+                self.wave[index] = mask.merge(self.wave[index], value);
+            }
+            FIFO_FIRST..=FIFO_LAST => {
+                let fifo = if offset < FIFO_FIRST + 2 * HALFWORD { &mut self.fifo_a } else { &mut self.fifo_b };
+                // Little-endian: the low byte is Data0, replayed first.
+                if mask != ByteMask::High {
+                    fifo.push(value as u8);
+                }
+                if mask != ByteMask::Low {
+                    fifo.push((value >> 8) as u8);
+                }
+            }
+            CONTROL_FIRST..=CONTROL_LAST => {
+                let (index, register) = register(offset);
+                match register {
+                    ReadWrite(bits) | Status(bits) => self.stored[index] = mask.merge_writable(self.stored[index], value, bits),
+                    Unused => return,
+                }
+                self.side_effects(offset, value);
+            }
+            _ => unreachable!("no APU register at IO offset {offset:#x}"),
+        }
+    }
+
+    /// What a write triggers beyond storing: the FIFO resets in `SOUNDCNT_H`, and the PSG
+    /// register clear when `SOUNDCNT_X` leaves sound disabled.
+    fn side_effects(&mut self, offset: u32, value: u16) {
+        match offset {
+            // Bits 11 and 15 are write-only triggers, so they aren't in the stored mask.
+            SOUNDCNT_H => {
+                if FIFO_A_RESET.flag(value) {
+                    self.fifo_a.clear();
+                }
+                if FIFO_B_RESET.flag(value) {
+                    self.fifo_b.clear();
+                }
+            }
+            // While the master enable is clear the PSG registers reset to zero (GBATEK);
+            // The FIFOs are left alone.
+            SOUNDCNT_X if !MASTER_ENABLE.flag(self.stored[SOUNDCNT_X_AT]) => {
+                self.stored[..=SOUNDCNT_L_AT].fill(0);
+                self.stored[SOUNDCNT_H_AT] &= 0xFF00;
+            }
+            _ => {}
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests;
