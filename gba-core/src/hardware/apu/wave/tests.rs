@@ -27,7 +27,8 @@ fn the_window_reaches_the_opposite_bank() {
     assert_eq!(ram.read(WAVE_FIRST, play1), 0x2222);
 }
 
-/// While the master enable is clear the CPU reaches bank 1 (mGBA), whatever the select says.
+/// While the master enable is clear the CPU reaches bank 1, whatever the select says: disabling
+/// clears `SOUND3CNT_L` (bit 6 → 0), so the select points at bank 0 and the CPU sees bank 1.
 #[test]
 fn the_window_reaches_bank_1_while_sound_is_off() {
     let off = WaveMode { enabled: false, two_banks: false, play_bank: 0 };

@@ -209,3 +209,28 @@ fn the_bus_routes_sound_registers_to_the_apu() {
     let missing: Vec<u32> = hw.missing_hardware().entries.into_iter().map(|(key, _)| key.address).collect();
     assert_eq!(missing, [0x0400_0058]);
 }
+
+/// `SOUND4CNT_H`'s trigger (bit 15) reseeds channel 4's noise counter.
+#[test]
+fn the_noise_trigger_resets_the_counter() {
+    let mut apu = Apu::default();
+    for _ in 0..10 {
+        apu.ch4.step(false);
+    }
+    apu.write(SOUND4CNT_H, TRIGGER.mask(), ByteMask::Both);
+    assert_eq!(apu.ch4, super::Noise::default(), "the trigger reseeded the counter");
+}
+
+/// Channels 1 and 2's triggers (bit 15) return their duty phase to step 0.
+#[test]
+fn the_square_triggers_reset_the_phase() {
+    let mut apu = Apu::default();
+    for _ in 0..5 {
+        apu.ch1.step(2);
+        apu.ch2.step(2);
+    }
+    apu.write(SOUND1CNT_X, TRIGGER.mask(), ByteMask::Both);
+    apu.write(SOUND2CNT_H, TRIGGER.mask(), ByteMask::Both);
+    assert_eq!(apu.ch1, super::Square::default(), "channel 1");
+    assert_eq!(apu.ch2, super::Square::default(), "channel 2");
+}

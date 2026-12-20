@@ -15,7 +15,11 @@
 use super::io::ByteMask;
 use crate::field::Field;
 
+mod noise;
+mod square;
 mod wave;
+use noise::Noise;
+use square::Square;
 use wave::{WaveMode, WaveRam};
 
 /// The APU's IO range, halfword offsets: `SOUND1CNT_L` through `FIFO_B_H`.
@@ -49,13 +53,17 @@ const fn control_at(offset: u32) -> usize {
     ((offset - CONTROL_FIRST) / HALFWORD) as usize
 }
 
+const SOUND1CNT_X: u32 = 0x064;
+const SOUND2CNT_H: u32 = 0x06C;
 const SOUND3CNT_L: u32 = 0x070;
+const SOUND4CNT_H: u32 = 0x07C;
 const SOUNDCNT_L: u32 = 0x080;
 const SOUNDCNT_H: u32 = 0x082;
 const SOUNDCNT_X: u32 = 0x084;
 const SOUNDBIAS: u32 = 0x088;
 
 const SOUND3CNT_L_AT: usize = control_at(SOUND3CNT_L);
+const SOUND4CNT_H_AT: usize = control_at(SOUND4CNT_H);
 const SOUNDCNT_L_AT: usize = control_at(SOUNDCNT_L);
 const SOUNDCNT_H_AT: usize = control_at(SOUNDCNT_H);
 const SOUNDCNT_X_AT: usize = control_at(SOUNDCNT_X);
@@ -70,6 +78,10 @@ const WAVE_BANK: Field<u16> = Field::bit(6);
 /// `SOUNDCNT_H` bit 11 / bit 15: writing 1 resets FIFO A / B.
 const FIFO_A_RESET: Field<u16> = Field::bit(11);
 const FIFO_B_RESET: Field<u16> = Field::bit(15);
+/// A channel control register's bit 15: writing 1 (re)starts the channel.
+const TRIGGER: Field<u16> = Field::bit(15);
+/// `SOUND4CNT_H` bit 3: the noise counter is 7 bits (rather than 15).
+const WIDTH_7: Field<u16> = Field::bit(3);
 
 /// `SOUNDBIAS`'s reset value (GBATEK): bias 0x100, PWM rate 0 (9-bit, 32.768 kHz).
 const SOUNDBIAS_DEFAULT: u16 = 0x0200;
@@ -175,12 +187,18 @@ impl Fifo {
 }
 
 /// The sound registers. `stored` is every control halfword as written (its writable bits),
-/// readable or not; Wave RAM is `wave`; the FIFOs' contents are `fifo_a` / `fifo_b`.
+/// readable or not; the four channels' waveform state is `ch1`–`ch4`; the FIFOs' contents are
+/// `fifo_a` / `fifo_b`.
 #[derive(serde::Serialize, serde::Deserialize, Clone, Debug, PartialEq, Eq)]
 pub struct Apu {
     stored: [u16; CONTROL_HALFWORDS],
-    /// Wave RAM: the two banks and the playback rotation (`wave.rs`), delegated to.
-    wave: WaveRam,
+    /// Channels 1 and 2: square (`square.rs`).
+    ch1: Square,
+    ch2: Square,
+    /// Channel 3: Wave RAM, the two banks and the playback rotation (`wave.rs`).
+    ch3: WaveRam,
+    /// Channel 4: noise, the polynomial counter (`noise.rs`).
+    ch4: Noise,
     fifo_a: Fifo,
     fifo_b: Fifo,
 }
@@ -189,7 +207,15 @@ impl Default for Apu {
     fn default() -> Apu {
         let mut stored = [0; CONTROL_HALFWORDS];
         stored[SOUNDBIAS_AT] = SOUNDBIAS_DEFAULT;
-        Apu { stored, wave: WaveRam::default(), fifo_a: Fifo::default(), fifo_b: Fifo::default() }
+        Apu {
+            stored,
+            ch1: Square::default(),
+            ch2: Square::default(),
+            ch3: WaveRam::default(),
+            ch4: Noise::default(),
+            fifo_a: Fifo::default(),
+            fifo_b: Fifo::default(),
+        }
     }
 }
 
@@ -207,7 +233,7 @@ impl Apu {
     /// The register at `offset`. Write-only FIFOs and unused halfwords read 0.
     pub fn read(&self, offset: u32) -> u16 {
         match offset {
-            WAVE_FIRST..=WAVE_LAST => self.wave.read(offset, self.wave_mode()),
+            WAVE_FIRST..=WAVE_LAST => self.ch3.read(offset, self.wave_mode()),
             FIFO_FIRST..=FIFO_LAST => 0,
             CONTROL_FIRST..=CONTROL_LAST => match register(offset) {
                 (index, ReadWrite(_) | Status(_)) => self.stored[index],
@@ -222,7 +248,7 @@ impl Apu {
         match offset {
             WAVE_FIRST..=WAVE_LAST => {
                 let mode = self.wave_mode();
-                self.wave.write(offset, value, mask, mode);
+                self.ch3.write(offset, value, mask, mode);
             }
             FIFO_FIRST..=FIFO_LAST => {
                 let fifo = if offset < FIFO_FIRST + 2 * HALFWORD { &mut self.fifo_a } else { &mut self.fifo_b };
@@ -259,6 +285,12 @@ impl Apu {
                     self.fifo_b.clear();
                 }
             }
+            // A trigger (re)starts the channel's waveform: channels 1 and 2 return their duty
+            // phase to step 0, channel 4 reseeds its noise counter (for its current width).
+            // Envelope/length/sweep restarts are the engine's.
+            SOUND1CNT_X if TRIGGER.flag(value) => self.ch1.restart(),
+            SOUND2CNT_H if TRIGGER.flag(value) => self.ch2.restart(),
+            SOUND4CNT_H if TRIGGER.flag(value) => self.ch4.restart(WIDTH_7.flag(self.stored[SOUND4CNT_H_AT])),
             // While the master enable is clear the PSG registers reset to zero (GBATEK);
             // The FIFOs are left alone.
             SOUNDCNT_X if !MASTER_ENABLE.flag(self.stored[SOUNDCNT_X_AT]) => {

@@ -9,6 +9,9 @@
 //! rotates the played range by one digit. One bank rotates its own four 32-bit words; two banks
 //! rotate all eight as one 64-digit register.
 //!
+//! *verify*: the digit order and rotation direction. GBATEK says only that the register shifts
+//! and the 4 least-significant bits come out; this model's exact permutation is unverified.
+//!
 
 use crate::bits::{bits, merge_bits};
 use crate::hardware::io::ByteMask;
