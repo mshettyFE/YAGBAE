@@ -20,15 +20,19 @@ use crate::field::Field;
 mod envelope;
 mod frame_sequencer;
 mod level;
+mod length;
 mod mixer;
 mod sample_clocks;
 mod noise;
 mod square;
+mod sweep;
 mod wave;
 use frame_sequencer::{SoundFrameSequencer, FRAME_CYCLES};
+use length::Length;
 use sample_clocks::SampleClocks;
 use noise::Noise;
 use square::Square;
+use sweep::Sweep;
 use wave::{WaveMode, WaveRam};
 
 /// The APU's IO range, halfword offsets: `SOUND1CNT_L` through `FIFO_B_H`.
@@ -62,6 +66,7 @@ const fn control_at(offset: u32) -> usize {
     ((offset - CONTROL_FIRST) / HALFWORD) as usize
 }
 
+const SOUND1CNT_L: u32 = 0x060;
 const SOUND1CNT_H: u32 = 0x062;
 const SOUND1CNT_X: u32 = 0x064;
 const SOUND2CNT_L: u32 = 0x068;
@@ -76,6 +81,7 @@ const SOUNDCNT_H: u32 = 0x082;
 const SOUNDCNT_X: u32 = 0x084;
 const SOUNDBIAS: u32 = 0x088;
 
+const SOUND1CNT_L_AT: usize = control_at(SOUND1CNT_L);
 const SOUND1CNT_H_AT: usize = control_at(SOUND1CNT_H);
 const SOUND1CNT_X_AT: usize = control_at(SOUND1CNT_X);
 const SOUND2CNT_L_AT: usize = control_at(SOUND2CNT_L);
@@ -101,6 +107,10 @@ const FIFO_A_RESET: Field<u16> = Field::bit(11);
 const FIFO_B_RESET: Field<u16> = Field::bit(15);
 /// A channel control register's bit 15: writing 1 (re)starts the channel.
 const TRIGGER: Field<u16> = Field::bit(15);
+/// `SOUNDxCNT_X` / `SOUNDxCNT_H` bits 0-10: a channel's frequency, which the sweep updates.
+const FREQUENCY: Field<u16> = Field::new(0, 11);
+/// `SOUND3CNT_L` bit 7: channel 3 playback (0 = stop).
+const CH3_PLAY: Field<u16> = Field::bit(7);
 /// `SOUND4CNT_H` bit 3: the noise counter is 7 bits (rather than 15).
 const WIDTH_7: Field<u16> = Field::bit(3);
 /// `SOUND3CNT_H` bits 13–14 / bit 15: the wave channel's volume, or 75% forced.
@@ -246,6 +256,16 @@ pub struct Apu {
     /// The frame sequencer's step (`frame_sequencer.rs`).
     #[serde(default)]
     sequencer: SoundFrameSequencer,
+    /// The four channels' length counters, clocked at 256 Hz (`length.rs`).
+    #[serde(default)]
+    lengths: [Length; 4],
+    /// Whether each channel is on (its `SOUNDCNT_X` status bit). A trigger sets it; length
+    /// expiry, a sweep overflow, or the master enable clears it.
+    #[serde(default)]
+    playing: [bool; 4],
+    /// Channel 1's frequency sweep (`sweep.rs`).
+    #[serde(default)]
+    sweep: Sweep,
     /// Polling mode: cycles counted towards the next frame-sequencer tick.
     #[serde(default)]
     frame_count: u32,
@@ -265,6 +285,9 @@ impl Default for Apu {
             fifo_a: Fifo::default(),
             fifo_b: Fifo::default(),
             sequencer: SoundFrameSequencer::default(),
+            lengths: [Length::default(); 4],
+            playing: [false; 4],
+            sweep: Sweep::default(),
             frame_count: 0,
         }
     }
@@ -311,6 +334,26 @@ impl Apu {
         }
     }
 
+    /// `SOUNDCNT_X` bits 0-3: which channels are on (the reading status).
+    fn status(&self) -> u16 {
+        self.playing.iter().enumerate().fold(0, |bits, (channel, &on)| bits | (on as u16) << channel)
+    }
+
+    /// One 128 Hz sweep tick on channel 1: a new frequency updates `SOUND1CNT_X` and the
+    /// sample clock; an overflow stops the channel.
+    fn sweep_tick(&mut self) {
+        match self.sweep.step() {
+            sweep::Effect::None => {}
+            sweep::Effect::Disable => self.playing[0] = false,
+            sweep::Effect::Frequency(frequency) => {
+                let mut control = self.stored[SOUND1CNT_X_AT];
+                FREQUENCY.set(&mut control, frequency);
+                self.stored[SOUND1CNT_X_AT] = control;
+                self.clocks.set_square(0, control);
+            }
+        }
+    }
+
     /// The register at `offset`. Write-only FIFOs and unused halfwords read 0.
     pub fn read(&self, offset: u32) -> u16 {
         match offset {
@@ -318,7 +361,13 @@ impl Apu {
             FIFO_FIRST..=FIFO_LAST => 0,
             CONTROL_FIRST..=CONTROL_LAST => {
                 let (index, register) = register(offset);
-                self.stored[index] & register.readable
+                let value = self.stored[index] & register.readable;
+                // `SOUNDCNT_X`'s channel status bits come from the channels, not a write.
+                if offset == SOUNDCNT_X {
+                    value | self.status()
+                } else {
+                    value
+                }
             }
             _ => unreachable!("no APU register at IO offset {offset:#x}"),
         }
@@ -360,6 +409,9 @@ impl Apu {
                 if TRIGGER.flag(value) {
                     self.ch1.restart(self.stored[SOUND1CNT_H_AT]);
                     self.clocks.restart_square(0);
+                    self.playing[0] = true;
+                    self.lengths[0].load(self.stored[SOUND1CNT_H_AT], self.stored[SOUND1CNT_X_AT], 64);
+                    self.sweep.restart(FREQUENCY.get(self.stored[SOUND1CNT_X_AT]), self.stored[SOUND1CNT_L_AT]);
                 }
             }
             SOUND2CNT_H => {
@@ -367,12 +419,22 @@ impl Apu {
                 if TRIGGER.flag(value) {
                     self.ch2.restart(self.stored[SOUND2CNT_L_AT]);
                     self.clocks.restart_square(1);
+                    self.playing[1] = true;
+                    self.lengths[1].load(self.stored[SOUND2CNT_L_AT], self.stored[SOUND2CNT_H_AT], 64);
+                }
+            }
+            // Bit 7 is channel 3's playback enable: clearing it stops the channel.
+            SOUND3CNT_L => {
+                if !CH3_PLAY.flag(self.stored[SOUND3CNT_L_AT]) {
+                    self.playing[2] = false;
                 }
             }
             SOUND3CNT_X => {
                 self.clocks.set_wave(self.stored[SOUND3CNT_X_AT]);
                 if TRIGGER.flag(value) {
                     self.clocks.restart_wave();
+                    self.playing[2] = CH3_PLAY.flag(self.stored[SOUND3CNT_L_AT]);
+                    self.lengths[2].load(self.stored[SOUND3CNT_H_AT], self.stored[SOUND3CNT_X_AT], 256);
                 }
             }
             SOUND4CNT_H => {
@@ -381,6 +443,8 @@ impl Apu {
                 if TRIGGER.flag(value) {
                     self.ch4.restart(WIDTH_7.flag(control), self.stored[SOUND4CNT_L_AT]);
                     self.clocks.restart_noise();
+                    self.playing[3] = true;
+                    self.lengths[3].load(self.stored[SOUND4CNT_L_AT], control, 64);
                 }
             }
             // Bits 11 and 15 are write-only triggers, so they aren't in the stored mask.
@@ -397,6 +461,7 @@ impl Apu {
             SOUNDCNT_X if !MASTER_ENABLE.flag(self.stored[SOUNDCNT_X_AT]) => {
                 self.stored[..=SOUNDCNT_L_AT].fill(0);
                 self.stored[SOUNDCNT_H_AT] &= 0xFF00;
+                self.playing = [false; 4];
             }
             _ => {}
         }
@@ -419,18 +484,29 @@ impl Clocked for Apu {
         scheduler.schedule(ApuEvent::FrameSequencer.into(), scheduler.now + FRAME_CYCLES as u64);
     }
 
-    /// One frame-sequencer tick: advance the step and, while sound is enabled, step the square
-    /// and noise envelopes at 64 Hz. Length and sweep are the next units here.
+    /// One frame-sequencer tick: advance the step and, while sound is enabled, clock each of
+    /// the tick's units — length (256 Hz) and envelope (64 Hz) on the active channels, and
+    /// channel 1's sweep (128 Hz).
     fn on_event(&mut self, event: ApuEvent, _signals: &mut Signals) {
         let ApuEvent::FrameSequencer = event;
         let tick = self.sequencer.tick();
         if !MASTER_ENABLE.flag(self.stored[SOUNDCNT_X_AT]) {
             return;
         }
+        if tick.length {
+            for channel in 0..4 {
+                if self.playing[channel] && self.lengths[channel].step() {
+                    self.playing[channel] = false;
+                }
+            }
+        }
         if tick.envelope {
-            self.ch1.envelope_step();
-            self.ch2.envelope_step();
-            self.ch4.envelope_step();
+            if self.playing[0] { self.ch1.envelope_step(); }
+            if self.playing[1] { self.ch2.envelope_step(); }
+            if self.playing[3] { self.ch4.envelope_step(); }
+        }
+        if tick.sweep && self.playing[0] {
+            self.sweep_tick();
         }
     }
 

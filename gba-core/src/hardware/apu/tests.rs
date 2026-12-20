@@ -311,8 +311,12 @@ mod clocked {
     use crate::trace::{TimelineCapacity, TimelineKind};
 
     const IO: u32 = 0x0400_0000;
+    const SOUND1CNT_L: u32 = IO + 0x060;
     const SOUND1CNT_H: u32 = IO + 0x062;
     const SOUND1CNT_X: u32 = IO + 0x064;
+    const SOUND3CNT_L: u32 = IO + 0x070;
+    const SOUND3CNT_H: u32 = IO + 0x072;
+    const SOUND3CNT_X: u32 = IO + 0x074;
     const SOUND4CNT_L: u32 = IO + 0x078;
     const SOUND4CNT_H: u32 = IO + 0x07C;
     const SOUNDCNT_X: u32 = IO + 0x084;
@@ -358,6 +362,17 @@ mod clocked {
         hw.poke(SOUNDCNT_X, ENABLE);
     }
 
+    /// Enable sound and start channel 1 (envelope, a short length, a sweep) and channel 4
+    /// (envelope, a short length).
+    fn channels(hw: &mut Hardware) {
+        hw.poke(SOUND1CNT_H, ENVELOPE | 0x3E); // length data 62 -> counter 2
+        hw.poke(SOUND1CNT_L, 1u16 << 4 | 1); // sweep: shift 1, time 1, increase
+        hw.poke(SOUND1CNT_X, TRIGGER | 1 << 14 | 0x400); // trigger, length flag, frequency
+        hw.poke(SOUND4CNT_L, ENVELOPE | 0x3E);
+        hw.poke(SOUND4CNT_H, TRIGGER | 1 << 14);
+        hw.poke(SOUNDCNT_X, ENABLE);
+    }
+
     /// The frame sequencer clocks the envelope on step 7, once per 8 ticks: 8 * 32768 cycles.
     #[test]
     fn the_frame_sequencer_steps_the_envelope() {
@@ -386,15 +401,87 @@ mod clocked {
         assert_eq!(hw.state.apu.ch1.volume(), 5, "disabled: the envelope didn't step");
     }
 
+    /// The length clocks at 256 Hz (frame-sequencer steps 0, 2, 4, 6). A counter of 2 expires
+    /// at the third tick (t = 3 * 32768): the channel stops and its status bit clears.
+    #[test]
+    fn length_expiry_stops_a_channel() {
+        let mut hw = Hardware::new(Timing::Scheduling);
+        channels(&mut hw);
+        assert_eq!(hw.peek::<u16>(SOUNDCNT_X) & 0xF, 0b1001, "channels 1 and 4 on");
+
+        run_to(&mut hw, 2 * FRAME_CYCLES);
+        assert_eq!(hw.peek::<u16>(SOUNDCNT_X) & 0xF, 0b1001, "one length tick in");
+        run_to(&mut hw, 3 * FRAME_CYCLES);
+        assert_eq!(hw.peek::<u16>(SOUNDCNT_X) & 0xF, 0b0000, "both lengths expired");
+    }
+
+    /// The wave channel's length max is 256, not 64.
+    #[test]
+    fn the_wave_length_is_256() {
+        let mut hw = Hardware::new(Timing::Scheduling);
+        hw.poke(SOUND3CNT_L, 1u16 << 7); // playback on
+        hw.poke(SOUND3CNT_H, 254u16); // length data 254 -> counter 2
+        hw.poke(SOUND3CNT_X, TRIGGER | 1 << 14);
+        hw.poke(SOUNDCNT_X, ENABLE);
+        assert_eq!(hw.peek::<u16>(SOUNDCNT_X) & 0xF, 0b0100, "channel 3 on");
+        run_to(&mut hw, 3 * FRAME_CYCLES);
+        assert_eq!(hw.peek::<u16>(SOUNDCNT_X) & 0xF, 0, "length expired");
+    }
+
+    /// The sweep clocks at 128 Hz (frame-sequencer steps 2 and 6); the first is the third tick,
+    /// where `0x400 + 0x400>>1 = 0x600` shortens the sample clock's reload.
+    #[test]
+    fn the_sweep_changes_channel_1s_frequency() {
+        let mut hw = Hardware::new(Timing::Scheduling);
+        hw.poke(SOUND1CNT_L, 1u16 << 4 | 1); // shift 1, time 1, increase
+        hw.poke(SOUND1CNT_X, TRIGGER | 0x400);
+        hw.poke(SOUNDCNT_X, ENABLE);
+        let before = hw.state.apu.clocks.square(0).reload();
+
+        run_to(&mut hw, 2 * FRAME_CYCLES);
+        assert_eq!(hw.state.apu.clocks.square(0).reload(), before, "not yet");
+        run_to(&mut hw, 3 * FRAME_CYCLES);
+        assert_eq!(hw.state.apu.clocks.square(0).reload(), 16 * (2048 - 0x600), "swept up");
+    }
+
+    /// A sweep that leaves the frequency range stops the channel.
+    #[test]
+    fn a_sweep_overflow_stops_the_channel() {
+        let mut hw = Hardware::new(Timing::Scheduling);
+        hw.poke(SOUND1CNT_L, 1u16 << 4 | 1); // shift 1, time 1, increase
+        hw.poke(SOUND1CNT_X, TRIGGER | 0x700); // 0x700 + 0x380 = 0xA80
+        hw.poke(SOUNDCNT_X, ENABLE);
+        assert_eq!(hw.peek::<u16>(SOUNDCNT_X) & 0xF, 0b0001);
+        run_to(&mut hw, 3 * FRAME_CYCLES);
+        assert_eq!(hw.peek::<u16>(SOUNDCNT_X) & 0xF, 0, "swept out of range");
+    }
+
+    /// A trigger lights a channel's status bit; the master enable clearing puts them all out.
+    #[test]
+    fn the_status_bits_report_the_playing_channels() {
+        let mut hw = Hardware::new(Timing::Scheduling);
+        hw.poke(SOUND3CNT_L, 1u16 << 7);
+        for offset in [SOUND1CNT_X, SOUND3CNT_X] {
+            hw.poke(offset, TRIGGER);
+        }
+        for offset in [IO + 0x06C, SOUND4CNT_H] {
+            hw.poke(offset, TRIGGER);
+        }
+        hw.poke(SOUNDCNT_X, ENABLE);
+        assert_eq!(hw.peek::<u16>(SOUNDCNT_X) & 0xF, 0b1111, "all four on");
+        hw.poke(SOUNDCNT_X, 0u16);
+        assert_eq!(hw.peek::<u16>(SOUNDCNT_X) & 0xF, 0, "disabled");
+    }
+
     /// The scheduler equivalence check: the two modes handle the same `(time, event)` stream
-    /// (every frame-sequencer tick at the same time), and the envelopes step identically.
+    /// (every frame-sequencer tick at the same time), and the channels, lengths and sweep agree.
     #[test]
     fn both_modes_handle_the_same_events() {
         let mut scheduling = Hardware::new(Timing::Scheduling);
         let mut polling = Hardware::new(Timing::Polling);
         for hw in [&mut scheduling, &mut polling] {
             hw.enable_timeline(TimelineCapacity::all(1 << 16));
-            envelopes(hw);
+            channels(hw);
         }
         for t in sync_times(0x5EED_A1CE, 10) {
             run_to(&mut scheduling, t);
@@ -402,6 +489,9 @@ mod clocked {
             assert_eq!(scheduling.state.apu.ch1, polling.state.apu.ch1, "channel 1, t = {t}");
             assert_eq!(scheduling.state.apu.ch4, polling.state.apu.ch4, "channel 4, t = {t}");
             assert_eq!(scheduling.state.apu.sequencer, polling.state.apu.sequencer, "sequencer, t = {t}");
+            assert_eq!(scheduling.state.apu.playing, polling.state.apu.playing, "playing, t = {t}");
+            assert_eq!(scheduling.state.apu.lengths, polling.state.apu.lengths, "lengths, t = {t}");
+            assert_eq!(scheduling.state.apu.sweep, polling.state.apu.sweep, "sweep, t = {t}");
         }
         let (scheduling, polling) = (scheduling.timeline(), polling.timeline());
         let first_difference = scheduling.iter().zip(&polling).position(|(a, b)| a != b);

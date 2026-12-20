@@ -259,8 +259,22 @@ steps 0, 2, 4, 6), the sweep (128 Hz: steps 2, 6) and the envelope (64 Hz: step 
 The APU implements `Clocked` (`apu.rs`): `ApuEvent::FrameSequencer` reschedules itself every
 32768 cycles (`schedule_next`), and `poll` counts to 32768. It is seeded from power-on whether
 sound is on or off — the PPU's approach to its line clock — and `on_event` consults the master
-enable before stepping the square/noise envelopes. Only the envelope is live; the tick reports
-length and sweep too, so those units are visible at the call site rather than silently dropped.
+enable before doing any of the tick's work.
+
+Each tick clocks all three units, gated on the channel's **playing** flag (its `SOUNDCNT_X`
+status bit): a trigger sets it, and length expiry, a sweep overflow or the master enable clears
+it. `Apu::read` returns the status bits from the flag, not from `stored`.
+
+- **Length** (`length.rs`): a counter, loaded from the channel's length data on trigger (max 64
+  for square/noise, 256 for wave) and decremented at 256 Hz. At zero, with the channel's length
+  flag set, the channel stops (`playing = false`). *verify*: a trigger reloads only when the
+  counter has run out (the DMG's rule; GBATEK doesn't spell out the GBA's).
+- **Sweep** (`sweep.rs`): channel 1's frequency, shifted by `frequency >> shift` toward or away
+  from zero every `time` ticks at 128 Hz, disabling the channel when it leaves the 11-bit range.
+  `Apu::sweep_tick` writes the new frequency back to `SOUND1CNT_X` and the sample clock's reload.
+  *verify*: the trigger's immediate overflow check and the "zombie" write behaviour aren't
+  modelled, and time 0 reads as off.
+- **Envelope** (`envelope.rs`): the square/noise volume, stepped at 64 Hz on playing channels.
 
 Design decisions:
 
@@ -280,9 +294,6 @@ gaps were found.
 
 ## Not yet
 
-- **Length and sweep.** The frame sequencer clocks them (`SoundFrameSequencer::tick`), but
-  `on_event` steps only the envelope. Length expiry clears a channel and its `SOUNDCNT_X`
-  status bit; the sweep changes channel 1's frequency.
 - **`SOUNDBIAS` / DAC.** The PWM carrier and depth (9-bit/32.768 kHz down to 6-bit/262.144 kHz).
 - **Driving the sample clocks.** The frame sequencer made the APU a producer for its own 512 Hz
   clock; the channel sample clocks (`Divider`) still need driving — predicting the next step,
@@ -316,8 +327,11 @@ decoupled.
 - **Mixer**: silence at the bias, a PSG channel's quarter, the FIFO ×4 share, the enables per
   side, the master/PSG volumes, and clipping at both ends of the DAC's range.
 - **Frame sequencer**: each unit's rate and phase over a cycle, and that the cycle repeats.
-- **Clocked** (through `Hardware`): the envelope stepping at 64 Hz, the master-enable gate, and
-  the scheduling/polling equivalence — the same `(time, event)` stream and the same envelopes.
+- **Length**: the complement load, the flag, expiry at zero, and reload-only-at-zero.
+- **Sweep**: the pacing, increase and decrease, and the overflow that stops a channel.
+- **Clocked** (through `Hardware`): the envelope at 64 Hz, length expiry and the status bits,
+  the sweep's frequency change and overflow, the master-enable gate, and the scheduling/polling
+  equivalence — the same `(time, event)` stream and the same channel/length/sweep state.
 
 ## Order of work
 
@@ -333,7 +347,6 @@ decoupled.
 6. **Envelope** — the shared square/noise volume, wired to triggers. **Done.**
 7. **Levels and gains** — normalized `Level`, distinct `Gain`, unsigned magnitudes. **Done.**
 8. **Mixer** — scale each source, sum, bias, clip. **Done.**
-9. **Frame sequencer** — the APU as a `Clocked` producer (512 Hz), stepping the envelope.
+9. **Frame sequencer** — the APU as a `Clocked` producer (512 Hz): length, sweep and envelope.
    **Done.**
-10. Length and sweep, `SOUNDBIAS`/DAC, driving the sample clocks and FIFO/DMA, then the host
-    output.
+10. `SOUNDBIAS`/DAC, driving the sample clocks and FIFO/DMA, then the host output.
