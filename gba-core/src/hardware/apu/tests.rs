@@ -2,6 +2,7 @@
 //! RAM, the FIFOs, and the `SOUNDCNT_X` / `SOUNDCNT_H` side effects.
 
 use super::*;
+use super::sample_clocks::{noise_reload, square_reload, wave_reload};
 
 const SOUND1CNT_L: u32 = 0x060;
 const SOUND1CNT_H: u32 = 0x062;
@@ -233,4 +234,18 @@ fn the_square_triggers_reset_the_phase() {
     apu.write(SOUND2CNT_H, TRIGGER.mask(), ByteMask::Both);
     assert_eq!(apu.ch1, super::Square::default(), "channel 1");
     assert_eq!(apu.ch2, super::Square::default(), "channel 2");
+}
+
+/// A frequency write updates the matching sample clock's reload.
+#[test]
+fn frequency_writes_update_the_clocks() {
+    let mut apu = Apu::default();
+    apu.write(SOUND1CNT_X, 0x0123, ByteMask::Both);
+    assert_eq!(apu.clocks.square(0).reload(), square_reload(0x0123));
+    apu.write(SOUND2CNT_H, 0x0456, ByteMask::Both);
+    assert_eq!(apu.clocks.square(1).reload(), square_reload(0x0456));
+    apu.write(SOUND3CNT_X, 0x0789, ByteMask::Both);
+    assert_eq!(apu.clocks.wave().reload(), wave_reload(0x0789));
+    apu.write(SOUND4CNT_H, 0x0053, ByteMask::Both); // ratio 3, shift 5
+    assert_eq!(apu.clocks.noise().reload(), noise_reload(3, 5));
 }

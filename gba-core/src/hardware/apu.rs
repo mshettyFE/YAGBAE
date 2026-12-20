@@ -15,9 +15,11 @@
 use super::io::ByteMask;
 use crate::field::Field;
 
+mod sample_clocks;
 mod noise;
 mod square;
 mod wave;
+use sample_clocks::SampleClocks;
 use noise::Noise;
 use square::Square;
 use wave::{WaveMode, WaveRam};
@@ -56,13 +58,17 @@ const fn control_at(offset: u32) -> usize {
 const SOUND1CNT_X: u32 = 0x064;
 const SOUND2CNT_H: u32 = 0x06C;
 const SOUND3CNT_L: u32 = 0x070;
+const SOUND3CNT_X: u32 = 0x074;
 const SOUND4CNT_H: u32 = 0x07C;
 const SOUNDCNT_L: u32 = 0x080;
 const SOUNDCNT_H: u32 = 0x082;
 const SOUNDCNT_X: u32 = 0x084;
 const SOUNDBIAS: u32 = 0x088;
 
+const SOUND1CNT_X_AT: usize = control_at(SOUND1CNT_X);
+const SOUND2CNT_H_AT: usize = control_at(SOUND2CNT_H);
 const SOUND3CNT_L_AT: usize = control_at(SOUND3CNT_L);
+const SOUND3CNT_X_AT: usize = control_at(SOUND3CNT_X);
 const SOUND4CNT_H_AT: usize = control_at(SOUND4CNT_H);
 const SOUNDCNT_L_AT: usize = control_at(SOUNDCNT_L);
 const SOUNDCNT_H_AT: usize = control_at(SOUNDCNT_H);
@@ -198,6 +204,8 @@ pub struct Apu {
     ch3: WaveRam,
     /// Channel 4: noise, the polynomial counter (`noise.rs`).
     ch4: Noise,
+    /// The sample clocks: when each channel steps (`sample_clocks.rs`).
+    clocks: SampleClocks,
     fifo_a: Fifo,
     fifo_b: Fifo,
 }
@@ -212,6 +220,7 @@ impl Default for Apu {
             ch2: Square::default(),
             ch3: WaveRam::default(),
             ch4: Noise::default(),
+            clocks: SampleClocks::default(),
             fifo_a: Fifo::default(),
             fifo_b: Fifo::default(),
         }
@@ -268,10 +277,39 @@ impl Apu {
         }
     }
 
-    /// What a write triggers beyond storing: the FIFO resets in `SOUNDCNT_H`, and the PSG
-    /// register clear when `SOUNDCNT_X` leaves sound disabled.
+    /// What a write triggers beyond storing: a channel's frequency writes update its sample
+    /// clock and its trigger restarts it (channels 1/2/4 also restart their waveform phase);
+    /// the FIFO resets in `SOUNDCNT_H`; the PSG register clear when `SOUNDCNT_X` disables sound.
     fn side_effects(&mut self, offset: u32, value: u16) {
         match offset {
+            SOUND1CNT_X => {
+                self.clocks.set_square(0, self.stored[SOUND1CNT_X_AT]);
+                if TRIGGER.flag(value) {
+                    self.ch1.restart();
+                    self.clocks.restart_square(0);
+                }
+            }
+            SOUND2CNT_H => {
+                self.clocks.set_square(1, self.stored[SOUND2CNT_H_AT]);
+                if TRIGGER.flag(value) {
+                    self.ch2.restart();
+                    self.clocks.restart_square(1);
+                }
+            }
+            SOUND3CNT_X => {
+                self.clocks.set_wave(self.stored[SOUND3CNT_X_AT]);
+                if TRIGGER.flag(value) {
+                    self.clocks.restart_wave();
+                }
+            }
+            SOUND4CNT_H => {
+                let control = self.stored[SOUND4CNT_H_AT];
+                self.clocks.set_noise(control & 7, (control >> 4) & 0xF);
+                if TRIGGER.flag(value) {
+                    self.ch4.restart(WIDTH_7.flag(control));
+                    self.clocks.restart_noise();
+                }
+            }
             // Bits 11 and 15 are write-only triggers, so they aren't in the stored mask.
             SOUNDCNT_H => {
                 if FIFO_A_RESET.flag(value) {
@@ -281,14 +319,8 @@ impl Apu {
                     self.fifo_b.clear();
                 }
             }
-            // A trigger (re)starts the channel's waveform: channels 1 and 2 return their duty
-            // phase to step 0, channel 4 reseeds its noise counter (for its current width).
-            // Envelope/length/sweep restarts are the engine's.
-            SOUND1CNT_X if TRIGGER.flag(value) => self.ch1.restart(),
-            SOUND2CNT_H if TRIGGER.flag(value) => self.ch2.restart(),
-            SOUND4CNT_H if TRIGGER.flag(value) => self.ch4.restart(WIDTH_7.flag(self.stored[SOUND4CNT_H_AT])),
             // While the master enable is clear the PSG registers reset to zero (GBATEK);
-            // The FIFOs are left alone.
+            // the FIFOs are left alone.
             SOUNDCNT_X if !MASTER_ENABLE.flag(self.stored[SOUNDCNT_X_AT]) => {
                 self.stored[..=SOUNDCNT_L_AT].fill(0);
                 self.stored[SOUNDCNT_H_AT] &= 0xFF00;
