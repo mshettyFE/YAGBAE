@@ -47,6 +47,7 @@ impl Divider {
     }
 
     /// Cycles between steps (the current reload), for tests and the future driver.
+    #[allow(dead_code)]
     pub fn reload(&self) -> u32 {
         self.reload
     }
@@ -125,14 +126,17 @@ impl SampleClocks {
     }
 
     /// A square channel's clock, for tests and the future driver.
+    #[allow(dead_code)]
     pub fn square(&self, channel: usize) -> &Divider {
         &self.square[channel]
     }
 
+    #[allow(dead_code)]
     pub fn wave(&self) -> &Divider {
         &self.wave
     }
 
+    #[allow(dead_code)]
     pub fn noise(&self) -> &Divider {
         &self.noise
     }

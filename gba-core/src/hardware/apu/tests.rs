@@ -236,6 +236,23 @@ fn the_square_triggers_reset_the_phase() {
     assert_eq!(apu.ch2, super::Square::default(), "channel 2");
 }
 
+/// A trigger loads the square/noise envelope's initial volume from its control register.
+#[test]
+fn triggers_load_the_envelopes() {
+    let mut apu = Apu::default();
+    apu.write(SOUND1CNT_H, 0xA000, ByteMask::Both); // initial volume 10 (bits 12–15)
+    apu.write(SOUND1CNT_X, TRIGGER.mask(), ByteMask::Both);
+    assert_eq!(apu.ch1.volume(), 10);
+
+    apu.write(SOUND2CNT_L, 0x5000, ByteMask::Both); // initial volume 5
+    apu.write(SOUND2CNT_H, TRIGGER.mask(), ByteMask::Both);
+    assert_eq!(apu.ch2.volume(), 5);
+
+    apu.write(SOUND4CNT_L, 0x7000, ByteMask::Both); // initial volume 7
+    apu.write(SOUND4CNT_H, TRIGGER.mask(), ByteMask::Both);
+    assert_eq!(apu.ch4.volume(), 7);
+}
+
 /// A frequency write updates the matching sample clock's reload.
 #[test]
 fn frequency_writes_update_the_clocks() {

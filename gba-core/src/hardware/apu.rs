@@ -15,6 +15,7 @@
 use super::io::ByteMask;
 use crate::field::Field;
 
+mod envelope;
 mod sample_clocks;
 mod noise;
 mod square;
@@ -55,20 +56,26 @@ const fn control_at(offset: u32) -> usize {
     ((offset - CONTROL_FIRST) / HALFWORD) as usize
 }
 
+const SOUND1CNT_H: u32 = 0x062;
 const SOUND1CNT_X: u32 = 0x064;
+const SOUND2CNT_L: u32 = 0x068;
 const SOUND2CNT_H: u32 = 0x06C;
 const SOUND3CNT_L: u32 = 0x070;
 const SOUND3CNT_X: u32 = 0x074;
+const SOUND4CNT_L: u32 = 0x078;
 const SOUND4CNT_H: u32 = 0x07C;
 const SOUNDCNT_L: u32 = 0x080;
 const SOUNDCNT_H: u32 = 0x082;
 const SOUNDCNT_X: u32 = 0x084;
 const SOUNDBIAS: u32 = 0x088;
 
+const SOUND1CNT_H_AT: usize = control_at(SOUND1CNT_H);
 const SOUND1CNT_X_AT: usize = control_at(SOUND1CNT_X);
+const SOUND2CNT_L_AT: usize = control_at(SOUND2CNT_L);
 const SOUND2CNT_H_AT: usize = control_at(SOUND2CNT_H);
 const SOUND3CNT_L_AT: usize = control_at(SOUND3CNT_L);
 const SOUND3CNT_X_AT: usize = control_at(SOUND3CNT_X);
+const SOUND4CNT_L_AT: usize = control_at(SOUND4CNT_L);
 const SOUND4CNT_H_AT: usize = control_at(SOUND4CNT_H);
 const SOUNDCNT_L_AT: usize = control_at(SOUNDCNT_L);
 const SOUNDCNT_H_AT: usize = control_at(SOUNDCNT_H);
@@ -285,14 +292,14 @@ impl Apu {
             SOUND1CNT_X => {
                 self.clocks.set_square(0, self.stored[SOUND1CNT_X_AT]);
                 if TRIGGER.flag(value) {
-                    self.ch1.restart();
+                    self.ch1.restart(self.stored[SOUND1CNT_H_AT]);
                     self.clocks.restart_square(0);
                 }
             }
             SOUND2CNT_H => {
                 self.clocks.set_square(1, self.stored[SOUND2CNT_H_AT]);
                 if TRIGGER.flag(value) {
-                    self.ch2.restart();
+                    self.ch2.restart(self.stored[SOUND2CNT_L_AT]);
                     self.clocks.restart_square(1);
                 }
             }
@@ -306,7 +313,7 @@ impl Apu {
                 let control = self.stored[SOUND4CNT_H_AT];
                 self.clocks.set_noise(control & 7, (control >> 4) & 0xF);
                 if TRIGGER.flag(value) {
-                    self.ch4.restart(WIDTH_7.flag(control));
+                    self.ch4.restart(WIDTH_7.flag(control), self.stored[SOUND4CNT_L_AT]);
                     self.clocks.restart_noise();
                 }
             }

@@ -32,6 +32,6 @@ fn restart_returns_to_the_first_step() {
     for _ in 0..3 {
         square.step(2);
     }
-    square.restart();
+    square.restart(0);
     assert_eq!(square, Square::default(), "back at step 0");
 }
