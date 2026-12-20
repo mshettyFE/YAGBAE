@@ -112,7 +112,6 @@ impl WaveRam {
 
     /// Output the next 4-bit digit, rotating the played range one digit: one bank its own four
     /// words, two banks all eight. 
-    #[allow(dead_code)]
     pub fn next_digit(&mut self, mode: WaveMode) -> u8 {
         let (first, count) = if mode.two_banks { (0, WAVE_WORDS) } else { (mode.play_bank * BANK_WORDS, BANK_WORDS) };
         let mut carry = self.words[first] & CARRY;
@@ -124,7 +123,6 @@ impl WaveRam {
 
     /// The level this step: the digit at the wave channel's volume (`gain` from
     /// `level::wave_gain`).
-    #[allow(dead_code)]
     pub fn level(&mut self, mode: WaveMode, gain: Gain) -> Level {
         wave_level(self.next_digit(mode), gain)
     }

@@ -25,7 +25,7 @@ const FIFO_SHARE: i32 = 4;
 
 /// One mixed stereo sample: an unsigned 10-bit DAC code per side, `0..=0x3FF`, the bias at
 /// silence.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(serde::Serialize, serde::Deserialize, Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Sample {
     pub left: u16,
     pub right: u16,

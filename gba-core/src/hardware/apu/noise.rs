@@ -33,7 +33,6 @@ impl Default for Noise {
 impl Noise {
     /// Shift the counter one step and return its output level. `width7` is the counter-width
     /// bit of `SOUND4CNT_H` (bit 3): 7 bits rather than 15.
-    #[allow(dead_code)]
     pub fn step(&mut self, width7: bool) -> bool {
         let carry = self.lfsr & 1 != 0;
         self.lfsr >>= 1;
@@ -44,7 +43,6 @@ impl Noise {
     }
 
     /// The level this step: the counter's bit at the envelope's current volume (`level.rs`).
-    #[allow(dead_code)]
     pub fn level(&mut self, width7: bool) -> Level {
         psg_level(self.step(width7), psg_gain(self.volume()))
     }
@@ -62,7 +60,6 @@ impl Noise {
     }
 
     /// The envelope's current volume, 0–15.
-    #[allow(dead_code)]
     pub fn volume(&self) -> u8 {
         self.envelope.volume()
     }

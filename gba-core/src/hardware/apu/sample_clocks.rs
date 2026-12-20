@@ -46,6 +46,20 @@ impl Divider {
         }
     }
 
+    /// Advance `cycles` master cycles in one go: how many steps fired, with the count carried
+    /// forward. Equivalent to `cycles` `tick`s (pinned by `advance_matches_ticking`)
+    pub fn advance(&mut self, cycles: u64) -> u64 {
+        let count = self.count as u64;
+        if cycles < count {
+            self.count -= cycles as u32;
+            return 0;
+        }
+        let reload = self.reload as u64;
+        let remaining = cycles - count;
+        self.count = (reload - remaining % reload) as u32;
+        1 + remaining / reload
+    }
+
     /// Cycles between steps (the current reload), for tests and the future driver.
     #[allow(dead_code)]
     pub fn reload(&self) -> u32 {
@@ -115,6 +129,17 @@ impl SampleClocks {
     /// A channel start/restart: reset its divider.
     pub fn restart_square(&mut self, channel: usize) {
         self.square[channel].restart();
+    }
+
+    /// Advance every channel's clock by `cycles` master cycles: how many steps each fired
+    /// (channels 1, 2, 3 and 4 in order). The DAC calls this once per sample.
+    pub fn advance(&mut self, cycles: u64) -> [u64; 4] {
+        [
+            self.square[0].advance(cycles),
+            self.square[1].advance(cycles),
+            self.wave.advance(cycles),
+            self.noise.advance(cycles),
+        ]
     }
 
     pub fn restart_wave(&mut self) {

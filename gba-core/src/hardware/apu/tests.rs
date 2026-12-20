@@ -326,6 +326,7 @@ mod clocked {
     const SOUND3CNT_X: u32 = IO + 0x074;
     const SOUND4CNT_L: u32 = IO + 0x078;
     const SOUND4CNT_H: u32 = IO + 0x07C;
+    const SOUNDCNT_L: u32 = IO + 0x080;
     const SOUNDCNT_X: u32 = IO + 0x084;
     const SOUNDBIAS: u32 = IO + 0x088;
     /// A channel control's bit 15: (re)start.
@@ -508,6 +509,20 @@ mod clocked {
         assert_eq!(samples, [64, 128, 192, 256]);
     }
 
+    /// The sample event now mixes: with a channel on, the output leaves the bias.
+    #[test]
+    fn the_sample_event_mixes_a_channel() {
+        let mut hw = Hardware::new(Timing::Scheduling);
+        hw.poke(SOUND1CNT_H, 15u16 << 12 | 2 << 6); // volume 15, 50% duty, no envelope step
+        hw.poke(SOUND1CNT_X, TRIGGER | 0x7FF); // trigger, the fastest square steps
+        hw.poke(SOUNDCNT_L, 0xFF77u16); // both master volumes 7, all channels enabled
+        hw.poke(SOUNDCNT_X, ENABLE);
+        run_to(&mut hw, 512); // one sample
+        let sample = hw.state.apu.last_sample;
+        assert_ne!(sample.left, 0x200, "a channel is mixed in");
+        assert_eq!(sample.left, sample.right, "both sides");
+    }
+
     /// The scheduler equivalence check: the two modes handle the same `(time, event)` stream
     /// (every frame-sequencer tick at the same time), and the channels, lengths and sweep agree.
     #[test]
@@ -527,6 +542,8 @@ mod clocked {
             assert_eq!(scheduling.state.apu.playing, polling.state.apu.playing, "playing, t = {t}");
             assert_eq!(scheduling.state.apu.lengths, polling.state.apu.lengths, "lengths, t = {t}");
             assert_eq!(scheduling.state.apu.sweep, polling.state.apu.sweep, "sweep, t = {t}");
+            assert_eq!(scheduling.state.apu.psg_levels, polling.state.apu.psg_levels, "levels, t = {t}");
+            assert_eq!(scheduling.state.apu.last_sample, polling.state.apu.last_sample, "sample, t = {t}");
         }
         let (scheduling, polling) = (scheduling.timeline(), polling.timeline());
         let first_difference = scheduling.iter().zip(&polling).position(|(a, b)| a != b);

@@ -39,7 +39,6 @@ pub struct Square {
 impl Square {
     /// Output the current duty step and move on: one frequency tick. `duty` is the channel's
     /// 2-bit duty field (`SOUNDxCNT_H`/`_L` bits 6–7).
-    #[allow(dead_code)]
     pub fn step(&mut self, duty: u16) -> bool {
         let high = pattern(duty)[self.index as usize];
         self.index = (self.index + 1) & 7;
@@ -47,7 +46,6 @@ impl Square {
     }
 
     /// The level this step: the duty bit at the envelope's current volume (`level.rs`).
-    #[allow(dead_code)]
     pub fn level(&mut self, duty: u16) -> Level {
         psg_level(self.step(duty), psg_gain(self.volume()))
     }
@@ -65,7 +63,6 @@ impl Square {
     }
 
     /// The envelope's current volume, 0–15.
-    #[allow(dead_code)]
     pub fn volume(&self) -> u8 {
         self.envelope.volume()
     }

@@ -113,6 +113,8 @@ const FREQUENCY: Field<u16> = Field::new(0, 11);
 const CH3_PLAY: Field<u16> = Field::bit(7);
 /// `SOUND4CNT_H` bit 3: the noise counter is 7 bits (rather than 15).
 const WIDTH_7: Field<u16> = Field::bit(3);
+/// `SOUND1CNT_H` / `SOUND2CNT_L` bits 6-7: a square channel's duty pattern.
+const DUTY: Field<u16> = Field::new(6, 2);
 /// `SOUND3CNT_H` bits 13–14 / bit 15: the wave channel's volume, or 75% forced.
 const WAVE_VOLUME: Field<u16> = Field::new(13, 2);
 const WAVE_FORCE: Field<u16> = Field::bit(15);
@@ -278,6 +280,16 @@ pub struct Apu {
     /// Polling mode: cycles counted towards the next sample event.
     #[serde(default)]
     sample_count: u32,
+    /// The due time of the last sample: a sample advances the channel clocks by the cycles
+    /// since it (using the event's due time, so late handling doesn't drift).
+    #[serde(default)]
+    sample_at: u64,
+    /// The last level each PSG channel produced, reused when its clock didn't fire this sample.
+    #[serde(default)]
+    psg_levels: [level::Level; 4],
+    /// The last mixed sample: the start of the host-output path.
+    #[serde(default)]
+    last_sample: mixer::Sample,
 }
 
 impl Default for Apu {
@@ -300,6 +312,9 @@ impl Default for Apu {
             frame_count: 0,
             timing: Timing::default(),
             sample_count: 0,
+            sample_at: 0,
+            psg_levels: [0; 4],
+            last_sample: mixer::Sample::default(),
         }
     }
 }
@@ -398,9 +413,49 @@ impl Apu {
     /// The master enable came on: start the sample event (scheduling mode).
     fn start_sample(&mut self, scheduler: &mut Scheduler) {
         self.sample_count = 0;
+        self.sample_at = scheduler.now;
         if self.timing == Timing::Scheduling {
             scheduler.schedule(ApuEvent::Sample.into(), scheduler.now + self.sample_period() as u64);
         }
+    }
+
+    /// One DAC sample: advance each channel's clock by the cycles since the last sample, take
+    /// the level the channel now holds, and mix. FIFOs A/B are clocked by a timer, not here, so
+    /// Direct Sound stays silent for now.
+    fn sample_tick(&mut self, at: u64) {
+        let elapsed = at.saturating_sub(self.sample_at);
+        self.sample_at = at;
+
+        let fires = self.clocks.advance(elapsed);
+        let duty1 = DUTY.get(self.stored[SOUND1CNT_H_AT]);
+        let duty2 = DUTY.get(self.stored[SOUND2CNT_L_AT]);
+        let width7 = WIDTH_7.flag(self.stored[SOUND4CNT_H_AT]);
+        let mode = self.wave_mode();
+        let wave_gain = self.wave_gain();
+        if fires[0] > 0 {
+            for _ in 0..fires[0] {
+                self.psg_levels[0] = self.ch1.level(duty1);
+            }
+        }
+        if fires[1] > 0 {
+            for _ in 0..fires[1] {
+                self.psg_levels[1] = self.ch2.level(duty2);
+            }
+        }
+        if fires[2] > 0 {
+            for _ in 0..fires[2] {
+                self.psg_levels[2] = self.ch3.level(mode, wave_gain);
+            }
+        }
+        if fires[3] > 0 {
+            for _ in 0..fires[3] {
+                self.psg_levels[3] = self.ch4.level(width7);
+            }
+        }
+
+        // A stopped channel is silent, whatever its last level was.
+        let psg = std::array::from_fn(|channel| if self.playing[channel] { self.psg_levels[channel] } else { 0 });
+        self.last_sample = self.mixer().mix(mixer::Sources { psg, fifo: [0; 2] });
     }
 
     /// The master enable went off: stop the sample event.
@@ -540,7 +595,7 @@ impl Clocked for Apu {
     /// One frame-sequencer tick: advance the step and, while sound is enabled, clock each of
     /// the tick's units — length (256 Hz) and envelope (64 Hz) on the active channels, and
     /// channel 1's sweep (128 Hz).
-    fn on_event(&mut self, event: ApuEvent, _signals: &mut Signals) {
+    fn on_event(&mut self, event: ApuEvent, signals: &mut Signals) {
         match event {
             ApuEvent::FrameSequencer => {
                 let tick = self.sequencer.tick();
@@ -563,9 +618,7 @@ impl Clocked for Apu {
                     self.sweep_tick();
                 }
             }
-            // Stub: the sample pipeline (advance the channel clocks by the elapsed cycles, step
-            // their generators, mix) isn't built yet.
-            ApuEvent::Sample => {}
+            ApuEvent::Sample => self.sample_tick(signals.at),
         }
     }
 
