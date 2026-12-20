@@ -1,0 +1,77 @@
+//! A channel's raw output code as the signed, **normalized** level it contributes.
+//!
+//! Normalizing to a PSG's ±0x80 makes the mixer's FIFO weight ×4.
+
+/// A signed amplitude: a channel at full volume spans `-FULL..=FULL`.
+pub type Level = i32;
+
+/// The full-scale magnitude of a `Level`: the unit every channel normalizes to. A magnitude, so
+/// unsigned. It happens to equal a PSG's share of the mix, which makes the mixer's PSG weight 1
+/// (and its FIFO weight 4); the shares, the bias and the clip belong to the mixer.
+pub const FULL: u32 = 0x80;
+
+/// Maximum gain value: magnitudes run `0..=GAIN_FULL`, the same units for every channel.
+const GAIN_FULL: u32 = 256;
+
+/// The channels' sample depths, in bits: a PSG bit, a 4-bit wave digit, an 8-bit Direct Sound
+/// sample. A signed code of `n` bits reaches a magnitude of `2^(n-1)`.
+const PSG_BITS: u32 = 1;
+const WAVE_BITS: u32 = 4;
+const FIFO_BITS: u32 = 8;
+
+/// The full-scale magnitude of a signed `bits`-bit code: `2^(bits-1)`.
+const fn full_magnitude(bits: u32) -> u8 {
+    assert!(bits >= 1 && bits <= 8);
+    1 << (bits - 1)
+}
+
+/// A channel's volume as a normalized fraction of full scale. A factor, not a `Level`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Gain(u32);
+
+impl Gain {
+    /// `value` (a raw code, at most 8-bit, whose full scale is ±`value_full`) scaled to ±`FULL`
+    /// and by the gain, signed by `value`: everything up to the sign is a magnitude.
+    fn scale(self, value: i8, value_full: u8) -> Level {
+        let magnitude = value.unsigned_abs() as u32 * FULL * self.0 / (value_full as u32 * GAIN_FULL);
+        let magnitude = magnitude as Level;
+        if value < 0 { -magnitude } else { magnitude }
+    }
+}
+
+/// A square or noise channel's volume: the envelope volume (0–15).
+/// *verify*: the envelope-to-gain scaling.
+pub fn psg_gain(volume: u8) -> Gain {
+    let scaling_factor = volume as u32 /15; 
+    Gain(scaling_factor * GAIN_FULL)
+}
+
+/// `SOUND3CNT_H`'s wave volume (bits 13–14): mute, 100%, 50% or 25%. Bit 15 forces 75%.
+pub fn wave_gain(volume: u16, force75: bool) -> Gain {
+    let scaling_factor =  if force75 { 75 } else { [0, 100, 50, 25][(volume & 3) as usize] };
+    Gain(scaling_factor * GAIN_FULL   / 100)
+}
+
+/// `SOUNDCNT_H`'s FIFO volume bit: 50% or 100%.
+pub fn fifo_gain(volume100: bool) -> Gain {
+    Gain(if volume100 { 100 } else { 50 } * GAIN_FULL / 100)
+}
+
+/// A square or noise channel's level: its high/low bit at `gain`.
+pub fn psg_level(high: bool, gain: Gain) -> Level {
+    gain.scale(if high { 1 } else { -1 }, full_magnitude(PSG_BITS))
+}
+
+/// The wave channel's level: its 4-bit digit centered at 8, at `gain`.
+pub fn wave_level(digit: u8, gain: Gain) -> Level {
+    let full = full_magnitude(WAVE_BITS);
+    gain.scale(digit as i8 - full as i8, full)
+}
+
+/// A Direct Sound FIFO's level: its signed 8-bit sample at `gain`.
+pub fn fifo_level(sample: u8, gain: Gain) -> Level {
+    gain.scale(sample as i8, full_magnitude(FIFO_BITS))
+}
+
+#[cfg(test)]
+mod tests;

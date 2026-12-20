@@ -16,6 +16,7 @@ use super::io::ByteMask;
 use crate::field::Field;
 
 mod envelope;
+mod level;
 mod sample_clocks;
 mod noise;
 mod square;
@@ -61,6 +62,7 @@ const SOUND1CNT_X: u32 = 0x064;
 const SOUND2CNT_L: u32 = 0x068;
 const SOUND2CNT_H: u32 = 0x06C;
 const SOUND3CNT_L: u32 = 0x070;
+const SOUND3CNT_H: u32 = 0x072;
 const SOUND3CNT_X: u32 = 0x074;
 const SOUND4CNT_L: u32 = 0x078;
 const SOUND4CNT_H: u32 = 0x07C;
@@ -74,6 +76,7 @@ const SOUND1CNT_X_AT: usize = control_at(SOUND1CNT_X);
 const SOUND2CNT_L_AT: usize = control_at(SOUND2CNT_L);
 const SOUND2CNT_H_AT: usize = control_at(SOUND2CNT_H);
 const SOUND3CNT_L_AT: usize = control_at(SOUND3CNT_L);
+const SOUND3CNT_H_AT: usize = control_at(SOUND3CNT_H);
 const SOUND3CNT_X_AT: usize = control_at(SOUND3CNT_X);
 const SOUND4CNT_L_AT: usize = control_at(SOUND4CNT_L);
 const SOUND4CNT_H_AT: usize = control_at(SOUND4CNT_H);
@@ -95,6 +98,11 @@ const FIFO_B_RESET: Field<u16> = Field::bit(15);
 const TRIGGER: Field<u16> = Field::bit(15);
 /// `SOUND4CNT_H` bit 3: the noise counter is 7 bits (rather than 15).
 const WIDTH_7: Field<u16> = Field::bit(3);
+/// `SOUND3CNT_H` bits 13–14 / bit 15: the wave channel's volume, or 75% forced.
+const WAVE_VOLUME: Field<u16> = Field::new(13, 2);
+const WAVE_FORCE: Field<u16> = Field::bit(15);
+/// `SOUNDCNT_H` bits 2 and 3: the DMA A / B volume (100% when set).
+const FIFO_VOLUME: [Field<u16>; 2] = [Field::bit(2), Field::bit(3)];
 
 /// `SOUNDBIAS`'s reset value (GBATEK): bias 0x100, PWM rate 0 (9-bit, 32.768 kHz).
 const SOUNDBIAS_DEFAULT: u16 = 0x0200;
@@ -196,6 +204,12 @@ impl Fifo {
         self.write = 0;
         self.len = 0;
     }
+
+    /// The level this step: the next sample at `gain` (`level::fifo_gain`); silence when empty.
+    #[allow(dead_code)]
+    fn level(&mut self, gain: level::Gain) -> level::Level {
+        self.pop().map_or(0, |sample| level::fifo_level(sample, gain))
+    }
 }
 
 /// The sound registers. `stored` is every control halfword as written (its writable bits),
@@ -243,6 +257,19 @@ impl Apu {
             two_banks: WAVE_DIMENSION.flag(control),
             play_bank: WAVE_BANK.flag(control) as usize,
         }
+    }
+
+    /// The wave channel's volume, as `level::wave_gain` takes it.
+    #[allow(dead_code)]
+    fn wave_gain(&self) -> level::Gain {
+        let control = self.stored[SOUND3CNT_H_AT];
+        level::wave_gain(WAVE_VOLUME.get(control), WAVE_FORCE.flag(control))
+    }
+
+    /// A Direct Sound FIFO's volume, as `level::fifo_gain` takes it.
+    #[allow(dead_code)]
+    fn fifo_gain(&self, channel: usize) -> level::Gain {
+        level::fifo_gain(FIFO_VOLUME[channel].flag(self.stored[SOUNDCNT_H_AT]))
     }
 
     /// The register at `offset`. Write-only FIFOs and unused halfwords read 0.

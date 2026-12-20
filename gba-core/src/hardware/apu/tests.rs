@@ -253,6 +253,20 @@ fn triggers_load_the_envelopes() {
     assert_eq!(apu.ch4.volume(), 7);
 }
 
+/// The wave and FIFO gain accessors read their registers.
+#[test]
+fn gains_read_the_registers() {
+    let mut apu = Apu::default();
+    apu.write(SOUND3CNT_H, 2 << 13, ByteMask::Both); // wave volume 50%
+    assert_eq!(apu.wave_gain(), super::level::wave_gain(2, false));
+    apu.write(SOUND3CNT_H, 1 << 15, ByteMask::Both); // forced 75%
+    assert_eq!(apu.wave_gain(), super::level::wave_gain(0, true));
+
+    apu.write(SOUNDCNT_H, 1 << 2, ByteMask::Both); // FIFO A 100%, B 50%
+    assert_eq!(apu.fifo_gain(0), super::level::fifo_gain(true));
+    assert_eq!(apu.fifo_gain(1), super::level::fifo_gain(false));
+}
+
 /// A frequency write updates the matching sample clock's reload.
 #[test]
 fn frequency_writes_update_the_clocks() {

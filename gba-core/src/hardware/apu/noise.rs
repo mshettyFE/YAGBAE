@@ -6,6 +6,7 @@
 //! steps (15-bit) or 127 (7-bit).
 
 use super::envelope::Envelope;
+use super::level::{psg_gain, psg_level, Level};
 
 /// The feedback mask and seed for each width, GBATEK ("Noise Random Generator"):
 /// `X = X SHR 1, IF carry THEN Out=HIGH, X = X XOR mask`, seeded `0x4000` / `0x40`.
@@ -40,6 +41,12 @@ impl Noise {
             self.lfsr ^= if width7 { MASK_7 } else { MASK_15 };
         }
         carry
+    }
+
+    /// The level this step: the counter's bit at the envelope's current volume (`level.rs`).
+    #[allow(dead_code)]
+    pub fn level(&mut self, width7: bool) -> Level {
+        psg_level(self.step(width7), psg_gain(self.volume()))
     }
 
     /// Channel 4 was (re)started: the counter takes its seed for the current width, and the

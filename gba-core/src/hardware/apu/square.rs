@@ -11,6 +11,7 @@
 //! of the 8 steps are high, and that step 0 is first, is a choice.
 
 use super::envelope::Envelope;
+use super::level::{psg_gain, psg_level, Level};
 
 /// The duty patterns: the level at each of the 8 steps of one period, giving 12.5%, 25%, 50%
 /// and 75% duty.
@@ -43,6 +44,12 @@ impl Square {
         let high = pattern(duty)[self.index as usize];
         self.index = (self.index + 1) & 7;
         high
+    }
+
+    /// The level this step: the duty bit at the envelope's current volume (`level.rs`).
+    #[allow(dead_code)]
+    pub fn level(&mut self, duty: u16) -> Level {
+        psg_level(self.step(duty), psg_gain(self.volume()))
     }
 
     /// The channel was (re)started: the phase returns to the first step and the envelope

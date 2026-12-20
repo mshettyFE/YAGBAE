@@ -16,6 +16,7 @@
 use crate::bits::{bits, merge_bits};
 use crate::hardware::io::ByteMask;
 
+use super::level::{wave_level, Gain, Level};
 use super::{WAVE_FIRST, WAVE_LAST};
 
 /// A 4-bit digit: the wave channel's sample, and the unit the register shifts by.
@@ -119,6 +120,13 @@ impl WaveRam {
             (self.words[at], carry) = step(self.words[at], carry);
         }
         (carry >> DIGIT_BITS) as u8
+    }
+
+    /// The level this step: the digit at the wave channel's volume (`gain` from
+    /// `level::wave_gain`).
+    #[allow(dead_code)]
+    pub fn level(&mut self, mode: WaveMode, gain: Gain) -> Level {
+        wave_level(self.next_digit(mode), gain)
     }
 }
 
