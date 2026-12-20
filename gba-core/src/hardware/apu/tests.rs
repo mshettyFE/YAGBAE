@@ -95,7 +95,8 @@ fn soundcnt_x_status_bits_are_read_only() {
     assert_eq!(apu.read(SOUNDCNT_X), 0x0000);
 }
 
-/// Wave RAM round-trips, all 8 halfwords (the banks aren't modelled yet).
+/// Wave RAM round-trips through the APU's window (the two banks and the rotation are
+/// `wave.rs`).
 #[test]
 fn wave_ram_round_trips() {
     let mut apu = Apu::default();
@@ -105,6 +106,20 @@ fn wave_ram_round_trips() {
     for offset in offsets(WAVE_FIRST, WAVE_LAST) {
         assert_eq!(apu.read(offset), 0x1000 | offset as u16, "at {offset:#x}");
     }
+}
+
+/// `SOUND3CNT_L` bit 6 drives `wave.rs`: it selects the played bank, so the APU's window
+/// reaches the other one.
+#[test]
+fn wave_ram_bank_select_reaches_the_window() {
+    let mut apu = Apu::default();
+    apu.write(SOUNDCNT_X, MASTER_ENABLE.mask(), ByteMask::Both); // enable
+    apu.write(WAVE0_L, 0x1111, ByteMask::Both); // bit 6 clear: window -> bank 1
+    apu.write(SOUND3CNT_L, WAVE_BANK.mask(), ByteMask::Both); // bit 6 set: window -> bank 0
+    assert_eq!(apu.read(WAVE0_L), 0, "bank 0 is empty");
+    apu.write(WAVE0_L, 0x2222, ByteMask::Both);
+    apu.write(SOUND3CNT_L, 0, ByteMask::Both);
+    assert_eq!(apu.read(WAVE0_L), 0x1111);
 }
 
 /// A write to a FIFO queues its bytes little-endian (Data0 first); status/control bits don't

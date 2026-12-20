@@ -3,7 +3,8 @@
 //!
 //! Offsets, halfword-aligned as the dispatch delivers them:
 //!   `0x060`–`0x08E`  the control registers (the odd gaps are unused)
-//!   `0x090`–`0x09E`  Wave RAM, two 32-digit (4-bit) banks
+//!   `0x090`–`0x09E`  Wave RAM; two 32-digit (4-bit) banks and the playback rotation
+//!                    (`wave.rs`), reached through this window
 //!   `0x0A0`–`0x0A6`  FIFO A and B (write-only)
 //!
 //! *verify*: while the master enable (`SOUNDCNT_X` bit 7) is clear, GBATEK says the PSG
@@ -13,6 +14,9 @@
 
 use super::io::ByteMask;
 use crate::field::Field;
+
+mod wave;
+use wave::{WaveMode, WaveRam};
 
 /// The APU's IO range, halfword offsets: `SOUND1CNT_L` through `FIFO_B_H`.
 pub const APU_FIRST: u32 = 0x060;
@@ -45,11 +49,13 @@ const fn control_at(offset: u32) -> usize {
     ((offset - CONTROL_FIRST) / HALFWORD) as usize
 }
 
+const SOUND3CNT_L: u32 = 0x070;
 const SOUNDCNT_L: u32 = 0x080;
 const SOUNDCNT_H: u32 = 0x082;
 const SOUNDCNT_X: u32 = 0x084;
 const SOUNDBIAS: u32 = 0x088;
 
+const SOUND3CNT_L_AT: usize = control_at(SOUND3CNT_L);
 const SOUNDCNT_L_AT: usize = control_at(SOUNDCNT_L);
 const SOUNDCNT_H_AT: usize = control_at(SOUNDCNT_H);
 const SOUNDCNT_X_AT: usize = control_at(SOUNDCNT_X);
@@ -57,6 +63,10 @@ const SOUNDBIAS_AT: usize = control_at(SOUNDBIAS);
 
 /// `SOUNDCNT_X` bit 7: the PSG/FIFO master enable.
 const MASTER_ENABLE: Field<u16> = Field::bit(7);
+/// `SOUND3CNT_L` bit 5: two Wave RAM banks (64 digits) rather than one (32).
+const WAVE_DIMENSION: Field<u16> = Field::bit(5);
+/// `SOUND3CNT_L` bit 6: the Wave RAM bank that plays (and that playback starts on).
+const WAVE_BANK: Field<u16> = Field::bit(6);
 /// `SOUNDCNT_H` bit 11 / bit 15: writing 1 resets FIFO A / B.
 const FIFO_A_RESET: Field<u16> = Field::bit(11);
 const FIFO_B_RESET: Field<u16> = Field::bit(15);
@@ -169,7 +179,8 @@ impl Fifo {
 #[derive(serde::Serialize, serde::Deserialize, Clone, Debug, PartialEq, Eq)]
 pub struct Apu {
     stored: [u16; CONTROL_HALFWORDS],
-    wave: [u16; WAVE_HALFWORDS],
+    /// Wave RAM: the two banks and the playback rotation (`wave.rs`), delegated to.
+    wave: WaveRam,
     fifo_a: Fifo,
     fifo_b: Fifo,
 }
@@ -178,15 +189,25 @@ impl Default for Apu {
     fn default() -> Apu {
         let mut stored = [0; CONTROL_HALFWORDS];
         stored[SOUNDBIAS_AT] = SOUNDBIAS_DEFAULT;
-        Apu { stored, wave: [0; WAVE_HALFWORDS], fifo_a: Fifo::default(), fifo_b: Fifo::default() }
+        Apu { stored, wave: WaveRam::default(), fifo_a: Fifo::default(), fifo_b: Fifo::default() }
     }
 }
 
 impl Apu {
+    /// `SOUND3CNT_L`'s Wave RAM fields and the master enable, as `WaveRam` takes them.
+    fn wave_mode(&self) -> WaveMode {
+        let control = self.stored[SOUND3CNT_L_AT];
+        WaveMode {
+            enabled: MASTER_ENABLE.flag(self.stored[SOUNDCNT_X_AT]),
+            two_banks: WAVE_DIMENSION.flag(control),
+            play_bank: WAVE_BANK.flag(control) as usize,
+        }
+    }
+
     /// The register at `offset`. Write-only FIFOs and unused halfwords read 0.
     pub fn read(&self, offset: u32) -> u16 {
         match offset {
-            WAVE_FIRST..=WAVE_LAST => self.wave[((offset - WAVE_FIRST) / HALFWORD) as usize],
+            WAVE_FIRST..=WAVE_LAST => self.wave.read(offset, self.wave_mode()),
             FIFO_FIRST..=FIFO_LAST => 0,
             CONTROL_FIRST..=CONTROL_LAST => match register(offset) {
                 (index, ReadWrite(_) | Status(_)) => self.stored[index],
@@ -200,8 +221,8 @@ impl Apu {
     pub fn write(&mut self, offset: u32, value: u16, mask: ByteMask) {
         match offset {
             WAVE_FIRST..=WAVE_LAST => {
-                let index = ((offset - WAVE_FIRST) / HALFWORD) as usize;
-                self.wave[index] = mask.merge(self.wave[index], value);
+                let mode = self.wave_mode();
+                self.wave.write(offset, value, mask, mode);
             }
             FIFO_FIRST..=FIFO_LAST => {
                 let fifo = if offset < FIFO_FIRST + 2 * HALFWORD { &mut self.fifo_a } else { &mut self.fifo_b };
