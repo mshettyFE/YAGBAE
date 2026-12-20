@@ -285,6 +285,57 @@ Design decisions:
 - **The phase is a *verify*.** GBATEK gives the rates, not which step clocks each unit; this
   follows the DMG's step order and clocks the current step, then advances.
 
+## The sample event: `ApuEvent::Sample`
+
+The DAC's sampling cycle: one event every `SOUNDBIAS`'s period, `2^bits` master cycles
+(512/256/128/64 for 9/8/7/6 bits, i.e. 32.768–262.144 kHz). It carries the channel catch-up:
+each sample advances each channel's `Divider` by the cycles since the last one
+(`Divider::advance` — the division, equivalent to that many `tick`s), steps its generator that
+many times, and `Control::mix`es the six levels into `last_sample`, the start of the host path.
+A channel that isn't playing contributes zero; a channel whose clock didn't fire holds its last
+level (`psg_levels`), so a slow channel is constant across many samples. The two Direct Sound
+FIFOs join the same mix (below).
+
+*verify*: the level is computed on a step, so an envelope change between steps waits for the
+next one instead of taking effect immediately, and a channel stays silent until its first step.
+
+Unlike the frame sequencer it is **register-driven**, the timers' pattern:
+
+- The master enable's 0→1 edge (`SOUNDCNT_X` bit 7) schedules it; 1→0 cancels it. So no APU
+  event exists while sound is off, and the machine's event cadence is unchanged unless a game
+  is actually playing sound.
+- `schedule_next` re-arms at `at + period` while enabled; `poll` counts to the period. The
+  period is re-read from `SOUNDBIAS` on each re-arm (*verify*: a resolution change doesn't
+  replace the pending event, so it takes effect at the next one).
+
+Why not PPU-style here: the frame sequencer is 1 event per 32768 cycles, so an always-pending
+one is free. The sample event is 1 per 512 by default — 64× faster — and would become the
+machine's earliest event even with sound off, breaking the "earliest event is the PPU's"
+assumption and waking halt every 512 cycles. Hence `Apu::write` takes the scheduler, the one
+register path the frame sequencer deliberately avoids.
+
+## Direct Sound: the FIFOs
+
+The two Direct Sound FIFOs (`Fifo`, in `apu.rs`) are the sixth and seventh sources. A CPU or
+DMA write queues bytes; a **timer** clocks playback, not the DAC. `Hardware` calls
+`Apu::timer_overflow` after a `TimerEvent::Overflow`, and each FIFO whose `SOUNDCNT_H` timer
+select (bits 10/14) matches moves one byte to its replay byte (`fifo_samples`). `sample_tick`
+mixes that byte at the FIFO's volume, weighted ×4 (its share); the DAC holds it between timer
+ticks.
+
+*verify*: an empty queue repeats the last byte. GBATEK's sound-DMA procedure covers only the
+non-empty case (and the half-empty DMA request); repeating is the modelling choice, the
+alternatives being silence or a mute.
+
+When a pop leaves the queue at or below half (16 bytes), `timer_overflow` calls
+`Dma::request_fifo`: the DMA channel that feeds it (`DMA1` for A, `DMA2` for B) runs one 4-word
+(16-byte) `Special` burst per request. So the timer does both of the procedure's jobs — move the
+byte, and at half pull the next 16.
+
+The trigger is a **direct call**, not `Signals`: the FIFOs live in `Apu`, which is itself
+dispatched as `Event::Apu`, so `Signals` can't also hold `&mut Apu`. `Hardware` is where the
+PPU→DMA triggers already live, so the timer→FIFO wiring joins it.
+
 ## Debugging
 
 There is no `ApuState` snapshot or `device apu` command yet (the PPU/timers/DMA have them).
@@ -295,13 +346,6 @@ gaps were found.
 ## Not yet
 
 - **`SOUNDBIAS` / DAC.** The PWM carrier and depth (9-bit/32.768 kHz down to 6-bit/262.144 kHz).
-- **Driving the sample clocks.** The frame sequencer made the APU a producer for its own 512 Hz
-  clock; the channel sample clocks (`Divider`) still need driving — predicting the next step,
-  or advancing them at the mix rate — plus `Control::mix` on each sample and `Fifo::pop` on
-  timer overflows.
-- **FIFO DMA.** DMA1/2 "special" start timing (`dma.rs`: `StartTiming::Special`, a stub) and
-  the half-empty refill request, signalled through `Signals` (`clocked.rs` has the seam:
-  `// Later: sound FIFOs`).
 - **Gating.** While the master enable is clear, ignore writes to `0x060`–`0x080` and read 0.
 - **Host output.** A resampler from the mix rate to the device rate, and the frontend's `cpal`
   stream (`frontend.md`, step 5).
@@ -320,8 +364,9 @@ decoupled.
   full rotation returning to the start, and one bank rotating without the other.
 - **Noise**: the seed, the first outputs and the 32767/127 periods.
 - **Envelope**: loading its fields, saturating up and down, step-time-0 = off.
-- **Sample clocks**: the reload formulas, `Divider` counting/reload-waiting/restart, and that
-  frequency writes and triggers reach the clocks.
+- **Sample clocks**: the reload formulas, `Divider` counting/reload-waiting/restart, `advance`
+  equalling that many `tick`s (its per-cycle reference), and that frequency writes and triggers
+  reach the clocks.
 - **Levels**: every channel at its full scale, the gains (mute/25/50/75/100%, 50/100%), the
   global master/PSG gains, and the gain/level distinction.
 - **Mixer**: silence at the bias, a PSG channel's quarter, the FIFO ×4 share, the enables per
@@ -330,8 +375,13 @@ decoupled.
 - **Length**: the complement load, the flag, expiry at zero, and reload-only-at-zero.
 - **Sweep**: the pacing, increase and decrease, and the overflow that stops a channel.
 - **Clocked** (through `Hardware`): the envelope at 64 Hz, length expiry and the status bits,
-  the sweep's frequency change and overflow, the master-enable gate, and the scheduling/polling
-  equivalence — the same `(time, event)` stream and the same channel/length/sweep state.
+  the sweep's frequency change and overflow, the master-enable gate, the sample event's period
+  following `SOUNDBIAS`, and the scheduling/polling equivalence — the same `(time, event)`
+  stream and the same channel/length/sweep state.
+- **Direct Sound**: a timer overflow moves a FIFO byte and repeats it when empty, a reset clears
+  the replay byte, the timer select gates it, a FIFO feeds the mix at its ×4 share, and a
+  half-empty queue pulls a DMA refill (`dma.md`: four 32-bit units, fixed destination, count and
+  type ignored, `Special` timing only).
 
 ## Order of work
 
@@ -349,4 +399,8 @@ decoupled.
 8. **Mixer** — scale each source, sum, bias, clip. **Done.**
 9. **Frame sequencer** — the APU as a `Clocked` producer (512 Hz): length, sweep and envelope.
    **Done.**
-10. `SOUNDBIAS`/DAC, driving the sample clocks and FIFO/DMA, then the host output.
+10. **Sample event** — the `SOUNDBIAS`-paced producer: the channel catch-up and `Control::mix`
+    into `last_sample`. **Done.**
+11. **Direct Sound** — the timer-clocked FIFO pop into the mix, and the half-empty DMA refill
+    (the `Special` 4-word burst). **Done.**
+12. `SOUNDBIAS`/DAC, then the host output.

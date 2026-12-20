@@ -45,7 +45,12 @@ Behaviour:
   3; the source carries on from where it stopped. Otherwise clear the enable bit.
 - **Triggers:** VBlank start; HBlank start on visible lines only (0–159, *verify*: GBATEK's
   GBA section doesn't say whether HBlank DMA runs during VBlank; only its NDS section says
-  "paused during V-Blank"); special: later.
+  "paused during V-Blank"); and **special**: on DMA1/2, a sound-FIFO refill request.
+- **Sound FIFO (DMA1/2, special):** the destination is `FIFO_A`/`FIFO_B`; a request transfers
+  **4 words (16 bytes)**, the source stepping and the destination fixed. GBATEK says the count
+  and transfer-type bit are **ignored**, so it isn't bounded by `CNT_L`, and on repeat the source
+  carries on — looping the sample buffer is the game's job. After the burst the channel goes
+  inactive but stays enabled, waiting for the next request (`Dma::request_fifo`).
 - **Priority:** lower-priority channels are paused until higher ones complete (GBATEK,
   below). A channel that becomes active while a lower one runs takes over after the current
   unit; the lower one resumes afterwards. The "after the current unit" granularity is from
@@ -209,7 +214,7 @@ The debugging interfaces each need a rule for DMA steps:
 
 ## Not yet
 
-- Special start timing: sound FIFO (DMA1/2) with sound; video capture (DMA3) never, probably.
+- Special start timing: video capture (DMA3) never, probably.
 - Game Pak DRQ (DMA3 bit 11): no cartridge uses it in practice.
 - Open bus: the last value DMA moved should become the open-bus value, by updating the latch
   CPU fetches already update (`bus.md`, "Open bus").
@@ -276,3 +281,5 @@ for the PPU.
    time, so the first unit runs on the next step: up to one CPU instruction late.
 5. Debugging rules: breakpoint check, `TimelineKind::Dma`, `WatchHit` master; tests. **Done.**
 6. Timing (startup cost) and its test. **Done.**
+7. Sound FIFO (special) timing: `request_fifo`, the fixed 4-word burst, and the APU's
+   half-empty request. **Done.**

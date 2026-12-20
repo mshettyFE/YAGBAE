@@ -406,4 +406,47 @@ mod transfers {
             [(3, true, NonSeq), (0, true, NonSeq), (3, false, NonSeq), (3, false, Seq), (0, true, NonSeq)]
         );
     }
+
+    /// A sound FIFO request runs one 4-word burst to the fixed destination, then waits — enabled,
+    /// not ended — for the next request. The count and transfer-type bit are ignored.
+    #[test]
+    fn a_fifo_request_bursts_four_words() {
+        let (mut dma, mut interrupts) = (Dma::default(), Interrupts::default());
+        // DMA1 -> FIFO_A, Special + Repeat. `start` adds the enable bit; the transfer-type bit is
+        // deliberately 16-bit to show it's ignored.
+        start(&mut dma, 1, 0x0300_0000, 0x0400_00A0, 1, REPEATS | (3 << 12));
+        assert!(dma.next().is_none(), "waits for the sound request");
+
+        dma.request_fifo(false);
+        let moved = run(&mut dma, &mut interrupts);
+        let burst: Vec<(u32, u32, Size)> = moved.iter().map(|t| (t.source, t.destination, t.size)).collect();
+        assert_eq!(
+            burst,
+            [
+                (0x0300_0000, 0x0400_00A0, Size::Word),
+                (0x0300_0004, 0x0400_00A0, Size::Word),
+                (0x0300_0008, 0x0400_00A0, Size::Word),
+                (0x0300_000C, 0x0400_00A0, Size::Word),
+            ],
+            "four 32-bit units, the source walking, the destination fixed"
+        );
+        assert!(dma.next().is_none(), "the burst ended");
+        assert!(ENABLE.flag(dma.channels[1].control), "still enabled");
+        assert_eq!(dma.channels[1].internal.count, 1, "the count was ignored");
+
+        // The next request refills again, from where the source stopped.
+        dma.request_fifo(false);
+        let again = run(&mut dma, &mut interrupts);
+        assert_eq!(again.len(), 4);
+        assert_eq!(again[0].source, 0x0300_0010);
+    }
+
+    /// A request only reaches a channel set up for `Special` timing.
+    #[test]
+    fn a_fifo_request_needs_special_timing() {
+        let (mut dma, mut interrupts) = (Dma::default(), Interrupts::default());
+        start(&mut dma, 1, 0x0300_0000, 0x0400_00A0, 16, REPEATS | HBLANK_TIMING); // not special
+        dma.request_fifo(false);
+        assert!(run(&mut dma, &mut interrupts).is_empty(), "no burst");
+    }
 }

@@ -312,16 +312,16 @@ fn the_mixer_reads_the_control_registers() {
 fn a_timer_overflow_clocks_the_fifo() {
     let mut apu = Apu::default();
     write(&mut apu, FIFO_A_L, 0x34, ByteMask::Low); // one byte queued
-    apu.timer_overflow(0); // A defaults to timer 0
+    apu.timer_overflow(0, &mut Dma::default()); // A defaults to timer 0
     assert_eq!(apu.fifo_samples[0], 0x34, "moved to the circuit");
-    apu.timer_overflow(0);
+    apu.timer_overflow(0, &mut Dma::default());
     assert_eq!(apu.fifo_samples[0], 0x34, "empty: repeats");
 
     write(&mut apu, SOUNDCNT_H, 1u16 << 10, ByteMask::Both); // A now on timer 1
     write(&mut apu, FIFO_A_L, 0x56, ByteMask::Low);
-    apu.timer_overflow(0);
+    apu.timer_overflow(0, &mut Dma::default());
     assert_eq!(apu.fifo_samples[0], 0x34, "timer 0 no longer clocks A");
-    apu.timer_overflow(1);
+    apu.timer_overflow(1, &mut Dma::default());
     assert_eq!(apu.fifo_samples[0], 0x56, "timer 1 does");
 }
 
@@ -330,10 +330,22 @@ fn a_timer_overflow_clocks_the_fifo() {
 fn a_fifo_reset_clears_the_replay_byte() {
     let mut apu = Apu::default();
     write(&mut apu, FIFO_A_L, 0x34, ByteMask::Low);
-    apu.timer_overflow(0);
+    apu.timer_overflow(0, &mut Dma::default());
     assert_eq!(apu.fifo_samples[0], 0x34);
     write(&mut apu, SOUNDCNT_H, FIFO_A_RESET.mask(), ByteMask::Both);
     assert_eq!(apu.fifo_samples[0], 0, "reset");
+}
+
+/// A half-empty FIFO asks its DMA channel (DMA1 for A) to refill.
+#[test]
+fn a_half_empty_fifo_requests_a_dma_refill() {
+    let mut apu = Apu::default();
+    let mut dma = Dma::default();
+    // DMA1's CNT_H: Repeat + Special + enable. It waits for a request.
+    dma.write(0x0C6, (1u16 << 9) | (3 << 12) | (1 << 15), ByteMask::Both);
+    assert!(dma.next().is_none(), "waiting for a request");
+    apu.timer_overflow(0, &mut dma); // FIFO A is empty, so half-empty, so it asks
+    assert!(dma.next().is_some(), "DMA1 now wants the bus");
 }
 
 /// Timing through `Hardware`: the frame sequencer stepping the envelopes, and the two scheduler
@@ -363,6 +375,10 @@ mod clocked {
     const FIFO_A_L: u32 = IO + 0x0A0;
     const TM0CNT_L: u32 = IO + 0x100;
     const TM0CNT_H: u32 = IO + 0x102;
+    const DMA1_SAD: u32 = IO + 0x0BC;
+    const DMA1_DAD: u32 = IO + 0x0C0;
+    const DMA1_CNT_H: u32 = IO + 0x0C6;
+    const IWRAM: u32 = 0x0300_0000;
     /// A channel control's bit 15: (re)start.
     const TRIGGER: u16 = 0x8000;
     /// `SOUNDCNT_X` bit 7: the master enable.
@@ -582,6 +598,35 @@ mod clocked {
         run_to(&mut hw, 512); // the timer overflow, then a sample
         assert_eq!(hw.state.apu.last_sample.left, 0x200 + 0x100, "the FIFO's ×4 share");
         assert_eq!(hw.state.apu.last_sample.right, 0x200 + 0x100, "both sides");
+    }
+
+    /// The full refill path: a timer overflow clocks the (empty, half-empty) FIFO A, which asks
+    /// DMA1 for 16 bytes, and DMA1's 4-word burst delivers them.
+    #[test]
+    fn a_fifo_underrun_pulls_a_dma_refill() {
+        let mut hw = Hardware::new(Timing::Scheduling);
+        for i in 0..16u32 {
+            hw.poke(IWRAM + i, i as u8);
+        }
+        // DMA1: IWRAM -> FIFO_A, Special + Repeat + enable.
+        hw.poke(DMA1_SAD, 0x0000u16);
+        hw.poke(DMA1_SAD + 2, 0x0300u16); // 0x0300_0000
+        hw.poke(DMA1_DAD, 0x00A0u16);
+        hw.poke(DMA1_DAD + 2, 0x0400u16); // 0x0400_00A0
+        hw.poke(DMA1_CNT_H, (1u16 << 9) | (3 << 12) | (1 << 15));
+        // FIFO A on timer 0, enabled, at 100%.
+        hw.poke(SOUNDCNT_H, 0x0304u16);
+        hw.poke(SOUNDCNT_X, ENABLE);
+        // Timer 0 overflows once, at 0x8000, clocking the empty FIFO: it asks DMA1.
+        hw.poke(TM0CNT_L, 0x8000u16);
+        hw.poke(TM0CNT_H, 0x0080u16);
+        run_to(&mut hw, 0x8000);
+        assert_eq!(hw.state.apu.fifo_a.len, 0, "empty, so it asked");
+
+        for _ in 0..4 {
+            hw.dma_step();
+        }
+        assert_eq!(hw.state.apu.fifo_a.len, 16, "DMA1's burst refilled it");
     }
 
     /// The scheduler equivalence check: the two modes handle the same `(time, event)` stream

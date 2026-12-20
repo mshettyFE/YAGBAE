@@ -147,6 +147,8 @@ struct Channel {
     sequential: bool,
     /// The next unit is a transfer's first, which pays the startup cost. 
     starting: bool,
+    /// A sound FIFO (`Special`) burst: 32-bit words left in the current 4-word request.
+    burst: u8,
 }
 
 /// The interrupt each channel requests at the end of a transfer (`CNT_H` bit 14).
@@ -183,6 +185,14 @@ fn step(addr: u32, control: u16, size: Size) -> u32 {
         1 => addr.wrapping_sub(size.bytes()),
         _ => addr,
     }
+}
+
+/// A sound FIFO request's burst: 4 x 32 bits (16 bytes), GBATEK, `DMA1`/`DMA2` only.
+const SOUND_BURST: u8 = 4;
+
+/// Whether channel `n` feeds a sound FIFO: DMA1 or DMA2 set to `Special` start timing.
+fn sound_fifo(n: usize, channel: &Channel) -> bool {
+    matches!(n, 1 | 2) && channel.start_timing() == StartTiming::Special
 }
 
 impl Channel {
@@ -277,8 +287,12 @@ impl Dma {
                         channel.active = channel.start_timing() == StartTiming::Immediate;
                         channel.sequential = false;
                         channel.starting = true;
+                        channel.burst = 0;
                     }
-                    (true, false) => channel.active = false,
+                    (true, false) => {
+                        channel.active = false;
+                        channel.burst = 0;
+                    }
                     _ => {}
                 }
             }
@@ -329,12 +343,29 @@ impl Dma {
         }
     }
 
+    /// A sound FIFO dropped to half: run one 4-word burst on its DMA channel — DMA2 when `b` is
+    /// set (FIFO B), DMA1 otherwise (FIFO A) — if it's enabled with `Special` timing. GBATEK:
+    /// the burst is always 16 bytes and the channel waits for the next request rather than ending.
+    pub fn request_fifo(&mut self, b: bool) {
+        let channel = &mut self.channels[1 + b as usize];
+        if ENABLE.flag(channel.control) && channel.start_timing() == StartTiming::Special {
+            channel.active = true;
+            channel.burst = SOUND_BURST;
+            channel.sequential = false;
+            // Each request is its own 4-word transfer, so the first unit is non-sequential and
+            // pays the startup cost; the later three are sequential. (*verify*: the cost per
+            // burst versus once.)
+            channel.starting = true;
+        }
+    }
+
     /// The transfer the highest-priority active channel moves next, or `None` if no channel wants the bus. 
     /// Asked again before every unit, so a channel that becomes active mid-transfer takes over after the current unit
     /// and the lower one resumes when it's done.
     pub fn next(&self) -> Option<Transfer> {
         let (n, channel) = self.channels.iter().enumerate().find(|(_, c)| c.active)?;
-        let size = channel.unit();
+        // A sound FIFO burst is always 32-bit units, whatever the transfer-type bit says.
+        let size = if sound_fifo(n, channel) { Size::Word } else { channel.unit() };
         Some(Transfer {
             channel: n,
             source: align(channel.internal.source, size),
@@ -359,10 +390,27 @@ impl Dma {
             return;
         }
         channel.starting = false;
+        let sound = sound_fifo(n, channel);
         let control = channel.control;
         let internal = &mut channel.internal;
         // Addresses wrap within the channel's width (*verify*).
         internal.source = step(internal.source, SOURCE_CONTROL.get(control), transfer.size) & widths.source.mask();
+
+        // A sound FIFO burst: 4 x 32 bits to a fixed destination; GBATEK ignores the count and
+        // transfer-type bit, and doesn't step the destination. It goes inactive afterwards,
+        // still enabled, waiting for the next request.
+        if sound {
+            channel.burst -= 1;
+            if channel.burst == 0 {
+                channel.active = false;
+                channel.sequential = false;
+                if !REPEAT.flag(control) {
+                    ENABLE.set_flag(&mut channel.control, false);
+                }
+            }
+            return;
+        }
+
         internal.destination = step(internal.destination, DESTINATION_CONTROL.get(control), transfer.size) & widths.destination.mask();
         internal.count -= 1;
         if internal.count > 0 {

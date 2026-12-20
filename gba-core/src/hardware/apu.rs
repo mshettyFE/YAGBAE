@@ -13,6 +13,7 @@
 //! the engine step should add the read/write gating, which a program only sees while sound is off.
 
 use super::clocked::{Clocked, Signals, Timing};
+use super::dma::Dma;
 use super::io::ByteMask;
 use super::scheduler::Scheduler;
 use crate::field::Field;
@@ -139,6 +140,8 @@ const SOUNDBIAS_RESOLUTION: Field<u16> = Field::new(14, 2);
 
 /// A Direct Sound FIFO's capacity: 8 x 32-bit words (32 bytes, GBATEK).
 const FIFO_BYTES: usize = 32;
+/// The fill at or below which a FIFO asks DMA for a refill (GBATEK: 4 x 32 bits, 16 bytes).
+const FIFO_HALF: usize = 16;
 
 /// How one control halfword behaves.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -431,7 +434,7 @@ impl Apu {
     /// *verify*: an empty queue repeats the last byte. GBATEK's sound-DMA procedure covers only
     /// the non-empty case (and the half-empty DMA request); repeating is the modelling choice,
     /// the alternatives being silence or a mute.
-    pub fn timer_overflow(&mut self, timer: usize) {
+    pub fn timer_overflow(&mut self, timer: usize, dma: &mut Dma) {
         for channel in 0..2 {
             if FIFO_TIMER[channel].get(self.stored[SOUNDCNT_H_AT]) as usize != timer {
                 continue;
@@ -440,7 +443,11 @@ impl Apu {
             if let Some(byte) = fifo.pop() {
                 self.fifo_samples[channel] = byte;
             }
-            // Later: request a DMA refill when the fill drops to 16 bytes or less.
+            // Half-empty (16 bytes): ask the FIFO's DMA channel (DMA1 for A, DMA2 for B) for a
+            // 4-word refill.
+            if fifo.len <= FIFO_HALF {
+                dma.request_fifo(channel == 1);
+            }
         }
     }
 

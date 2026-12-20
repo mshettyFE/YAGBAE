@@ -571,19 +571,23 @@ impl Hardware {
             }
             // Split the borrows: the producer, the consumers it may signal, and the queue.
             let HardwareState { ppu, timers, apu, interrupts, dma, scheduler, timing, .. } = &mut self.state;
-            let mut signals = Signals::new(at, interrupts, dma);
-            match event {
-                Event::Ppu(event) => dispatch(ppu, event, at, &mut signals, scheduler, *timing),
-                Event::Timer(event) => {
-                    dispatch(timers, event, at, &mut signals, scheduler, *timing);
-                    // A timer overflow clocks the sound FIFOs selected on it.
-                    let TimerEvent::Overflow(n) = event;
-                    apu.timer_overflow(n);
+            // `signals` lends `interrupts`/`dma` to the handler only. The timer's overflow then
+            // clocks the sound FIFOs, which may request DMA, so that runs after `signals` drops.
+            let follow_up = {
+                let mut signals = Signals::new(at, interrupts, dma);
+                match event {
+                    Event::Ppu(event) => dispatch(ppu, event, at, &mut signals, scheduler, *timing),
+                    Event::Timer(event) => dispatch(timers, event, at, &mut signals, scheduler, *timing),
+                    Event::Apu(event) => dispatch(apu, event, at, &mut signals, scheduler, *timing),
                 }
-                Event::Apu(event) => dispatch(apu, event, at, &mut signals, scheduler, *timing),
+                signals.take_follow_up()
+            };
+            // A timer overflow clocks the sound FIFOs selected on it.
+            if let Event::Timer(TimerEvent::Overflow(n)) = event {
+                apu.timer_overflow(n, dma);
             }
             // Events due at the same time, so this loop pops it next.
-            if let Some(follow_up) = signals.take_follow_up() {
+            if let Some(follow_up) = follow_up {
                 scheduler.push(follow_up, at);
             }
         }
