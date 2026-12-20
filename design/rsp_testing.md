@@ -18,8 +18,8 @@ that need no GDB. The differential was the discovery apparatus; it is not carrie
 | 5 | The client API on a live stub | **cargo test** `the_python_client_drives_the_stub` |
 | 6 | The handshake (no-ack refused, dying mid-frame) | **cargo test** `the_python_client_checks_the_handshake` |
 | 7 | GDB/LLDB wire interop | **not kept**; wire-tap below if wanted |
-| 8 | The watchpoint-range panic | **open** (stub) |
-| 9 | The `qRcmd` refusal vs GDB | **open** (stub) |
+| 8 | The watchpoint-range panic | **fixed** (stub) |
+| 9 | The `qRcmd` refusal vs GDB | **fixed** (stub) |
 
 ## What the differential found
 
@@ -35,14 +35,15 @@ that need no GDB. The differential was the discovery apparatus; it is not carrie
 - `close()` could block forever; it waits with a timeout and kills now.
 - A lone trailing `}` escape raised `IndexError`; it raises `GbaError` now.
 
-**The stub** (`gba-headless`), both still open:
+**The stub** (`gba-headless`), both fixed:
 
-- `dispatch::watchpoint` builds `addr..=addr + length.max(1) - 1` (`dispatch.rs`). `addr + length`
-  overflows in debug, so `Z2,ffffffff,1` — any range reaching past `2**32` — panics the process. A
-  valid GDB watchpoint request can kill the stub (reachable as `Gba.watch_write(0xFFFFFFFF, 1)`).
-- A refused `qRcmd` is `O<message>` then `E01` (`dispatch::error`). GDB 13.1's `rcmd` accepts only
-  `OK`, so `monitor` on a refusal prints the message and then `Protocol error with Rcmd` and drops
-  the connection. The Python client handles it; GDB does not.
+- `dispatch::watchpoint` built `addr..=addr + length.max(1) - 1` (`dispatch.rs`). `addr + length`
+  overflowed in debug, so `Z2,ffffffff,1` — any range reaching past `2**32` — panicked the process.
+  `addr.saturating_add(length.max(1) - 1)` clamps at the top of the address space now.
+- A refused `qRcmd` was `O<message>` then `E01` (`dispatch::error`). GDB 13.1's `rcmd` accepts only
+  `OK`, so `monitor` on a refusal printed the message and then `Protocol error with Rcmd` and
+  dropped the connection. A refusal now ends `OK` (`dispatch::refused`), so the message comes back
+  as text; `Gba.monitor` no longer raises on it.
 
 Also learned: GDB stays in **ack mode** for this stub, because `qSupported` does not advertise
 `QStartNoAckMode+`; the Python client sends it explicitly.
@@ -74,7 +75,6 @@ probing; the differential is discovery, not regression, so it is not carried.
 
 ## Open
 
-- Fix the two stub bugs (the `watchpoint` range, the `qRcmd` refusal).
 - To re-check GDB/LLDB interop, the version to rebuild is the **wire-tap**: a proxy between GDB and
   the stub (`target remote | python3 -I tap.py <log> -- gba-headless …`) that logs the raw RSP both
   ways, then replays GDB's request stream through the client and compares packet payloads byte for

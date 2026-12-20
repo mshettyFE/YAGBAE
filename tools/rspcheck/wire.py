@@ -1,8 +1,8 @@
-"""RSP framing, written to the spec independently of the client under test, and the fake stubs.
+"""RSP framing, written to the spec independently of the client under test, and the fake stub.
 
-The stubs run as `python <stub>` (the client launches `python` as its "binary"), so they must be
-source text. `STUB_LIB` is the framing both stubs share; `ref_frame` is the same rule again for
-the pure encode check.
+The stub runs as `python <stub>` (the client launches `python` as its "binary"), so it must be
+source text. `STUB_LIB` is its framing; `ref_frame` is the same rule again for the pure encode
+check.
 """
 
 STUB_LIB = '''
@@ -46,28 +46,6 @@ while True:
         sys.stdout.buffer.write(frame(b"OK"))
     else:
         sys.stdout.buffer.write(frame(packet))
-    sys.stdout.buffer.flush()
-'''
-
-# Refuses every `qRcmd`: no `O` lines for `qRcmd,6e6f6e65` (`none`), two for `two`, one for
-# anything else, then `E01`. Lets the refusal message be checked against the spec.
-REFUSAL_STUB = STUB_LIB + '''
-while True:
-    packet = read_frame(sys.stdin.buffer)
-    if packet in (b"k", b"D"):
-        sys.exit(0)
-    if packet == b"qSupported":
-        sys.stdout.buffer.write(frame(b"PacketSize=1000"))
-    elif packet == b"QStartNoAckMode":
-        sys.stdout.buffer.write(frame(b"OK"))
-    elif packet.startswith(b"qRcmd,"):
-        command = bytes.fromhex(packet[len(b"qRcmd,"):].decode())
-        lines = {b"none": [], b"two": [b"first line", b"second line"]}.get(command, [b"unknown command"])
-        for line in lines:
-            sys.stdout.buffer.write(frame(b"O" + line.hex().encode()))
-        sys.stdout.buffer.write(frame(b"E01"))
-    else:
-        sys.stdout.buffer.write(frame(b"OK"))
     sys.stdout.buffer.flush()
 '''
 

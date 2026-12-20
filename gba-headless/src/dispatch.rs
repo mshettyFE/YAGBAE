@@ -118,9 +118,9 @@ pub fn dispatch(session: &mut Session, request: Request) -> Option<Response> {
                     packets.push(Reply::Ok);
                     reply(packets)
                 }
-                Err(refusal) => error(&refusal.to_string()),
+                Err(refusal) => refused(&refusal.to_string()),
             },
-            Err(refusal) => error(&refusal.to_string()),
+            Err(refusal) => refused(&refusal.to_string()),
         },
         Request::StartNoAckMode => reply(Reply::Ok),
         Request::Attached => reply(Reply::Raw(b"1".to_vec())),
@@ -228,8 +228,11 @@ fn read_memory(gba: &Gba, addr: u32, length: u32) -> Vec<u8> {
 }
 
 fn watchpoint(kind: gba_core::watch::WatchKind, addr: u32, length: u32) -> Watchpoint {
+    // A watchpoint over `addr..addr + length`. Clamp at the top of the address space: a request
+    // whose range reaches past 2**32 must not overflow (and panic) here.
+    let last = addr.saturating_add(length.max(1) - 1);
     Watchpoint {
-        range: addr..=addr + length.max(1) - 1,
+        range: addr..=last,
         kind,
     }
 }
@@ -244,6 +247,13 @@ fn reply(response: impl Into<Response>) -> Option<Response> {
 
 fn error(message: &str) -> Option<Response> {
     reply(vec![Reply::Console(message.to_string()), Reply::Error(1)])
+}
+
+/// A refused `qRcmd`. GDB's `rcmd` accepts only `OK` as the terminator — an `E` reply is a
+/// protocol error that drops the connection — so the message goes out as an `O` line and the
+/// reply ends `OK`. The `E01` from `error` above is fine for `g`/`m`/`p`/`P`, which GDB handles.
+fn refused(message: &str) -> Option<Response> {
+    reply(vec![Reply::Console(message.to_string()), Reply::Ok])
 }
 
 #[cfg(test)]
@@ -435,8 +445,28 @@ mod tests {
     }
 
     #[test]
+    fn a_refused_qrcmd_ends_ok_for_gdb() {
+        let mut session = session(&[B_SELF]);
+        let packets = expect_reply(dispatch(
+            &mut session,
+            Request::Rcmd {
+                command: "frobnicate".to_string(),
+            },
+        ));
+        assert!(matches!(packets.first(), Some(Reply::Console(_))), "the message is an O line");
+        assert!(matches!(packets.last(), Some(Reply::Ok)), "GDB's rcmd accepts only OK");
+    }
+
+    #[test]
     fn watchpoint_struct_uses_length() {
         let wp = watchpoint(WatchKind::Read, 0x0400_0004, 2);
         assert_eq!(wp.range, 0x0400_0004..=0x0400_0005);
+    }
+
+    #[test]
+    fn watchpoint_range_does_not_overflow() {
+        assert_eq!(watchpoint(WatchKind::Write, 0xFFFF_FFFF, 1).range, 0xFFFF_FFFF..=0xFFFF_FFFF);
+        assert_eq!(watchpoint(WatchKind::Write, 0xFFFF_FFFE, 4).range, 0xFFFF_FFFE..=0xFFFF_FFFF);
+        assert_eq!(watchpoint(WatchKind::Write, 0xFFFF_FFF0, 0).range, 0xFFFF_FFF0..=0xFFFF_FFF0);
     }
 }

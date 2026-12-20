@@ -11,10 +11,10 @@ import tempfile
 from contextlib import contextmanager
 from typing import NamedTuple
 
-from gba_rsp import Gba, GbaError
+from gba_rsp import Gba
 
 from .config import CLIENT, OPTIONS, ROM
-from .wire import ECHO_STUB, REFUSAL_STUB, ref_frame
+from .wire import ECHO_STUB, ref_frame
 
 
 class Failure(NamedTuple):
@@ -72,21 +72,18 @@ def check_escape(rng, count, timeout):
 
 
 def check_refusal(rng, count, timeout):
-    """`monitor` on a refused command: the `GbaError` message is the `O` lines, or `E01`."""
-    cases = [("none", "E01"), ("one", "unknown command"), ("two", "first line\nsecond line")]
+    """A refused command is reported as text, not an `E` reply: GDB's `rcmd` accepts only `OK`,
+    and the stream must stay usable afterwards."""
+    gba = Gba(ROM, *OPTIONS)
     failures = []
-    with fake_stub(REFUSAL_STUB) as stub:
-        gba = Gba("ignored", stub)
-        try:
-            for command, expected in cases:
-                try:
-                    gba.monitor(command)
-                    failures.append(Failure(command, expected, "no raise"))
-                except GbaError as error:
-                    if str(error) != expected:
-                        failures.append(Failure(command, expected, str(error)))
-        finally:
-            _close(gba)
+    try:
+        message = gba.monitor("frobnicate")
+        if message != "unknown command `frobnicate`":
+            failures.append(Failure("refusal message", "unknown command `frobnicate`", message))
+        if "commands:" not in gba.monitor("help"):
+            failures.append(Failure("stream after a refusal", "usable", "desynced"))
+    finally:
+        _close(gba)
     return failures
 
 
@@ -143,7 +140,7 @@ def check_cli(rng, count, timeout):
         return [Failure("cli", "output", "the script timed out")]
     out = proc.stdout.decode(errors="replace")
     for name, needle in [("help", "commands:"), ("! raw packet", "T05"),
-                         ("refusal", "error: unknown command `frobnicate`")]:
+                         ("refusal", "unknown command `frobnicate`")]:
         if needle not in out:
             failures.append(Failure(name, needle, out[:160]))
     if proc.returncode != 0:

@@ -36,12 +36,8 @@ try:
     raise AssertionError("an E reply must raise")
 except GbaError:
     pass
-# A refused monitor command raises with its message instead of corrupting the stream.
-try:
-    gba.monitor("frobnicate")
-    raise AssertionError("a refused command must raise")
-except GbaError:
-    pass
+# A refused command comes back as text (GDB's rcmd accepts only OK), and the stream stays good.
+assert gba.monitor("frobnicate") == "unknown command `frobnicate`"
 assert "banks." in gba.monitor("cpu"), "the stream is still good"
 gba.close()
 print("ok")

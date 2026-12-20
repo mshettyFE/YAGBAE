@@ -124,7 +124,9 @@ class Gba:
         return _checked(self._request(b"s")).decode()
 
     def monitor(self, command):
-        """A monitor command's text, or `GbaError` carrying the refusal's message."""
+        """A monitor command's text. A refusal is text too: GDB's `rcmd` accepts only `OK`, so
+        the stub ends a refusal with `OK` rather than an `E`. (An `E` reply from another stub
+        still raises `GbaError`.)"""
         self._send(b"qRcmd," + command.encode().hex().encode())
         lines = []
         while True:
