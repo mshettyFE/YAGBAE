@@ -306,6 +306,36 @@ fn the_mixer_reads_the_control_registers() {
     assert_eq!(control.left.fifo_enabled, 0b01, "A left only");
 }
 
+/// A timer's overflow moves one byte from the FIFO selected on it, and an empty FIFO repeats
+/// its last byte. The other timer's FIFO is left alone.
+#[test]
+fn a_timer_overflow_clocks_the_fifo() {
+    let mut apu = Apu::default();
+    write(&mut apu, FIFO_A_L, 0x34, ByteMask::Low); // one byte queued
+    apu.timer_overflow(0); // A defaults to timer 0
+    assert_eq!(apu.fifo_samples[0], 0x34, "moved to the circuit");
+    apu.timer_overflow(0);
+    assert_eq!(apu.fifo_samples[0], 0x34, "empty: repeats");
+
+    write(&mut apu, SOUNDCNT_H, 1u16 << 10, ByteMask::Both); // A now on timer 1
+    write(&mut apu, FIFO_A_L, 0x56, ByteMask::Low);
+    apu.timer_overflow(0);
+    assert_eq!(apu.fifo_samples[0], 0x34, "timer 0 no longer clocks A");
+    apu.timer_overflow(1);
+    assert_eq!(apu.fifo_samples[0], 0x56, "timer 1 does");
+}
+
+/// Resetting a FIFO drops its replay byte too.
+#[test]
+fn a_fifo_reset_clears_the_replay_byte() {
+    let mut apu = Apu::default();
+    write(&mut apu, FIFO_A_L, 0x34, ByteMask::Low);
+    apu.timer_overflow(0);
+    assert_eq!(apu.fifo_samples[0], 0x34);
+    write(&mut apu, SOUNDCNT_H, FIFO_A_RESET.mask(), ByteMask::Both);
+    assert_eq!(apu.fifo_samples[0], 0, "reset");
+}
+
 /// Timing through `Hardware`: the frame sequencer stepping the envelopes, and the two scheduler
 /// modes handling the same events.
 mod clocked {
@@ -327,8 +357,12 @@ mod clocked {
     const SOUND4CNT_L: u32 = IO + 0x078;
     const SOUND4CNT_H: u32 = IO + 0x07C;
     const SOUNDCNT_L: u32 = IO + 0x080;
+    const SOUNDCNT_H: u32 = IO + 0x082;
     const SOUNDCNT_X: u32 = IO + 0x084;
     const SOUNDBIAS: u32 = IO + 0x088;
+    const FIFO_A_L: u32 = IO + 0x0A0;
+    const TM0CNT_L: u32 = IO + 0x100;
+    const TM0CNT_H: u32 = IO + 0x102;
     /// A channel control's bit 15: (re)start.
     const TRIGGER: u16 = 0x8000;
     /// `SOUNDCNT_X` bit 7: the master enable.
@@ -521,6 +555,33 @@ mod clocked {
         let sample = hw.state.apu.last_sample;
         assert_ne!(sample.left, 0x200, "a channel is mixed in");
         assert_eq!(sample.left, sample.right, "both sides");
+    }
+
+    /// A timer overflow reaches the APU: the FIFO it clocks moves a byte.
+    #[test]
+    fn a_timer_overflow_clocks_the_fifo_through_hardware() {
+        let mut hw = Hardware::new(Timing::Scheduling);
+        hw.poke::<u8>(FIFO_A_L, 0x12); // one byte queued
+        hw.poke(SOUNDCNT_H, 0x0304u16); // A: 100%, right+left, timer 0
+        hw.poke(SOUNDCNT_X, ENABLE);
+        hw.poke(TM0CNT_L, 0xFFF0u16); // reload: overflow after 16 cycles
+        hw.poke(TM0CNT_H, 0x0080u16); // start, prescaler F/1
+        run_to(&mut hw, 16);
+        assert_eq!(hw.state.apu.fifo_samples[0], 0x12, "the timer's overflow clocked FIFO A");
+    }
+
+    /// A Direct Sound FIFO feeds the mix: +0x40 at full volume, weighted ×4, lands on the bias.
+    #[test]
+    fn the_sample_event_mixes_a_fifo() {
+        let mut hw = Hardware::new(Timing::Scheduling);
+        hw.poke::<u8>(FIFO_A_L, 0x40);
+        hw.poke(SOUNDCNT_H, 0x0304u16); // A: 100%, right+left, timer 0
+        hw.poke(SOUNDCNT_X, ENABLE);
+        hw.poke(TM0CNT_L, 0xFFF0u16);
+        hw.poke(TM0CNT_H, 0x0080u16);
+        run_to(&mut hw, 512); // the timer overflow, then a sample
+        assert_eq!(hw.state.apu.last_sample.left, 0x200 + 0x100, "the FIFO's ×4 share");
+        assert_eq!(hw.state.apu.last_sample.right, 0x200 + 0x100, "both sides");
     }
 
     /// The scheduler equivalence check: the two modes handle the same `(time, event)` stream

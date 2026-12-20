@@ -37,7 +37,7 @@ use dma::{DMA_FIRST, DMA_LAST, Dma, Transfer};
 use scheduler::{Event, Scheduler};
 use serial::Serial;
 use system_control::{PowerDown, SystemControl};
-use timers::Timers;
+use timers::{TimerEvent, Timers};
 use waitstates::WaitStates;
 use crate::bits::{align, lane, repeat_byte};
 
@@ -574,7 +574,12 @@ impl Hardware {
             let mut signals = Signals::new(at, interrupts, dma);
             match event {
                 Event::Ppu(event) => dispatch(ppu, event, at, &mut signals, scheduler, *timing),
-                Event::Timer(event) => dispatch(timers, event, at, &mut signals, scheduler, *timing),
+                Event::Timer(event) => {
+                    dispatch(timers, event, at, &mut signals, scheduler, *timing);
+                    // A timer overflow clocks the sound FIFOs selected on it.
+                    let TimerEvent::Overflow(n) = event;
+                    apu.timer_overflow(n);
+                }
                 Event::Apu(event) => dispatch(apu, event, at, &mut signals, scheduler, *timing),
             }
             // Events due at the same time, so this loop pops it next.

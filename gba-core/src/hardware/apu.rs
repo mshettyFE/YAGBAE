@@ -120,6 +120,8 @@ const WAVE_VOLUME: Field<u16> = Field::new(13, 2);
 const WAVE_FORCE: Field<u16> = Field::bit(15);
 /// `SOUNDCNT_H` bits 2 and 3: the DMA A / B volume (100% when set).
 const FIFO_VOLUME: [Field<u16>; 2] = [Field::bit(2), Field::bit(3)];
+/// `SOUNDCNT_H` bits 10 and 14: the timer (0 or 1) that clocks FIFO A / B.
+const FIFO_TIMER: [Field<u16>; 2] = [Field::bit(10), Field::bit(14)];
 /// `SOUNDCNT_L` bits 0-2 / 4-6: the PSG channels' master volume, right / left.
 const MASTER_VOLUME: [Field<u16>; 2] = [Field::new(0, 3), Field::new(4, 3)];
 /// `SOUNDCNT_L` bits 8-11 / 12-15: the PSG channels' right / left enables (channel 1 = bit 0).
@@ -290,6 +292,10 @@ pub struct Apu {
     /// The last mixed sample: the start of the host-output path.
     #[serde(default)]
     last_sample: mixer::Sample,
+    /// The byte each FIFO is replaying: moved from its queue on a timer overflow, with the last
+    /// one repeating when the queue empties (GBATEK's sound DMA procedure).
+    #[serde(default)]
+    fifo_samples: [u8; 2],
 }
 
 impl Default for Apu {
@@ -315,6 +321,7 @@ impl Default for Apu {
             sample_at: 0,
             psg_levels: [0; 4],
             last_sample: mixer::Sample::default(),
+            fifo_samples: [0; 2],
         }
     }
 }
@@ -343,7 +350,6 @@ impl Apu {
     }
 
     /// A Direct Sound FIFO's volume, as `level::fifo_gain` takes it.
-    #[allow(dead_code)]
     fn fifo_gain(&self, channel: usize) -> level::Gain {
         level::fifo_gain(FIFO_VOLUME[channel].flag(self.stored[SOUNDCNT_H_AT]))
     }
@@ -419,6 +425,25 @@ impl Apu {
         }
     }
 
+    /// A timer's overflow clocks the FIFOs that select it. Each
+    /// moves one byte to the sound circuit.
+    ///
+    /// *verify*: an empty queue repeats the last byte. GBATEK's sound-DMA procedure covers only
+    /// the non-empty case (and the half-empty DMA request); repeating is the modelling choice,
+    /// the alternatives being silence or a mute.
+    pub fn timer_overflow(&mut self, timer: usize) {
+        for channel in 0..2 {
+            if FIFO_TIMER[channel].get(self.stored[SOUNDCNT_H_AT]) as usize != timer {
+                continue;
+            }
+            let fifo = if channel == 0 { &mut self.fifo_a } else { &mut self.fifo_b };
+            if let Some(byte) = fifo.pop() {
+                self.fifo_samples[channel] = byte;
+            }
+            // Later: request a DMA refill when the fill drops to 16 bytes or less.
+        }
+    }
+
     /// One DAC sample: advance each channel's clock by the cycles since the last sample, take
     /// the level the channel now holds, and mix. FIFOs A/B are clocked by a timer, not here, so
     /// Direct Sound stays silent for now.
@@ -455,7 +480,8 @@ impl Apu {
 
         // A stopped channel is silent, whatever its last level was.
         let psg = std::array::from_fn(|channel| if self.playing[channel] { self.psg_levels[channel] } else { 0 });
-        self.last_sample = self.mixer().mix(mixer::Sources { psg, fifo: [0; 2] });
+        let fifo = std::array::from_fn(|channel| level::fifo_level(self.fifo_samples[channel], self.fifo_gain(channel)));
+        self.last_sample = self.mixer().mix(mixer::Sources { psg, fifo });
     }
 
     /// The master enable went off: stop the sample event.
@@ -547,9 +573,11 @@ impl Apu {
             SOUNDCNT_H => {
                 if FIFO_A_RESET.flag(value) {
                     self.fifo_a.clear();
+                    self.fifo_samples[0] = 0;
                 }
                 if FIFO_B_RESET.flag(value) {
                     self.fifo_b.clear();
+                    self.fifo_samples[1] = 0;
                 }
             }
             SOUNDCNT_X => {
