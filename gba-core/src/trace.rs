@@ -126,6 +126,41 @@ impl Timeline {
         entries.sort_by_key(|entry| entry.seq);
         entries
     }
+
+    /// The merged history as text: a header naming each ring's coverage (the cycle its oldest
+    /// entry reaches back to), then one `Display` line per entry, oldest first by the shared
+    /// sequence number. For a failure report or a dump file.
+    pub fn dump(&self) -> String {
+        let entries = self.merged();
+        if entries.is_empty() {
+            return "# timeline: empty\n".to_string();
+        }
+        let (first, last) = (entries[0].time, entries[entries.len() - 1].time);
+        let coverage: Vec<String> = TimelineRing::ALL
+            .iter()
+            .filter_map(|ring| self.coverage(*ring).map(|time| format!("{} from {time}", ring.name())))
+            .collect();
+        let mut out = format!("# timeline: {} entries, cycles {first}..{last}\n", entries.len());
+        out.push_str(&format!("# coverage: {}\n", coverage.join(", ")));
+        for entry in &entries {
+            out.push_str(&format!("{entry}\n"));
+        }
+        out
+    }
+
+    /// The cycle `ring`'s oldest entry reaches back to, or `None` when the ring is empty. Rings
+    /// cover different spans, so a merged dump has to say where each one starts.
+    fn coverage(&self, ring: TimelineRing) -> Option<u64> {
+        let oldest = match ring {
+            TimelineRing::Events => oldest(&self.events),
+            TimelineRing::Io => oldest(&self.io),
+            TimelineRing::Steps => oldest(&self.steps),
+            TimelineRing::Dma => oldest(&self.dma),
+            TimelineRing::Input => oldest(&self.input),
+            TimelineRing::Backup => oldest(&self.backup),
+        };
+        oldest.map(|(_, time)| time)
+    }
 }
 
 /// How many entries each of the timeline's rings keeps. Separate because the kinds differ so
@@ -191,6 +226,11 @@ impl Default for TimelineCapacity {
 fn record<K>(next_seq: &mut u64, ring: &mut Ring<Record<K>>, time: u64, what: K) {
     ring.record(Record { seq: *next_seq, time, what });
     *next_seq += 1;
+}
+
+/// The ring's oldest record (its front), as `(seq, time)`.
+fn oldest<K>(ring: &Ring<Record<K>>) -> Option<(u64, u64)> {
+    ring.iter().next().map(|record| (record.seq, record.time))
 }
 
 /// A ring's entries as public timeline entries.

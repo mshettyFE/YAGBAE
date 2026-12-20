@@ -51,6 +51,8 @@ pub struct Gba {
     input: InputLog,
     /// The next change in `input` to apply.
     input_cursor: usize,
+    /// An input log being recorded (`start_recording`) for a replay
+    recording: Option<InputLog>,
 }
 
 /// The mutable portions of GBA. This is the unit a save state is built from.
@@ -85,7 +87,7 @@ impl Gba {
         hardware.insert(cartridge);
         let mut cpu = CPU::default();
         cpu.reset(&mut hardware);
-        Gba { cpu, hardware, breakpoints: BTreeSet::new(), took_interrupt: false, input: InputLog::new(), input_cursor: 0 }
+        Gba { cpu, hardware, breakpoints: BTreeSet::new(), took_interrupt: false, input: InputLog::new(), input_cursor: 0, recording: None }
     }
 
     /// `new`, with the hardware's timers and PPU filling the scheduler as `timing` says: for
@@ -101,7 +103,7 @@ impl Gba {
         let mut cpu = CPU::default();
         hardware.skip_bios();
         cpu.skip_bios(&mut hardware);
-        Gba { cpu, hardware, breakpoints: BTreeSet::new(), took_interrupt: false, input: InputLog::new(), input_cursor: 0 }
+        Gba { cpu, hardware, breakpoints: BTreeSet::new(), took_interrupt: false, input: InputLog::new(), input_cursor: 0, recording: None }
     }
 
     /// Run until something stops it: the end of a frame, a breakpoint, a watchpoint, or
@@ -306,7 +308,13 @@ impl Gba {
     /// `run`s (a frontend: once a frame, before `run_frame`). Pressing the keys `KEYCNT`
     /// watches requests the keypad interrupt, seen by the next step.
     pub fn set_keys(&mut self, keys: Keys) {
-        self.hardware.set_keys(keys);
+        // The hardware records the change to the timeline (if tracing); record the same change to
+        // the replay log (if recording)
+        if let Some((cycle, held)) = self.hardware.set_keys(keys)
+            && let Some(recording) = &mut self.recording
+        {
+            recording.record(cycle, held);
+        }
     }
 
     /// Attach an input log to replay: its changes are applied as the run reaches their
@@ -321,6 +329,25 @@ impl Gba {
     pub fn detach_input(&mut self) {
         self.input = InputLog::new();
         self.input_cursor = 0;
+    }
+
+    /// Start recording input changes into a fresh log, seeded with the keys held now.
+    pub fn start_recording(&mut self) {
+        let cycle = self.cycles();
+        let held = self.keypad_state().held;
+        let mut log = InputLog::new();
+        log.record(cycle, held);
+        self.recording = Some(log);
+    }
+
+    /// Stop recording and return the log (`None` if not recording).
+    pub fn stop_recording(&mut self) -> Option<InputLog> {
+        self.recording.take()
+    }
+
+    /// The input recorded so far, if recording.
+    pub fn recording(&self) -> Option<&InputLog> {
+        self.recording.as_ref()
     }
 
     /// Apply every attached change whose cycle the run has reached.
@@ -453,6 +480,13 @@ impl Gba {
     /// Empty when tracing is off.
     pub fn timeline(&self) -> Vec<TimelineEntry> {
         self.hardware.timeline()
+    }
+
+    /// The timeline as text for a failure report or a dump file: every kind merged by the shared
+    /// sequence number, oldest first, under a header naming each ring's coverage. `None` when
+    /// tracing is off.
+    pub fn timeline_dump(&self) -> Option<String> {
+        self.hardware.timeline_dump()
     }
 
     /// Start profiling: count every bus access (fetches, data reads, writes) per address. Off

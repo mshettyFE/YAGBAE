@@ -475,6 +475,12 @@ impl Hardware {
         self.timeline.as_ref().map_or_else(Vec::new, Timeline::merged)
     }
 
+    /// The timeline as text, merged and with each ring's coverage marked; `None` when tracing is
+    /// off.
+    pub fn timeline_dump(&self) -> Option<String> {
+        self.timeline.as_ref().map(Timeline::dump)
+    }
+
     /// Record a bus access to the IO block in the timeline, if it's on. After due events have
     /// run, so the merged order shows them first.
     fn trace_io(&mut self, direction: IoDirection, m: &Mapping, addr: u32, size: Size, value: u32) {
@@ -613,14 +619,19 @@ impl Hardware {
     }
 
     /// The keys held down from now on, as the host says (between `Gba::run`s). May request the
-    /// keypad interrupt.
-    pub fn set_keys(&mut self, keys: Keys) {
+    /// keypad interrupt. Returns `(cycle, held)` when the held set actually changed.
+    pub fn set_keys(&mut self, keys: Keys) -> Option<(u64, Keys)> {
         let before = self.state.keypad.held();
         self.state.keypad.set_pressed(keys, &mut self.state.interrupts);
         let held = self.state.keypad.held();
-        if held != before && let Some(timeline) = &mut self.timeline {
-            timeline.input(self.state.scheduler.now, held);
+        if held == before {
+            return None;
         }
+        let now = self.state.scheduler.now;
+        if let Some(timeline) = &mut self.timeline {
+            timeline.input(now, held);
+        }
+        Some((now, held))
     }
 
     /// Whether the CPU is halted. `IME` and the CPSR's I bit don't matter: a request

@@ -219,3 +219,37 @@ fn capacity_is_per_ring() {
     assert_eq!((capacity.get(TimelineRing::Backup), capacity.get(TimelineRing::Events)), (9, 7));
     assert_eq!(TimelineCapacity::default().get(TimelineRing::Backup), 262_144);
 }
+
+/// The dump is the merged view, oldest first by the shared counter, under a header naming each
+/// ring's coverage (the cycle its oldest entry reaches back to).
+#[test]
+fn dump_is_ordered_and_marks_coverage() {
+    let capacity = TimelineCapacity { events: 1, io: 3, steps: 1, dma: 1, input: 1, backup: 1 };
+    let mut timeline = Timeline::new(capacity);
+    timeline.event(10, HBLANK_START); // dropped: the event ring holds one
+    timeline.io(20, io(IoDirection::Write, 0x004, Size::Half, 0x0010)); // seq 1
+    timeline.event(30, LINE_END); // seq 2
+    timeline.io(40, io(IoDirection::Read, 0x004, Size::Half, 0x0012)); // seq 3
+    let lines: Vec<String> = timeline.dump().lines().map(str::to_string).collect();
+    assert_eq!(lines[0], "# timeline: 3 entries, cycles 20..40");
+    assert_eq!(lines[1], "# coverage: events from 30, io from 20");
+    assert!(lines[2].ends_with("io write 0x04000004 = 0x0010"), "{}", lines[2]);
+    assert!(lines[3].ends_with("event Ppu(LineEnd)"), "{}", lines[3]);
+    assert!(lines[4].ends_with("io read  0x04000004 = 0x0012"), "{}", lines[4]);
+}
+
+#[test]
+fn dump_of_an_empty_timeline_is_a_line() {
+    assert_eq!(Timeline::new(TimelineCapacity::all(4)).dump(), "# timeline: empty\n");
+}
+
+/// The input ring is one of the kinds merged: the keys the host held are in the dump.
+#[test]
+fn dump_includes_the_input_ring() {
+    use crate::state::Button;
+    let mut timeline = Timeline::new(TimelineCapacity::all(4));
+    timeline.input(64, [Button::A].into_iter().collect());
+    let dump = timeline.dump();
+    assert!(dump.contains("# coverage: input from 64"), "{dump}");
+    assert!(dump.contains("input held A"), "{dump}");
+}

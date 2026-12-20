@@ -139,24 +139,20 @@ pub fn screenshot_path(rom: &Path, directory: Option<&Path>) -> PathBuf {
     directory.join(name).with_extension("png")
 }
 
-/// A replay being recorded: the start state (captured when recording is turned on) and the input
-/// log from that cycle on. `start` is what a "turn on replay" action calls; `file` and `state`
-/// are the pair an export writes (`<name>.replay` and `<name>.state`).
+/// A replay being recorded: the start state (captured when recording is turned on) and the
+/// bounds of the run. The input log itself lives in the `Gba` (`start_recording` /
+/// `stop_recording`), recorded from `set_keys` once; `file` takes it at export.
 pub struct Recording {
     header: Header,
-    log: InputLog,
     state: Vec<u8>,
     end: Option<u64>,
 }
 
 impl Recording {
-    /// Turn recording on here: `state` is `Gba::save_state()` at `cycle`, and `held` the keys
-    /// then (the log's first change).
-    pub fn start(rom_crc32: u32, game_code: Option<String>, state: Vec<u8>, cycle: u64, held: Keys) -> Recording {
-        let header = Header { rom_crc32, game_code, state_crc32: crc32(&state) };
-        let mut log = InputLog::new();
-        log.record(cycle, held);
-        Recording { header, log, state, end: None }
+    /// Turn recording on here: `state` is `Gba::save_state()`. Call `Gba::start_recording` for
+    /// the log itself.
+    pub fn start(rom_crc32: u32, game_code: Option<String>, state: Vec<u8>) -> Recording {
+        Recording { header: Header { rom_crc32, game_code, state_crc32: crc32(&state) }, state, end: None }
     }
 
     /// Turn recording off at `cycle`: where a replay of this recording ends.
@@ -164,14 +160,9 @@ impl Recording {
         self.end = Some(cycle);
     }
 
-    /// The keys held from `cycle` on: a change unless they repeat the last one.
-    pub fn keys(&mut self, cycle: u64, held: Keys) {
-        self.log.record(cycle, held);
-    }
-
-    /// The replay file (`<name>.replay`), as an export writes it.
-    pub fn file(&self) -> String {
-        Replay { header: self.header.clone(), end: self.end, log: self.log.clone() }.to_string()
+    /// The replay file (`<name>.replay`), as an export writes it, over the recorded `log`.
+    pub fn file(&self, log: &InputLog) -> String {
+        Replay { header: self.header.clone(), end: self.end, log: log.clone() }.to_string()
     }
 
     /// The paired start state (`<name>.state`), as an export writes it.

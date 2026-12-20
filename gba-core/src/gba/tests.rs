@@ -24,6 +24,38 @@ fn starts_at_the_cartridge_in_system_mode() {
     assert_eq!(gba.cpu_state().registers[15], CARTRIDGE_ENTRY + 8, "pipeline filled from the entry point");
 }
 
+/// The timeline dump is `None` until tracing is on, then the merged view, input included.
+#[test]
+fn timeline_dump_needs_tracing() {
+    let mut gba = Gba::new(rom(&[B_SELF]));
+    assert_eq!(gba.timeline_dump(), None, "off: nothing to dump");
+    gba.enable_timeline(TimelineCapacity::all(8));
+    gba.set_keys([crate::state::Button::A].into_iter().collect());
+    gba.run(1);
+    let dump = gba.timeline_dump().expect("tracing is on");
+    assert!(dump.starts_with("# timeline:"), "{dump}");
+    assert!(dump.contains("input from"), "{dump}");
+}
+
+/// Recording input is the mirror of replaying it: `start_recording` seeds the log with the keys
+/// held now, and `set_keys` appends each change once (a repeat is dropped).
+#[test]
+fn recording_input_appends_each_change() {
+    use crate::state::{Button, Keys};
+    let mut gba = Gba::new(rom(&[B_SELF]));
+    gba.start_recording();
+    let a: Keys = [Button::A].into_iter().collect();
+    let ab: Keys = [Button::A, Button::B].into_iter().collect();
+    gba.set_keys(a);
+    gba.set_keys(a); // a repeat: not a change
+    gba.run(1);
+    gba.set_keys(ab);
+    gba.set_keys(ab); // repeat
+    let log = gba.stop_recording().expect("recording");
+    let changes: Vec<Keys> = log.changes().iter().map(|change| change.buttons).collect();
+    assert_eq!(changes, [Keys::default(), a, ab], "seeded with the start, then each change once");
+}
+
 #[test]
 fn runs_a_rom_program() {
     let mut gba = Gba::new(rom(&[MOV_R0_1, ADD_R0_R0_1, ADD_R0_R0_1, B_SELF]));

@@ -120,12 +120,13 @@ impl Emulator {
 
     /// "Turn on replay": capture the start state and open the log at the current cycle. Pressed
     /// again, write the pair (`<rom>.replay` and `<rom>.state`).
-    fn toggle_replay(&mut self, held: Keys) {
+    fn toggle_replay(&mut self) {
         match self.recording.take() {
             Some(mut recording) => {
                 let end = self.gba.cycles();
                 recording.stop(end);
-                if let Err(error) = self.store.save(&self.replay_path, recording.file().as_bytes()) {
+                let log = self.gba.stop_recording().unwrap_or_default();
+                if let Err(error) = self.store.save(&self.replay_path, recording.file(&log).as_bytes()) {
                     eprintln!("{error}");
                 }
                 if let Err(error) = self.store.save(&self.state_path, recording.state()) {
@@ -136,8 +137,9 @@ impl Emulator {
             None => {
                 let cycle = self.gba.cycles();
                 let state = self.gba.save_state();
+                self.gba.start_recording();
                 let key = self.hotkeys.get(Action::ReplayRecord).map_or_else(|| "the replay action".to_string(), |chord| chord.to_string());
-                self.recording = Some(Recording::start(self.rom_crc32, self.game_code.clone(), state, cycle, held));
+                self.recording = Some(Recording::start(self.rom_crc32, self.game_code.clone(), state));
                 println!("replay: recording from cycle {cycle}; {key} again writes {}", self.replay_path.display());
             }
         }
@@ -179,7 +181,7 @@ impl Emulator {
                 Action::FastForwardToggle => self.controls.fast_forward_toggle = !self.controls.fast_forward_toggle,
                 Action::FrameAdvance => demands.advance = true,
                 Action::Screenshot => self.screenshot(),
-                Action::ReplayRecord => self.toggle_replay(buttons),
+                Action::ReplayRecord => self.toggle_replay(),
                 Action::FastForward => {}
             }
         }
@@ -208,9 +210,6 @@ impl eframe::App for Emulator {
     fn logic(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
         let (held, demands) = self.dispatch(ctx);
         self.gba.set_keys(held);
-        if let Some(recording) = &mut self.recording {
-            recording.keys(self.gba.cycles(), held);
-        }
 
         let fast_forward = self.controls.fast_forward_toggle || demands.fast_forward_held;
         let run = self.frames_for(fast_forward, demands.advance);
@@ -307,9 +306,9 @@ mod tests {
         let mut emulator = emulator(&dir);
 
         let cycle = emulator.gba.cycles();
-        emulator.toggle_replay(Keys::default());
+        emulator.toggle_replay();
         assert!(emulator.recording.is_some(), "the start state was captured and the log opened");
-        emulator.toggle_replay(Keys::default());
+        emulator.toggle_replay();
         assert!(emulator.recording.is_none(), "turning it off clears the recording");
 
         let replay = std::fs::read_to_string(&emulator.replay_path).unwrap();

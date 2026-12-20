@@ -94,15 +94,16 @@ fn a_screenshot_is_a_png() {
 #[test]
 fn a_recording_captures_a_state_and_writes_a_pair() {
     let state = vec![1u8, 2, 3, 4];
-    let mut recording = Recording::start(0x1234_5678, Some("BPEE".into()), state.clone(), 1000, Keys::default());
     let a: Keys = [Button::A].into_iter().collect();
-    recording.keys(1000, Keys::default()); // a repeat: not a change
-    recording.keys(2000, a);
+    let mut log = InputLog::new();
+    log.record(1000, Keys::default());
+    log.record(2000, a);
+    let mut recording = Recording::start(0x1234_5678, Some("BPEE".into()), state.clone());
     recording.stop(2500);
 
     assert_eq!(recording.state(), &state[..], "the captured state comes back for the export");
     assert_eq!(
-        recording.file(),
+        recording.file(&log),
         format!("rom crc32=12345678 code=BPEE\nstate crc32={:08x}\nend 2500\n---\n1000 -\n+1000 A", crc32(&state))
     );
 }
