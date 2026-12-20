@@ -91,45 +91,44 @@ const FIFO_BYTES: usize = 32;
 
 /// How one control halfword behaves.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Register {
-    /// Read and written; a write changes these bits, a read returns them.
-    ReadWrite(u16),
-    /// `SOUNDCNT_X`: bit 7 is written; bits 0–3 are the channels' status (from the engine,
-    /// 0 until it exists) and are read-only.
-    Status(u16),
-    /// Nothing there: writes are dropped, reads return 0.
-    Unused,
+struct Register {
+    /// The bits a write changes; the rest keep their old value.
+    writable: u16,
+    /// The bits a read returns. Bits here that aren't `writable` read 0, for now (channel
+    /// status will come from the engine).
+    readable: u16,
 }
 
-use Register::{ReadWrite, Status, Unused};
+/// Nothing there: writes dropped, reads 0.
+const UNUSED: Register = Register { writable: 0, readable: 0 };
 
-/// Every control halfword from `CONTROL_FIRST`, in address order. The masks are the bits a
-/// read returns.
+/// Every control halfword from `CONTROL_FIRST`, in address order. `writable` keeps the fields a
+/// device reads back later (a length, a frequency); `readable` is what a program sees.
 const LAYOUT: [Register; CONTROL_HALFWORDS] = [
-    ReadWrite(0x007F), // 0x060 SOUND1CNT_L: sweep shift/direction/time
-    ReadWrite(0xFFC0), // 0x062 SOUND1CNT_H: duty, envelope step/direction/volume
-    ReadWrite(0x4000), // 0x064 SOUND1CNT_X: length flag (bit 14; frequency/restart write-only)
-    Unused,            // 0x066
-    ReadWrite(0xFFC0), // 0x068 SOUND2CNT_L
-    Unused,            // 0x06A
-    ReadWrite(0x4000), // 0x06C SOUND2CNT_H
-    Unused,            // 0x06E
-    ReadWrite(0x00E0), // 0x070 SOUND3CNT_L: wave dimension, bank, channel on
-    ReadWrite(0xE000), // 0x072 SOUND3CNT_H: length (write-only), volume, force 75%
-    ReadWrite(0x4000), // 0x074 SOUND3CNT_X
-    Unused,            // 0x076
-    ReadWrite(0xFF00), // 0x078 SOUND4CNT_L: length (write-only), envelope
-    Unused,            // 0x07A
-    ReadWrite(0x40FF), // 0x07C SOUND4CNT_H: dividing ratio, width, shift, length flag
-    Unused,            // 0x07E
-    ReadWrite(0xFF77), // 0x080 SOUNDCNT_L: PSG master volume and per-channel enables
-    ReadWrite(0x770F), // 0x082 SOUNDCNT_H: DMA sound volume/enables/timers (bits 11,15 reset)
-    Status(0x0080),    // 0x084 SOUNDCNT_X: master enable; bits 0–3 are channel status
-    Unused,            // 0x086
-    ReadWrite(0xC3FE), // 0x088 SOUNDBIAS: bias level (1–9), PWM rate (14–15)
-    Unused,            // 0x08A
-    Unused,            // 0x08C
-    Unused,            // 0x08E
+    Register { writable: 0x007F, readable: 0x007F }, // 0x060 SOUND1CNT_L: sweep
+    Register { writable: 0xFFFF, readable: 0xFFC0 }, // 0x062 SOUND1CNT_H: duty/envelope, length (w)
+    Register { writable: 0x47FF, readable: 0x4000 }, // 0x064 SOUND1CNT_X: frequency (w), length flag
+    UNUSED,                                          // 0x066
+    Register { writable: 0xFFFF, readable: 0xFFC0 }, // 0x068 SOUND2CNT_L
+    UNUSED,                                          // 0x06A
+    Register { writable: 0x47FF, readable: 0x4000 }, // 0x06C SOUND2CNT_H
+    UNUSED,                                          // 0x06E
+    Register { writable: 0x00E0, readable: 0x00E0 }, // 0x070 SOUND3CNT_L: dimension/bank/on
+    Register { writable: 0xE0FF, readable: 0xE000 }, // 0x072 SOUND3CNT_H: volume, length (w)
+    Register { writable: 0x47FF, readable: 0x4000 }, // 0x074 SOUND3CNT_X
+    UNUSED,                                          // 0x076
+    Register { writable: 0xFF3F, readable: 0xFF00 }, // 0x078 SOUND4CNT_L: envelope, length (w)
+    UNUSED,                                          // 0x07A
+    Register { writable: 0x40FF, readable: 0x40FF }, // 0x07C SOUND4CNT_H: ratio/width/shift
+    UNUSED,                                          // 0x07E
+    Register { writable: 0xFF77, readable: 0xFF77 }, // 0x080 SOUNDCNT_L
+    Register { writable: 0x770F, readable: 0x770F }, // 0x082 SOUNDCNT_H
+    Register { writable: 0x0080, readable: 0x008F }, // 0x084 SOUNDCNT_X: enable, status bits
+    UNUSED,                                          // 0x086
+    Register { writable: 0xC3FE, readable: 0xC3FE }, // 0x088 SOUNDBIAS
+    UNUSED,                                          // 0x08A
+    UNUSED,                                          // 0x08C
+    UNUSED,                                          // 0x08E
 ];
 
 /// The control halfword at IO `offset`: its index in `stored` and its behaviour.
@@ -235,10 +234,10 @@ impl Apu {
         match offset {
             WAVE_FIRST..=WAVE_LAST => self.ch3.read(offset, self.wave_mode()),
             FIFO_FIRST..=FIFO_LAST => 0,
-            CONTROL_FIRST..=CONTROL_LAST => match register(offset) {
-                (index, ReadWrite(_) | Status(_)) => self.stored[index],
-                (_, Unused) => 0,
-            },
+            CONTROL_FIRST..=CONTROL_LAST => {
+                let (index, register) = register(offset);
+                self.stored[index] & register.readable
+            }
             _ => unreachable!("no APU register at IO offset {offset:#x}"),
         }
     }
@@ -262,10 +261,7 @@ impl Apu {
             }
             CONTROL_FIRST..=CONTROL_LAST => {
                 let (index, register) = register(offset);
-                match register {
-                    ReadWrite(bits) | Status(bits) => self.stored[index] = mask.merge_writable(self.stored[index], value, bits),
-                    Unused => return,
-                }
+                self.stored[index] = mask.merge_writable(self.stored[index], value, register.writable);
                 self.side_effects(offset, value);
             }
             _ => unreachable!("no APU register at IO offset {offset:#x}"),
