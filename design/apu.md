@@ -250,6 +250,27 @@ The register bit positions stay in `apu.rs` (`Apu::mixer`), which builds a `mixe
 *verify*: GBATEK gives the master volume's range (0–7) but not its ratio; `level.rs` reads
 0 = mute, 7 = full. It also reads `SOUNDCNT_H`'s PSG volume value 3 ("Prohibited") as 100%.
 
+## Frame sequencer: `frame_sequencer.rs`
+
+The APU's own clock and first scheduler producer: a 512 Hz step counter (one tick every
+`2^24 / 512 = 32768` master cycles), an 8-step cycle over which it clocks the length (256 Hz:
+steps 0, 2, 4, 6), the sweep (128 Hz: steps 2, 6) and the envelope (64 Hz: step 7).
+
+The APU implements `Clocked` (`apu.rs`): `ApuEvent::FrameSequencer` reschedules itself every
+32768 cycles (`schedule_next`), and `poll` counts to 32768. It is seeded from power-on whether
+sound is on or off — the PPU's approach to its line clock — and `on_event` consults the master
+enable before stepping the square/noise envelopes. Only the envelope is live; the tick reports
+length and sweep too, so those units are visible at the call site rather than silently dropped.
+
+Design decisions:
+
+- **The sequencer runs while disabled.** The alternative is to schedule on the `SOUNDCNT_X`
+  enable edge and cancel on disable, which needs the scheduler in `Apu::write` (as the timers
+  have). Scheduling from power-on keeps the register path unchanged and costs one idle event
+  per 512 Hz; the only observable difference is the phase on re-enable (*verify*).
+- **The phase is a *verify*.** GBATEK gives the rates, not which step clocks each unit; this
+  follows the DMG's step order and clocks the current step, then advances.
+
 ## Debugging
 
 There is no `ApuState` snapshot or `device apu` command yet (the PPU/timers/DMA have them).
@@ -259,12 +280,14 @@ gaps were found.
 
 ## Not yet
 
-- **Frame sequencer.** 512 Hz: length at 256 Hz, envelope at 64 Hz, sweep at 128 Hz. Steps the
-  envelope (`Envelope::step`) and, later, length and sweep. This is what turns the `*verify*`
-  `Envelope::step` into a lived code path.
+- **Length and sweep.** The frame sequencer clocks them (`SoundFrameSequencer::tick`), but
+  `on_event` steps only the envelope. Length expiry clears a channel and its `SOUNDCNT_X`
+  status bit; the sweep changes channel 1's frequency.
 - **`SOUNDBIAS` / DAC.** The PWM carrier and depth (9-bit/32.768 kHz down to 6-bit/262.144 kHz).
-- **Driving the clocks.** Calling `Divider::tick` (or predicting the next step) and
-  `Fifo::pop` on timer overflows; the APU as a `Clocked` producer on the scheduler.
+- **Driving the sample clocks.** The frame sequencer made the APU a producer for its own 512 Hz
+  clock; the channel sample clocks (`Divider`) still need driving — predicting the next step,
+  or advancing them at the mix rate — plus `Control::mix` on each sample and `Fifo::pop` on
+  timer overflows.
 - **FIFO DMA.** DMA1/2 "special" start timing (`dma.rs`: `StartTiming::Special`, a stub) and
   the half-empty refill request, signalled through `Signals` (`clocked.rs` has the seam:
   `// Later: sound FIFOs`).
@@ -292,6 +315,9 @@ decoupled.
   global master/PSG gains, and the gain/level distinction.
 - **Mixer**: silence at the bias, a PSG channel's quarter, the FIFO ×4 share, the enables per
   side, the master/PSG volumes, and clipping at both ends of the DAC's range.
+- **Frame sequencer**: each unit's rate and phase over a cycle, and that the cycle repeats.
+- **Clocked** (through `Hardware`): the envelope stepping at 64 Hz, the master-enable gate, and
+  the scheduling/polling equivalence — the same `(time, event)` stream and the same envelopes.
 
 ## Order of work
 
@@ -307,4 +333,7 @@ decoupled.
 6. **Envelope** — the shared square/noise volume, wired to triggers. **Done.**
 7. **Levels and gains** — normalized `Level`, distinct `Gain`, unsigned magnitudes. **Done.**
 8. **Mixer** — scale each source, sum, bias, clip. **Done.**
-9. Frame sequencer, `SOUNDBIAS`/DAC, clock driving and FIFO/DMA, then the host output.
+9. **Frame sequencer** — the APU as a `Clocked` producer (512 Hz), stepping the envelope.
+   **Done.**
+10. Length and sweep, `SOUNDBIAS`/DAC, driving the sample clocks and FIFO/DMA, then the host
+    output.

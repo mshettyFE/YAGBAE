@@ -12,16 +12,20 @@
 //! This layer stores writes regardless and only clears the registers on the disabling write;
 //! the engine step should add the read/write gating, which a program only sees while sound is off.
 
+use super::clocked::{Clocked, Signals};
 use super::io::ByteMask;
+use super::scheduler::Scheduler;
 use crate::field::Field;
 
 mod envelope;
+mod frame_sequencer;
 mod level;
 mod mixer;
 mod sample_clocks;
 mod noise;
 mod square;
 mod wave;
+use frame_sequencer::{SoundFrameSequencer, FRAME_CYCLES};
 use sample_clocks::SampleClocks;
 use noise::Noise;
 use square::Square;
@@ -239,6 +243,12 @@ pub struct Apu {
     clocks: SampleClocks,
     fifo_a: Fifo,
     fifo_b: Fifo,
+    /// The frame sequencer's step (`frame_sequencer.rs`).
+    #[serde(default)]
+    sequencer: SoundFrameSequencer,
+    /// Polling mode: cycles counted towards the next frame-sequencer tick.
+    #[serde(default)]
+    frame_count: u32,
 }
 
 impl Default for Apu {
@@ -254,6 +264,8 @@ impl Default for Apu {
             clocks: SampleClocks::default(),
             fifo_a: Fifo::default(),
             fifo_b: Fifo::default(),
+            sequencer: SoundFrameSequencer::default(),
+            frame_count: 0,
         }
     }
 }
@@ -387,6 +399,52 @@ impl Apu {
                 self.stored[SOUNDCNT_H_AT] &= 0xFF00;
             }
             _ => {}
+        }
+    }
+}
+
+/// The APU's events, declared in the order same-time events run (see `Event`).
+#[derive(serde::Serialize, serde::Deserialize, Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum ApuEvent {
+    /// The frame sequencer's 512 Hz tick (`frame_sequencer.rs`).
+    FrameSequencer,
+}
+
+impl Clocked for Apu {
+    type Event = ApuEvent;
+
+    /// Power-on: seed the first frame-sequencer tick. The sequencer runs whether sound is on or
+    /// off; `on_event` does the work only while the master enable is set.
+    fn start(&mut self, scheduler: &mut Scheduler) {
+        scheduler.schedule(ApuEvent::FrameSequencer.into(), scheduler.now + FRAME_CYCLES as u64);
+    }
+
+    /// One frame-sequencer tick: advance the step and, while sound is enabled, step the square
+    /// and noise envelopes at 64 Hz. Length and sweep are the next units here.
+    fn on_event(&mut self, event: ApuEvent, _signals: &mut Signals) {
+        let ApuEvent::FrameSequencer = event;
+        let tick = self.sequencer.tick();
+        if !MASTER_ENABLE.flag(self.stored[SOUNDCNT_X_AT]) {
+            return;
+        }
+        if tick.envelope {
+            self.ch1.envelope_step();
+            self.ch2.envelope_step();
+            self.ch4.envelope_step();
+        }
+    }
+
+    fn schedule_next(&mut self, event: ApuEvent, at: u64, scheduler: &mut Scheduler) {
+        let ApuEvent::FrameSequencer = event;
+        scheduler.schedule(event.into(), at + FRAME_CYCLES as u64);
+    }
+
+    /// Polling mode, once per cycle: the frame sequencer's counter, pushed at `now`.
+    fn poll(&mut self, scheduler: &mut Scheduler) {
+        self.frame_count += 1;
+        if self.frame_count == FRAME_CYCLES {
+            self.frame_count = 0;
+            scheduler.push(ApuEvent::FrameSequencer.into(), scheduler.now);
         }
     }
 }

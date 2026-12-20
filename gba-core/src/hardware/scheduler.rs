@@ -5,6 +5,7 @@
 //! reference). Either way, `Hardware` pops due events at
 //! the sync points and hands them to the owning device. See `design/scheduler.md`.
 
+pub use super::apu::ApuEvent;
 pub use super::ppu::PpuEvent;
 pub use super::timers::TimerEvent;
 use crate::state;
@@ -19,6 +20,7 @@ use crate::state;
 pub enum Event {
     Ppu(PpuEvent),
     Timer(TimerEvent),
+    Apu(ApuEvent),
 }
 
 impl From<PpuEvent> for Event {
@@ -30,6 +32,12 @@ impl From<PpuEvent> for Event {
 impl From<TimerEvent> for Event {
     fn from(event: TimerEvent) -> Event {
         Event::Timer(event)
+    }
+}
+
+impl From<ApuEvent> for Event {
+    fn from(event: ApuEvent) -> Event {
+        Event::Apu(event)
     }
 }
 

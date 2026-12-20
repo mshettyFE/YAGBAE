@@ -299,3 +299,115 @@ fn the_mixer_reads_the_control_registers() {
     assert_eq!(control.right.fifo_enabled, 0b11, "A and B right");
     assert_eq!(control.left.fifo_enabled, 0b01, "A left only");
 }
+
+/// Timing through `Hardware`: the frame sequencer stepping the envelopes, and the two scheduler
+/// modes handling the same events.
+mod clocked {
+    use crate::bus::Bus;
+    use crate::hardware::clocked::Timing;
+    use crate::hardware::Hardware;
+    use crate::state::Event;
+    use crate::test_rng::{seeded, RngExt};
+    use crate::trace::{TimelineCapacity, TimelineKind};
+
+    const IO: u32 = 0x0400_0000;
+    const SOUND1CNT_H: u32 = IO + 0x062;
+    const SOUND1CNT_X: u32 = IO + 0x064;
+    const SOUND4CNT_L: u32 = IO + 0x078;
+    const SOUND4CNT_H: u32 = IO + 0x07C;
+    const SOUNDCNT_X: u32 = IO + 0x084;
+    /// A channel control's bit 15: (re)start.
+    const TRIGGER: u16 = 0x8000;
+    /// `SOUNDCNT_X` bit 7: the master enable.
+    const ENABLE: u16 = 0x0080;
+    /// An envelope: initial volume 5, step time 1, decreasing.
+    const ENVELOPE: u16 = 5 << 12 | 1 << 8;
+    /// The frame sequencer's period, written out so a wrong constant can't agree with itself.
+    const FRAME_CYCLES: u64 = 32768;
+
+    /// Move time to `t` and run what's due, as at a sync point.
+    fn run_to(hw: &mut Hardware, t: u64) {
+        let mut cycles = t - hw.now();
+        while cycles > 0 {
+            let step = cycles.min(u32::MAX as u64);
+            hw.internal_cycles(step as u32);
+            cycles -= step;
+        }
+        hw.run_due_events();
+    }
+
+    /// Random sync times over `frames` frames: mostly short gaps, sometimes up to two frames.
+    fn sync_times(seed: u64, frames: u64) -> Vec<u64> {
+        let frame = 1232 * 228;
+        let mut rng = seeded(seed);
+        let mut times = Vec::new();
+        let mut t = 0;
+        while t < frames * frame {
+            t += if rng.random_range(0..10) == 0 { rng.random_range(0..2 * frame) } else { rng.random_range(1..2000) };
+            times.push(t);
+        }
+        times
+    }
+
+    /// Enable sound and start channels 1 and 4 on a decreasing envelope.
+    fn envelopes(hw: &mut Hardware) {
+        hw.poke(SOUND1CNT_H, ENVELOPE);
+        hw.poke(SOUND1CNT_X, TRIGGER);
+        hw.poke(SOUND4CNT_L, ENVELOPE);
+        hw.poke(SOUND4CNT_H, TRIGGER);
+        hw.poke(SOUNDCNT_X, ENABLE);
+    }
+
+    /// The frame sequencer clocks the envelope on step 7, once per 8 ticks: 8 * 32768 cycles.
+    #[test]
+    fn the_frame_sequencer_steps_the_envelope() {
+        let mut hw = Hardware::new(Timing::Scheduling);
+        envelopes(&mut hw);
+        assert_eq!(hw.state.apu.ch1.volume(), 5);
+        assert_eq!(hw.state.apu.ch4.volume(), 5);
+
+        run_to(&mut hw, 7 * FRAME_CYCLES);
+        assert_eq!(hw.state.apu.ch1.volume(), 5, "step 6, not the envelope's step 7");
+        run_to(&mut hw, 8 * FRAME_CYCLES);
+        assert_eq!(hw.state.apu.ch1.volume(), 4, "one envelope step");
+        assert_eq!(hw.state.apu.ch4.volume(), 4);
+        run_to(&mut hw, 16 * FRAME_CYCLES);
+        assert_eq!(hw.state.apu.ch1.volume(), 3, "two envelope steps");
+    }
+
+    /// While the master enable is clear the sequencer ticks but nothing steps.
+    #[test]
+    fn the_sequencer_does_nothing_while_disabled() {
+        let mut hw = Hardware::new(Timing::Scheduling);
+        hw.poke(SOUND1CNT_H, ENVELOPE);
+        hw.poke(SOUND1CNT_X, TRIGGER);
+        assert_eq!(hw.state.apu.ch1.volume(), 5);
+        run_to(&mut hw, 32 * FRAME_CYCLES);
+        assert_eq!(hw.state.apu.ch1.volume(), 5, "disabled: the envelope didn't step");
+    }
+
+    /// The scheduler equivalence check: the two modes handle the same `(time, event)` stream
+    /// (every frame-sequencer tick at the same time), and the envelopes step identically.
+    #[test]
+    fn both_modes_handle_the_same_events() {
+        let mut scheduling = Hardware::new(Timing::Scheduling);
+        let mut polling = Hardware::new(Timing::Polling);
+        for hw in [&mut scheduling, &mut polling] {
+            hw.enable_timeline(TimelineCapacity::all(1 << 16));
+            envelopes(hw);
+        }
+        for t in sync_times(0x5EED_A1CE, 10) {
+            run_to(&mut scheduling, t);
+            run_to(&mut polling, t);
+            assert_eq!(scheduling.state.apu.ch1, polling.state.apu.ch1, "channel 1, t = {t}");
+            assert_eq!(scheduling.state.apu.ch4, polling.state.apu.ch4, "channel 4, t = {t}");
+            assert_eq!(scheduling.state.apu.sequencer, polling.state.apu.sequencer, "sequencer, t = {t}");
+        }
+        let (scheduling, polling) = (scheduling.timeline(), polling.timeline());
+        let first_difference = scheduling.iter().zip(&polling).position(|(a, b)| a != b);
+        assert_eq!(first_difference, None, "first differing event");
+        assert_eq!(scheduling.len(), polling.len());
+        let ticks = scheduling.iter().filter(|entry| matches!(entry.kind, TimelineKind::Event(Event::Apu(_)))).count();
+        assert!(ticks > 50, "covers many frame-sequencer ticks: {ticks}");
+    }
+}

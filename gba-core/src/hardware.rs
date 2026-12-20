@@ -177,6 +177,7 @@ impl Hardware {
         if timing == Timing::Scheduling {
             hardware.state.ppu.start(&mut hardware.state.scheduler);
             hardware.state.timers.start(&mut hardware.state.scheduler);
+            hardware.state.apu.start(&mut hardware.state.scheduler);
         }
         hardware
     }
@@ -569,11 +570,12 @@ impl Hardware {
                 timeline.event(at, event);
             }
             // Split the borrows: the producer, the consumers it may signal, and the queue.
-            let HardwareState { ppu, timers, interrupts, dma, scheduler, timing, .. } = &mut self.state;
+            let HardwareState { ppu, timers, apu, interrupts, dma, scheduler, timing, .. } = &mut self.state;
             let mut signals = Signals::new(at, interrupts, dma);
             match event {
                 Event::Ppu(event) => dispatch(ppu, event, at, &mut signals, scheduler, *timing),
                 Event::Timer(event) => dispatch(timers, event, at, &mut signals, scheduler, *timing),
+                Event::Apu(event) => dispatch(apu, event, at, &mut signals, scheduler, *timing),
             }
             // Events due at the same time, so this loop pops it next.
             if let Some(follow_up) = signals.take_follow_up() {
@@ -691,6 +693,7 @@ impl Hardware {
                     self.state.scheduler.tick(1);
                     self.state.ppu.poll(&mut self.state.scheduler);
                     self.state.timers.poll(&mut self.state.scheduler);
+                    self.state.apu.poll(&mut self.state.scheduler);
                 }
             }
         }

@@ -56,6 +56,11 @@ impl Noise {
         self.envelope.restart(control);
     }
 
+    /// One frame-sequencer tick (64 Hz): step the volume envelope.
+    pub fn envelope_step(&mut self) {
+        self.envelope.step();
+    }
+
     /// The envelope's current volume, 0–15.
     #[allow(dead_code)]
     pub fn volume(&self) -> u8 {

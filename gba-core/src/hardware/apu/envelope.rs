@@ -40,7 +40,6 @@ impl Envelope {
     }
 
     /// One frame-sequencer tick (run at 64 Hz): step the volume when the counter runs out.
-    #[allow(dead_code)]
     pub fn step(&mut self) {
         if !self.active {
             return;
