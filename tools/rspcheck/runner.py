@@ -20,9 +20,12 @@ def report(name, failures):
 
 
 def main(argv):
-    parser = argparse.ArgumentParser(prog="gba_rsp_check.py",
-                                     description="Regression checks for tools/gba_rsp.py.")
-    parser.add_argument("check", nargs="?", default="all",
+    parser = argparse.ArgumentParser(
+        prog="gba_rsp_check.py",
+        description="Regression checks for tools/gba_rsp.py: " + ", ".join(f"`{name}`" for name in CHECKS) + ".",
+        epilog="examples: `gba_rsp_check.py all`, `gba_rsp_check.py read --count 200`",
+    )
+    parser.add_argument("check", nargs="?", default="all", choices=[*CHECKS, "all"],
                         help="which check to run (default: all)")
     parser.add_argument("--seed", type=int, default=1)
     parser.add_argument("--count", type=int, default=120, help="inputs per check")
@@ -30,8 +33,6 @@ def main(argv):
         parser.add_argument(f"--{name}-count", type=int, default=None,
                             help=f"override --count for `{name}`")
     args = parser.parse_args(argv)
-    if args.check != "all" and args.check not in CHECKS:
-        parser.error(f"unknown check {args.check!r}; choose from {', '.join(CHECKS)}")
     names = list(CHECKS) if args.check == "all" else [args.check]
     failed = False
     for name in names:

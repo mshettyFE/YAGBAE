@@ -20,7 +20,7 @@ use session::Session;
 
 /// Run a GBA with no window, driven over GDB's Remote Serial Protocol.
 #[derive(Debug, Parser)]
-#[command(version, about)]
+#[command(version, about, after_help = "The stub speaks RSP on stdin/stdout. In GDB: `target remote | gba-headless game.gba`.\nIts own commands are under `monitor`, e.g. `monitor help`.")]
 struct Cli {
     /// The ROM to run.
     rom: PathBuf,

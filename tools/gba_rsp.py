@@ -230,9 +230,30 @@ def _interactive(gba):
             print(f"error: {error}")
 
 
+HELP = """\
+usage: gba_rsp.py <rom> [options...]
+
+Drive `gba-headless` over the GDB Remote Serial Protocol and speak to it interactively.
+
+The stub is `$GBA_HEADLESS`, or `gba-headless` on PATH; `rom` and `options` go to it (see
+`gba-headless --help`). Each line typed here is a monitor command (`help` lists them); a line
+starting with `!` sends the rest as a raw RSP packet. Ctrl-D quits.
+
+Examples:
+  gba_rsp.py game.gba
+  > help                 list the monitor commands
+  > frame 10             run ten frames
+  > !?                   raw `?`: why the target last stopped
+  > !g                   raw `g`: the register block
+"""
+
+
 def main(argv):
+    if argv and argv[0] in ("-h", "--help"):
+        print(HELP, end="")
+        return 0
     if not argv:
-        print("usage: gba_rsp.py <rom> [options...]", file=sys.stderr)
+        print(HELP, end="", file=sys.stderr)
         return 2
     gba = Gba(*argv)
     try:

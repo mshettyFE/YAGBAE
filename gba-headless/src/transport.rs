@@ -40,6 +40,8 @@ pub enum Event {
     Interrupt,
     /// A frame whose checksum (or checksum digits) was wrong; answer `-`.
     BadChecksum,
+    /// A frame longer than `PACKET_SIZE`; answer `E01` and drop it.
+    TooLong,
 }
 
 /// The byte-at-a-time unframer. Feed it bytes as they arrive; a byte may complete an `Event` or
@@ -52,6 +54,8 @@ pub struct Decoder {
     sum: u8,
     /// The high nibble of the checksum, between `#` and the second digit.
     high: u8,
+    /// Whether the current frame has run past `PACKET_SIZE` (extra bytes are dropped).
+    over: bool,
 }
 
 #[derive(Default, Clone, Copy)]
@@ -80,6 +84,7 @@ impl Decoder {
                 b'$' => {
                     self.data.clear();
                     self.sum = 0;
+                    self.over = false;
                     self.state = State::Data;
                     None
                 }
@@ -95,15 +100,21 @@ impl Decoder {
                     self.sum = self.sum.wrapping_add(byte);
                     if byte == b'}' {
                         self.state = State::Escaped;
-                    } else {
+                    } else if self.data.len() < PACKET_SIZE {
                         self.data.push(byte);
+                    } else {
+                        self.over = true;
                     }
                 }
                 None
             }
             State::Escaped => {
                 self.sum = self.sum.wrapping_add(byte);
-                self.data.push(byte ^ ESCAPE_MASK);
+                if self.data.len() < PACKET_SIZE {
+                    self.data.push(byte ^ ESCAPE_MASK);
+                } else {
+                    self.over = true;
+                }
                 self.state = State::Data;
                 None
             }
@@ -121,10 +132,16 @@ impl Decoder {
             State::Low => {
                 let event = match hex_digit(byte) {
                     Some(low) if (self.high << 4) | low == self.sum => {
-                        Event::Packet(std::mem::take(&mut self.data))
+                        if self.over {
+                            self.data.clear();
+                            Event::TooLong
+                        } else {
+                            Event::Packet(std::mem::take(&mut self.data))
+                        }
                     }
                     _ => Event::BadChecksum,
                 };
+                self.over = false;
                 self.state = State::Idle;
                 Some(event)
             }
@@ -286,6 +303,14 @@ pub fn run(
                         output.flush()?;
                     }
                 }
+                Event::TooLong => {
+                    if !no_ack {
+                        output.write_all(b"+")?;
+                        output.flush()?;
+                    }
+                    output.write_all(&encode_frame(b"E01"))?;
+                    output.flush()?;
+                }
                 Event::Interrupt => session.interrupted.store(true, Ordering::Relaxed),
                 Event::Ack | Event::Nak => {}
             }
@@ -321,6 +346,12 @@ mod tests {
     fn out_of_band_bytes() {
         assert_eq!(decode(b"+-"), [Event::Ack, Event::Nak]);
         assert_eq!(decode(&[0x03]), [Event::Interrupt]);
+    }
+
+    #[test]
+    fn an_over_long_frame_is_refused() {
+        let data = vec![b'a'; PACKET_SIZE + 1];
+        assert_eq!(decode(&encode_frame(&data)), [Event::TooLong]);
     }
 
     #[test]

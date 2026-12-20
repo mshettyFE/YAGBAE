@@ -20,6 +20,7 @@ that need no GDB. The differential was the discovery apparatus; it is not carrie
 | 7 | GDB/LLDB wire interop | **not kept**; wire-tap below if wanted |
 | 8 | The watchpoint-range panic | **fixed** (stub) |
 | 9 | The `qRcmd` refusal vs GDB | **fixed** (stub) |
+| 10 | The `PacketSize` bound (reads, writes, frames) | **unit tests** (`transport`, `dispatch`) |
 
 ## What the differential found
 

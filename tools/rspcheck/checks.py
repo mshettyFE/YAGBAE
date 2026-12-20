@@ -87,6 +87,17 @@ def check_refusal(rng, count, timeout):
     return failures
 
 
+def _raw_memory(gba, addr, length):
+    """`length` bytes at `addr` as the stub sends them, in `PacketSize` chunks (the oracle)."""
+    out = bytearray()
+    while length > 0:
+        want = min(length, gba.packet_size)
+        out += bytes.fromhex(gba._request(b"m%x,%x" % (addr & 0xFFFFFFFF, want)).decode())
+        addr = (addr + want) & 0xFFFFFFFF
+        length -= want
+    return bytes(out)
+
+
 def check_read(rng, count, timeout):
     """`read` against one big `m`: chunk boundaries, the 32-bit wrap, and no request larger
     than half a `PacketSize`."""
@@ -103,7 +114,7 @@ def check_read(rng, count, timeout):
             length = rng.choice([0, 1, 2, 3, 7, gba.packet_size - 1, gba.packet_size,
                                  gba.packet_size + 1, 2 * gba.packet_size + 7])
             addr = (base + rng.randrange(0, 0x40)) & 0xFFFFFFFF
-            expected = bytes.fromhex(gba._request(b"m%x,%x" % (addr, length)).decode())
+            expected = _raw_memory(gba, addr, length)
             seen = []
             original = gba._request
 

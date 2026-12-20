@@ -70,9 +70,15 @@ pub fn dispatch(session: &mut Session, request: Request) -> Option<Response> {
             }
         }
         Request::ReadMemory { addr, length } => {
+            if length as usize > PACKET_SIZE {
+                return error("the read is longer than PacketSize");
+            }
             reply(Reply::Data(read_memory(&session.gba, addr, length)))
         }
         Request::WriteMemory { addr, bytes } => {
+            if bytes.len() > PACKET_SIZE {
+                return error("the write is longer than PacketSize");
+            }
             for (i, &byte) in bytes.iter().enumerate() {
                 session.gba.poke8(addr.wrapping_add(i as u32), byte);
             }
@@ -442,6 +448,28 @@ mod tests {
         let mut session = session(&[MOV_R0_1, B_SELF]);
         let packets = expect_reply(dispatch(&mut session, Request::Step));
         assert_eq!(packets[0], Reply::Stop(StopReply::Trap));
+    }
+
+    #[test]
+    fn requests_longer_than_packet_size_are_refused() {
+        let mut session = session(&[B_SELF]);
+        let packets = expect_reply(dispatch(
+            &mut session,
+            Request::ReadMemory {
+                addr: 0,
+                length: (PACKET_SIZE + 1) as u32,
+            },
+        ));
+        assert!(matches!(packets.last(), Some(Reply::Error(1))), "a huge read is refused");
+        // At the cap, the read still happens.
+        let packets = expect_reply(dispatch(
+            &mut session,
+            Request::ReadMemory {
+                addr: 0,
+                length: PACKET_SIZE as u32,
+            },
+        ));
+        assert!(matches!(packets[0], Reply::Data(_)), "a read at the cap is served");
     }
 
     #[test]
