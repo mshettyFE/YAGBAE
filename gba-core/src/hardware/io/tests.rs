@@ -88,16 +88,18 @@ fn waitcnt_read_modify_write_by_byte() {
     assert_eq!(read16(&mut hw, WAITCNT), 0x4017, "the high byte survives a low-byte write");
 }
 
-/// The DMA block routes to `Dma`: only the control registers read back, so a word read of
-/// `CNT_L` / `CNT_H` sees the control in the high half. Reaching every channel's registers.
+/// The DMA block routes to `Dma`: only the control registers read back; `SAD` is write-only,
+/// so a read of it is open bus. Reaching every channel's registers.
 #[test]
 fn dma_registers_route_to_dma() {
     let mut hw = Hardware::default();
+    hw.insert(vec![0xAA, 0xBB, 0xCC, 0xDD]); // the lines carry 0xDDCC_BBAA after a fetch
     for n in 0..crate::hardware::dma::CHANNELS as u32 {
         let channel = IO + 0x0B0 + 12 * n;
         hw.write32(channel, 0x0300_0000, NonSeq); // SAD: write-only
         hw.write32(channel + 8, 0x0400_0010, NonSeq); // CNT_L = 0x10, CNT_H = 0x0400 (word units)
-        assert_eq!(hw.read32(channel, NonSeq).value, 0, "DMA{n} SAD");
+        hw.fetch32(0x0800_0000, NonSeq); // the lines carry the fetched word, not the stores
+        assert_eq!(hw.read32(channel, NonSeq).value, 0xDDCC_BBAA, "DMA{n} SAD is write-only: open bus");
         assert_eq!(hw.read32(channel + 8, NonSeq).value, 0x0400_0000, "DMA{n} CNT_L, CNT_H");
     }
 }

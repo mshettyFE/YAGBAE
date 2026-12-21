@@ -293,8 +293,8 @@ mod bios_protection {
         assert_eq!(hw.read32(0x0000_0000, NonSeq).value, super::bus_latch::BIOS_LATCH_AFTER_BOOT);
     }
 
-    /// Data reads in the BIOS don't change the latch, only fetches do; and a debugger's peek
-    /// sees the real BIOS wherever the CPU is.
+    /// Data reads in the BIOS don't change the *BIOS* latch, only fetches do (they do drive the
+    /// open-bus lines); and a debugger's peek sees the real BIOS wherever the CPU is.
     #[test]
     fn only_fetches_latch_and_peek_is_unprotected() {
         let mut hw = bios();
@@ -384,18 +384,35 @@ mod open_bus {
         assert_eq!(hw.read32(UNMAPPED_ADDR, NonSeq).value, 0x2222_1111, "unaligned: the high half");
     }
 
-    /// Only fetches update the latch; data reads and writes don't, and neither does a fetch
-    /// from open bus itself.
+    /// A mapped data read drives the lines too; writes and unmapped fetches don't, and neither
+    /// does a read from open bus itself.
     #[test]
-    fn only_mapped_fetches_update_it() {
+    fn data_reads_drive_the_lines_too() {
         let mut hw = Hardware::default();
         hw.write32(0x0300_0000, 0x1234_5678, NonSeq);
         hw.write32(0x0300_0004, 0x9ABC_DEF0, NonSeq);
         hw.fetch32(0x0300_0000, NonSeq);
+        assert_eq!(hw.read32(UNMAPPED_ADDR, NonSeq).value, 0x1234_5678, "the fetch drove it");
         hw.read32(0x0300_0004, NonSeq);
+        assert_eq!(hw.read32(UNMAPPED_ADDR, NonSeq).value, 0x9ABC_DEF0, "so did the data read");
         hw.write32(0x0300_0008, 0xFFFF_FFFF, NonSeq);
         hw.fetch16(UNMAPPED_ADDR, NonSeq);
-        assert_eq!(hw.read32(UNMAPPED_ADDR, NonSeq).value, 0x1234_5678);
+        assert_eq!(hw.read32(UNMAPPED_ADDR, NonSeq).value, 0x9ABC_DEF0, "writes and unmapped fetches don't");
+    }
+
+    /// A word load drives all 32 lines; an IWRAM THUMB fetch after it drives only its addressed
+    /// half, so the other half keeps the loaded word (GBATEK's `OldLO/OldHI = LSW/MSW(data)`),
+    /// until a later fetch reaches that half.
+    #[test]
+    fn an_iwram_fetch_keeps_the_other_half_of_a_load() {
+        let mut hw = Hardware::default();
+        hw.write32(0x0300_0004, 0x9ABC_DEF0, NonSeq);
+        hw.write32(0x0300_0010, 0x1111_2222, NonSeq);
+        hw.read32(0x0300_0004, NonSeq); // the LDR: all 32 lines = 0x9ABC_DEF0
+        hw.fetch16(0x0300_0010, NonSeq); // THUMB, low half only
+        assert_eq!(hw.read32(UNMAPPED_ADDR, NonSeq).value, 0x9ABC_2222, "high half kept, low replaced");
+        hw.fetch16(0x0300_0012, NonSeq); // now the high half
+        assert_eq!(hw.read32(UNMAPPED_ADDR, NonSeq).value, 0x1111_2222, "both halves the fetched word");
     }
 
     /// A debugger's peek sees it too, without changing it.

@@ -62,8 +62,9 @@ instead. GBATEK's "Reading from Unused Memory" says the same: the THUMB latch's 
 usually `[$+2]`, "unless the previous opcode's prefetch was overwritten; that can happen if the
 previous opcode was itself an LDR opcode, ie. if it was itself reading data (`OldLO=LSW(data),
 OldHI=MSW(data)`). Theoretically, this might also change if a DMA transfer occurs." So reads and
-DMA moves do drive the lines; we model fetches and DMA, and leave CPU data accesses out for now
-(*verify*).
+DMA moves drive the lines: `read_as` latches fetches and word/halfword data reads (DMA goes
+through the same path), leaving byte reads out for now — which lines a byte read drives isn't
+pinned (*verify*).
 
 Writes drive the lines with the stored value as a read does, then a following fetch overwrites
 them; whether a fetch-free window exposes one is unconfirmed, so writes aren't modelled.
@@ -102,7 +103,9 @@ no half of which drives. `0x0400_0400` and up is unmapped, so already open bus.
 
 Not yet:
 
-- CPU data accesses driving the lines.
+- **Byte data reads** driving the lines: a word or halfword data read latches (as a fetch of
+  that width and device would), but which lines a byte read drives isn't pinned, so `read_as`
+  leaves bytes out (*verify*).
 
 ## BIOS read protection
 

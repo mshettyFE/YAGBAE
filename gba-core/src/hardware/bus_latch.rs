@@ -6,8 +6,8 @@
 //! - **BIOS read protection**: a data read of the BIOS while the CPU isn't running it returns
 //!   the last word fetched from the BIOS (GBATEK "BIOS Memory").
 //!
-//! Both are fed by the fetches (and DMA moves) `Hardware` routes here; the rules for what an
-//! access drives are in `driven`.
+//! Both are fed by the reads (fetches and data, CPU and DMA) `Hardware` routes here; the rules
+//! for what an access drives are in `driven`.
 
 use super::memory_map::{Mapping, Target};
 use crate::bits::{lane, merge_bits, repeat_half};
@@ -57,8 +57,8 @@ impl BusLatches {
     }
 
     /// The latches after an access returned `value` of size `T` from `m` at `addr`: it drives
-    /// the lines `driven` says. Used for DMA moves; a CPU fetch uses `after_fetch`, which also
-    /// feeds the BIOS latch.
+    /// the lines `driven` says. Used for every data read (the CPU's and DMA's); a fetch uses
+    /// `after_fetch`, which also feeds the BIOS latch.
     #[must_use]
     pub(super) fn after_read<T: Width>(self, m: &Mapping, addr: u32, value: T, word: impl Fn() -> u32) -> BusLatches {
         let (driven, lines) = Self::driven(m, addr, value, word);

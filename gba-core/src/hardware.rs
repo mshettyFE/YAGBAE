@@ -281,8 +281,9 @@ impl Hardware {
     }
 
     /// `read`, for a data read or an instruction fetch (`kind`). They differ in what the
-    /// profile records, and in the latches: a fetch updates them (open bus, BIOS), a data read
-    /// of the BIOS from outside it gets the BIOS latch. Later the prefetch buffer will care too.
+    /// profile records, and in the latches: both drive the open-bus lines (a byte read aside,
+    /// `*verify*`), a fetch also feeds the BIOS latch, and a data read of the BIOS from outside
+    /// it gets the BIOS latch instead of driving. Later the prefetch buffer will care too.
     fn read_as<T: Width>(&mut self, addr: u32, access: Access, kind: AccessKind) -> Timed<T> {
         self.profile_access::<T>(addr, kind);
         let read: Timed<T> = match decode(addr) {
@@ -290,8 +291,16 @@ impl Hardware {
                 let mut read = self.read_mapped(m, addr, access);
                 match kind {
                     AccessKind::Fetch => self.state.latches = self.state.latches.after_fetch(m, addr, read.value, || self.load::<u32>(m, addr)),
-                    // Same cost as a real read; only the value may be withheld.
-                    _ if m.target == Target::Bios => read.value = self.state.latches.bios_read(addr, read.value),
+                    // Same cost as a real read; only the value may be withheld, and the ROM
+                    // isn't enabled to drive the lines.
+                    _ if m.target == Target::Bios && !self.state.latches.in_bios() => {
+                        read.value = self.state.latches.bios_read(addr, read.value);
+                    }
+                    // Any other mapped read drives the lines too (`bus.md`, "Open bus"). Which
+                    // lines a byte read drives isn't pinned, so bytes are left out for now.
+                    _ if T::SIZE != Size::Byte => {
+                        self.state.latches = self.state.latches.after_read(m, addr, read.value, || self.load::<u32>(m, addr));
+                    }
                     _ => {}
                 }
                 read
@@ -679,17 +688,11 @@ impl Hardware {
         Some(transfer.channel)
     }
 
-    /// `transfer`'s read and write, as `T`. Both take the transfer's access type.
+    /// `transfer`'s read and write, as `T`. Both take the transfer's access type. The read
+    /// drives the lines through the normal read path, so what a unit moved is what the bus
+    /// carries until something drives it again (`bus.md`).
     fn dma_move<T: Width>(&mut self, transfer: &Transfer) {
         let value: T = self.read(transfer.source, transfer.access).value;
-        // What a unit moved is what the bus carries until something drives it again: a later
-        // unit reading open bus sees it (`bus.md`). A protected BIOS read doesn't drive (the
-        // ROM isn't enabled), and an unmapped one has nothing to drive it.
-        if let Some(m) = decode(transfer.source)
-            && !(m.target == Target::Bios && !self.state.latches.in_bios())
-        {
-            self.state.latches = self.state.latches.after_read(m, transfer.source, value, || self.load::<u32>(m, transfer.source));
-        }
         if writes_dma_registers(transfer.destination) {
             unpredictable::dma_writes_dma_registers(transfer.channel, transfer.destination);
         }

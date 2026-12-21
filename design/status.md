@@ -14,7 +14,7 @@ mostly verification, deliberate stubs, and platform work. Each item names the do
   only bites games that poll SIO (and `JOYCNT`, also plain storage) and wait for a peer.
 - **Open bus** (`bus.md`): done — the latch, DMA moves, and the IO decoder (a word with no
   readable half is open bus; an unreadable half inside a word that answers reads 0). What's
-  left is CPU data accesses driving the lines.
+  left is byte data reads driving the lines (word and halfword reads are modelled).
 - **PPU fine detail** (`ppu.md`): it draws everything GBATEK describes. What's left is the
   *verify* list — the pixel pipeline's offset, tile-fetch timing, the sprite budget's edge
   cases, the sprite line buffer's timing, window and mosaic edge cases, affine and effect
