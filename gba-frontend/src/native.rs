@@ -136,6 +136,16 @@ fn read(path: &Path, what: &str) -> Result<Vec<u8>, String> {
     std::fs::read(path).map_err(|error| format!("couldn't read the {what} {}: {error}", path.display()))
 }
 
+/// The native "Open ROM" picker: a file dialog, then the chosen ROM's bytes. `Ok(None)` when the
+/// user cancels; an unreadable file is an error to show.
+fn rom_dialog() -> Result<Option<(PathBuf, Vec<u8>)>, String> {
+    let Some(path) = rfd::FileDialog::new().add_filter("Game Boy Advance ROM", &["gba", "agb", "bin"]).pick_file() else {
+        return Ok(None);
+    };
+    let bytes = std::fs::read(&path).map_err(|error| format!("couldn't read {}: {error}", path.display()))?;
+    Ok(Some((path, bytes)))
+}
+
 fn run(rom_path: &Path, config: Option<PathBuf>) -> Result<(), String> {
     let store = Files;
     let (config, config_path) = load_config(&store, config)?;
@@ -207,6 +217,7 @@ fn run(rom_path: &Path, config: Option<PathBuf>) -> Result<(), String> {
         rom_crc32,
         game_code: code,
         games,
+        rom_dialog: Some(rom_dialog),
     });
     let title = rom_path.file_name().map_or("gba-redux".into(), |name| name.to_string_lossy().into_owned());
     let options = eframe::NativeOptions {

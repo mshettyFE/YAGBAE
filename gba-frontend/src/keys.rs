@@ -190,6 +190,8 @@ pub enum Action {
     Pause,
     FrameAdvance,
     Reset,
+    /// Open another ROM at run time (a file picker natively; a dropped file works everywhere).
+    OpenRom,
     /// Run below the GBA's rate (`video.slow_motion`).
     SlowMotion,
     Fullscreen,
@@ -267,6 +269,7 @@ const FIXED: &[Fixed] = &[
     Fixed { action: Action::Pause, name: "pause", label: "Pause", kind: ActionKind::Toggle, default: Some(Chord::key(egui::Key::P)) },
     Fixed { action: Action::FrameAdvance, name: "frame_advance", label: "Frame advance", kind: ActionKind::Repeat, default: Some(Chord::key(egui::Key::N)) },
     Fixed { action: Action::Reset, name: "reset", label: "Reset", kind: ActionKind::Press, default: Some(Chord::ctrl(egui::Key::R)) },
+    Fixed { action: Action::OpenRom, name: "open_rom", label: "Open ROM", kind: ActionKind::Press, default: Some(Chord::ctrl(egui::Key::O)) },
     Fixed { action: Action::SlowMotion, name: "slow_motion", label: "Slow motion", kind: ActionKind::Toggle, default: Some(Chord::shift(egui::Key::S)) },
     Fixed { action: Action::Fullscreen, name: "fullscreen", label: "Fullscreen", kind: ActionKind::Toggle, default: Some(Chord::key(egui::Key::F11)) },
     Fixed { action: Action::ScaleUp, name: "scale_up", label: "Scale up", kind: ActionKind::Press, default: Some(Chord::ctrl(egui::Key::Equals)) },

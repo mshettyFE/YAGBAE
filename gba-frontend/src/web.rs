@@ -76,5 +76,6 @@ fn emulator() -> Emulator {
         rom_crc32: gba_core::crc32(&rom),
         game_code: game_code(&rom),
         games: Games::default(),
+        rom_dialog: None,
     })
 }

@@ -25,9 +25,10 @@ serde = { version = "1.0.229", features = ["derive"] }
 toml = "1.2.3"
 web-time = "1.1.0"
 
-# The native command line (`native.rs`), only on native targets.
+# The native command line (`native.rs`) and its file picker, only on native targets.
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
 clap = { version = "4.6.10", features = ["derive"] }
+rfd = "0.18"
 
 # The browser entry (`web.rs`): the wasm glue and the canvas it draws into.
 [target.'cfg(target_arch = "wasm32")'.dependencies]

@@ -2,6 +2,7 @@
 //! writes its save. The decisions are in `session`; this is the glue to eframe.
 
 use std::path::{Path, PathBuf};
+use std::sync::mpsc::{self, Receiver, TryRecvError};
 use std::time::Duration;
 
 use web_time::Instant;
@@ -108,6 +109,11 @@ fn dropped_rom(ctx: &egui::Context) -> Option<(PathBuf, Vec<u8>)> {
     None
 }
 
+/// A platform's "Open ROM" picker. `Ok(Some((name, bytes)))` opens that ROM, `Ok(None)` means the
+/// user cancelled, and `Err` is a failure to show (a file that wouldn't read). Only `native`
+/// supplies one (`rfd`); the web and tests have none, and a dropped file works everywhere.
+pub type RomDialog = fn() -> Result<Option<(PathBuf, Vec<u8>)>, String>;
+
 /// What a caller supplies to start a session: the constructed console and sink, the settings and
 /// where they live, where the game's files go, and the ROM's identity. `Emulator::new` derives
 /// everything else, so a new derived field doesn't have to touch every caller.
@@ -125,6 +131,8 @@ pub struct Setup {
     pub game_code: Option<String>,
     /// The per-game overrides (`games.toml`), applied when a ROM is opened at run time.
     pub games: Games,
+    /// The platform's file picker for Open ROM, if it has one.
+    pub rom_dialog: Option<RomDialog>,
 }
 
 pub struct Emulator {
@@ -145,6 +153,14 @@ pub struct Emulator {
     pub paths: Paths,
     /// The per-game overrides, applied when another ROM is opened.
     pub games: Games,
+    /// The platform's file picker for Open ROM (`None` on the web and in tests).
+    pub rom_dialog: Option<RomDialog>,
+    /// The running picker's thread, while it's open: `logic` polls it each frame (the dialog
+    /// blocks its own thread, not the UI's).
+    pending_rom: Option<Receiver<Result<Option<(PathBuf, Vec<u8>)>, String>>>,
+    /// The player's pause state when the picker opened, put back once it closes (the game is
+    /// held paused while choosing a ROM).
+    paused_before_rom: Option<bool>,
     /// What it takes to rebuild the console (`reset`).
     pub build: Build,
     /// Where the save is written (files, natively).
@@ -196,7 +212,7 @@ impl Emulator {
     /// Start a session: derive the live bindings, pacing, volume and timeline rings from the
     /// configuration, and default the rest.
     pub fn new(setup: Setup) -> Emulator {
-        let Setup { gba, audio, config, config_path, store, paths, build, rom_crc32, game_code, games } = setup;
+        let Setup { gba, audio, config, config_path, store, paths, build, rom_crc32, game_code, games, rom_dialog } = setup;
         let bindings = config.input.buttons.bindings();
         let hotkeys = config.input.hotkeys.clone();
         let allow_opposite = config.input.allow_opposite_directions;
@@ -217,6 +233,9 @@ impl Emulator {
             fullscreen,
             paths,
             games,
+            rom_dialog,
+            pending_rom: None,
+            paused_before_rom: None,
             build,
             store,
             audio,
@@ -740,9 +759,54 @@ impl Emulator {
                 let result = self.load_state(slot);
                 self.report(result);
             }
+            Action::OpenRom => match self.rom_dialog {
+                None => self.notify_error("No ROM picker; drop a file on the window"),
+                Some(dialog) => {
+                    if self.pending_rom.is_some() {
+                        self.notify("Already choosing a ROM…");
+                    } else {
+                        // The dialog blocks whatever thread runs it, and a blocked UI thread
+                        // makes the OS offer to force-quit; so run it off-thread and poll.
+                        let (sender, receiver) = mpsc::channel();
+                        std::thread::spawn(move || {
+                            let _ = sender.send(dialog());
+                        });
+                        self.pending_rom = Some(receiver);
+                        // Hold the game paused while the dialog is open.
+                        self.paused_before_rom = Some(self.controls.paused);
+                        self.controls.paused = true;
+                        self.notify("Choosing a ROM…");
+                    }
+                }
+            },
             Action::FastForward => {}
         }
         false
+    }
+
+    /// Check the Open ROM picker's thread: if it finished this frame, open the picked ROM (or
+    /// show its failure) and return true. `logic` calls this every frame; the tests call it to
+    /// wait for their stand-in picker.
+    fn poll_rom_dialog(&mut self, ctx: &egui::Context) -> bool {
+        let Some(receiver) = self.pending_rom.as_ref() else { return false };
+        let picked = match receiver.try_recv() {
+            Ok(picked) => picked,
+            Err(TryRecvError::Empty) => return false, // still open
+            Err(TryRecvError::Disconnected) => Err("the ROM picker stopped".to_string()),
+        };
+        self.pending_rom = None;
+        match picked {
+            Ok(Some((name, rom))) => {
+                let result = self.open_rom(ctx, &name, &rom).map(|()| format!("Opened {}", file_name(&name)));
+                self.report(result);
+            }
+            Ok(None) => {} // cancelled
+            Err(error) => self.notify_error(error),
+        }
+        // The picker held the game paused; put the player's own state back (as the remap window
+        // does, so a game already paused stays paused).
+        self.controls.paused = self.paused_before_rom.take().unwrap_or(false);
+        true
     }
 
     /// Show a notice: a brief confirmation at the bottom of the picture.
@@ -995,6 +1059,8 @@ impl eframe::App for Emulator {
     fn logic(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
         //   read input (no side effects) -> apply the actions it found -> settle the frame's
         //   keys and pause -> run the frames due -> show the result -> per-update bookkeeping.
+        // A picker that finished since last frame opens before this frame's input settles.
+        self.poll_rom_dialog(ctx);
         let intent = self.read_intent(ctx);
         let advance = self.apply_actions(ctx, &intent.actions);
 
@@ -1062,6 +1128,8 @@ fn menubar(ui: &mut egui::Ui, hotkeys: &Hotkeys, checked: &dyn Fn(Action) -> boo
     egui::Panel::top("menubar").show(ui, |ui| {
         egui::MenuBar::new().ui(ui, |ui| {
             ui.menu_button("File", |ui| {
+                item(ui, &mut clicked, Action::OpenRom, false, hotkeys);
+                ui.separator();
                 item(ui, &mut clicked, Action::Screenshot, false, hotkeys);
                 ui.separator();
                 ui.menu_button("Save state", |ui| {

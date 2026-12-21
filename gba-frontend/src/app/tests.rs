@@ -34,6 +34,7 @@ fn emulator_with(dir: &std::path::Path, config: Config) -> Emulator {
         rom_crc32: 0x1234_5678,
         game_code: Some("TEST".into()),
         games: Games::default(),
+        rom_dialog: None,
     })
 }
 
@@ -552,6 +553,100 @@ fn opening_another_rom_switches_the_session() {
     assert_eq!(emulator.build.rom, rom);
     assert!(emulator.texture.is_none(), "a new game gets a fresh picture");
     std::fs::remove_dir_all(&dir).ok();
+}
+
+/// A stand-in for the native picker: a fixed ROM (game code `BPEE`).
+fn picked_rom() -> Result<Option<(PathBuf, Vec<u8>)>, String> {
+    let mut rom = 0xEAFF_FFFEu32.to_le_bytes().to_vec();
+    rom.resize(0xC0, 0);
+    rom[0xAC..0xB0].copy_from_slice(b"BPEE");
+    Ok(Some((std::env::temp_dir().join("gba-frontend-picked.gba"), rom)))
+}
+
+/// A stand-in for a picker that fails to read the chosen file.
+fn failing_rom() -> Result<Option<(PathBuf, Vec<u8>)>, String> {
+    Err("couldn't read the ROM".into())
+}
+
+/// The picker runs on its own thread (so the UI never blocks); wait for the stand-in to finish
+/// and apply its result, as `logic` does each frame.
+fn wait_for_pick(emulator: &mut Emulator, ctx: &egui::Context) {
+    for _ in 0..5_000 {
+        if emulator.poll_rom_dialog(ctx) {
+            return;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(1));
+    }
+    panic!("the picker never finished");
+}
+
+/// The Open ROM action asks the platform's picker and opens what it returns.
+#[test]
+fn open_rom_uses_the_picker() {
+    let dir = std::env::temp_dir().join(format!("gba-frontend-pick-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let _ = std::fs::remove_file(std::env::temp_dir().join("gba-frontend-picked.sav"));
+    let mut emulator = emulator(&dir);
+    emulator.rom_dialog = Some(picked_rom);
+    let ctx = egui::Context::default();
+
+    assert!(!emulator.apply(&ctx, Action::OpenRom), "a press action doesn't run a frame");
+    assert!(emulator.controls.paused, "the game is paused while choosing");
+    wait_for_pick(&mut emulator, &ctx);
+    assert!(!emulator.controls.paused, "and runs again once the pick finishes");
+    assert_eq!(emulator.game_code.as_deref(), Some("BPEE"));
+    assert_eq!(emulator.paths.save, std::env::temp_dir().join("gba-frontend-picked.sav"));
+    assert_eq!(emulator.notice.as_ref().unwrap().text, "Opened gba-frontend-picked.gba");
+    std::fs::remove_dir_all(&dir).ok();
+}
+
+/// A picker that fails (an unreadable file) shows its error without touching the running game.
+#[test]
+fn open_rom_shows_a_picker_error() {
+    let dir = std::env::temp_dir().join(format!("gba-frontend-badpick-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let mut emulator = emulator(&dir);
+    emulator.rom_dialog = Some(failing_rom);
+    let ctx = egui::Context::default();
+
+    emulator.apply(&ctx, Action::OpenRom);
+    assert!(emulator.controls.paused);
+    wait_for_pick(&mut emulator, &ctx);
+    assert!(!emulator.controls.paused, "the game resumes after a failed pick");
+    let notice = emulator.notice.as_ref().unwrap();
+    assert!(notice.error, "a failure is shown in red");
+    assert_eq!(notice.text, "couldn't read the ROM");
+    assert_eq!(emulator.game_code.as_deref(), Some("TEST"), "the ROM didn't change");
+}
+
+/// Without a picker (the web, or a caller that didn't supply one), Open ROM refuses without
+/// touching the running game.
+#[test]
+fn open_rom_without_a_picker_refuses() {
+    let dir = std::env::temp_dir().join(format!("gba-frontend-nopick-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let mut emulator = emulator(&dir);
+    let ctx = egui::Context::default();
+
+    emulator.apply(&ctx, Action::OpenRom);
+    assert!(emulator.notice.as_ref().unwrap().error, "a refusal is shown in red");
+    assert_eq!(emulator.game_code.as_deref(), Some("TEST"), "the ROM didn't change");
+}
+
+/// A game the player had already paused stays paused after the picker closes.
+#[test]
+fn the_picker_restores_the_players_pause() {
+    let dir = std::env::temp_dir().join(format!("gba-frontend-pickpaused-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let mut emulator = emulator(&dir);
+    emulator.controls.paused = true;
+    emulator.rom_dialog = Some(picked_rom);
+    let ctx = egui::Context::default();
+
+    emulator.apply(&ctx, Action::OpenRom);
+    wait_for_pick(&mut emulator, &ctx);
+    assert!(emulator.controls.paused, "the player had paused before choosing");
 }
 
 /// A dropped file's bytes (the web backend's form) become the ROM's bytes, with the file's name.

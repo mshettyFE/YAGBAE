@@ -32,8 +32,8 @@ mostly verification, deliberate stubs, and platform work. Each item names the do
 
 ## Frontend (`frontend.md`)
 
-- **Open ROM picker** (`frontend.md` Open): `open_rom` takes the ROM's bytes and a name and
-  works from a dropped file; the action needs a dialog (`rfd`) or a web file input to supply them.
+- **Open ROM (web)** (`frontend.md` Open): native has the `rfd` picker; wasm still needs a
+  browser file input (a dropped file works there too).
 - **LCD colour correction** (step 4): not started.
 - **Audio-buffer pacing** (step 5): deferred; the ring absorbs drift, a fill-trim is the fix.
 - **In-place debugging** (step 6, optional): serve RSP from a running frontend.

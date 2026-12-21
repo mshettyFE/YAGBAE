@@ -148,7 +148,8 @@ absolute ones; no `~`), and there are no comments to keep.
   it. `reset` rebuilds the console from `Build`, seeding the backup chip with its current
   contents and the clock with its current time, and re-attaching tracing and sound; `open_rom`
   rebuilds the whole session (`Build`, `Paths`, save, clock) around another ROM from its bytes and
-  a name, reached for now from a file dropped on the window (a picker waits on a dialog crate).
+  a name, reached from a dropped file or the platform's Open ROM picker (`rom_dialog`; `rfd`
+  natively).
   The menu bar
   is a free function (`menubar`) taking the emulator's `checked` query (one place that reads
   every toggle's state, wherever it lives), so a click is just an `Action`; the action handling
@@ -186,9 +187,7 @@ absolute ones; no `~`), and there are no comments to keep.
    transient confirmation at the bottom-left, ~2 s, newest replaces oldest): the state a toggle
    ended in, a file written, or a refusal in red. It shows whether or not the `F10` overlay is
    on, so a hotkey-only action (save/load state, screenshot) still has a cue. Every row below is
-   built but Open ROM: switching ROMs at run time works (`open_rom`) and a file **dropped** on
-   the window opens it, but there is no picker action until a dialog crate is available. The
-   suggested defaults (letters preferred where the browser owns the usual key):
+   built. The suggested defaults (letters preferred where the browser owns the usual key):
 
    | Action | Default key | Kind | Needs |
    |---|---|---|---|
@@ -206,7 +205,7 @@ absolute ones; no `~`), and there are no comments to keep.
    | Scale up / down | Ctrl+= / Ctrl+- | press | **done**: `video.scale`, written back, stepping from the window's fit |
    | FPS / speed overlay | F10 | toggle | **done**: an egui overlay (rate, volume, underruns, dropped samples, rewind depth) |
    | Layer toggles (BG0-3, OBJ) | Ctrl+1-5 | toggle | **done**: `Gba::set_layer_hidden` (a PPU view switch), under Debug ▸ Layers |
-   | Open ROM | Ctrl+O | press | **pending**: a file picker (`rfd`, not reachable from this sandbox); a dropped file already opens a ROM |
+   | Open ROM | Ctrl+O | press | **done**: `rfd` natively (`rom_dialog`); a dropped file opens a ROM everywhere |
    | Quit | Ctrl+Q | press | **done**: closes the window (`ViewportCommand::Close`) |
    | Replay record on/off | Shift+R | toggle | **done**: capture the state + log; write `<rom>.replay` + `<rom>.state` (`debugger.md`); F7 is a state slot |
    | Timeline toggle | Shift+T | toggle | **done**: tracing on/off (`debugger.md`) |
@@ -227,8 +226,8 @@ absolute ones; no `~`), and there are no comments to keep.
    - **Order**: **done**: fast-forward (both), pause, frame advance, reset, slow motion,
      fullscreen, scale, rewind, screenshot, replay, the timeline toggle and dump, the overlay,
      mute/volume, save/load state slots, quit, the menu bar, the key remapper and the layer
-     toggles, and the ROM switching behind a dropped file. Still to come: the **Open ROM action**
-     with a file picker (`rfd`), which completes step 3.
+     toggles, and the ROM switching behind a dropped file, and the **Open ROM** picker (`rfd`,
+     completing step 3).
 4. **LCD colour correction.**
 5. **Sound** — **done** except pacing: the core queues DAC samples (`audio::Queue`), the
    frontend resamples and plays them (`cpal`, `gba-frontend/src/audio.rs`), with mute/volume
@@ -287,10 +286,9 @@ absolute ones; no `~`), and there are no comments to keep.
 
 ## Open
 
-- A **file picker** for Open ROM (`rfd` on native, a browser file input on the web): crates.io
-  wasn't reachable when this was written, so only a dropped file opens a ROM for now. `open_rom`
-  takes the ROM's bytes and a name, so a picker just supplies those; only the dialog itself is
-  platform-specific.
+- A **browser file input** for Open ROM on the web: native uses `rfd` (`rom_dialog`), but wasm
+  still only opens a dropped file. `open_rom` takes the ROM's bytes and a name, so the web picker
+  just supplies those.
 - Whether `missing_hardware()` should be reported at exit, as a hint about what a game used
   that isn't emulated.
 - A per-game key by ROM hash, for hacks and revisions sharing a game code.
