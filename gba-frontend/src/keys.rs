@@ -6,7 +6,7 @@ use std::fmt;
 use std::str::FromStr;
 
 use eframe::egui;
-use gba_core::state::Button;
+use gba_core::state::{Button, Layer};
 use serde::{Deserialize, Serialize};
 
 /// The host key for each GBA button, by egui's name for it.
@@ -200,9 +200,32 @@ pub enum Action {
     VolumeUp,
     VolumeDown,
     Quit,
+    /// Hide or show one rendering layer (BG0–BG3, OBJ): a debug view, not the game.
+    ToggleLayer(Layer),
     /// Save / load a save-state slot (1-9).
     SaveState(u8),
     LoadState(u8),
+}
+
+/// The layers the debug toggles can hide: the four backgrounds and OBJ, in bit order.
+pub const TOGGLE_LAYERS: [Layer; 5] = [Layer::Bg0, Layer::Bg1, Layer::Bg2, Layer::Bg3, Layer::Obj];
+
+/// A layer's short name (for the action name `toggle_bg0`) and its label (`BG0`).
+fn layer_names(layer: Layer) -> (&'static str, &'static str) {
+    match layer {
+        Layer::Bg0 => ("bg0", "BG0"),
+        Layer::Bg1 => ("bg1", "BG1"),
+        Layer::Bg2 => ("bg2", "BG2"),
+        Layer::Bg3 => ("bg3", "BG3"),
+        Layer::Obj => ("obj", "OBJ"),
+        Layer::Backdrop => ("backdrop", "Backdrop"),
+    }
+}
+
+/// The key a layer's toggle defaults to: `Ctrl+1`..`Ctrl+5` for BG0..OBJ.
+fn layer_key(layer: Layer) -> egui::Key {
+    const KEYS: [egui::Key; 5] = [egui::Key::Num1, egui::Key::Num2, egui::Key::Num3, egui::Key::Num4, egui::Key::Num5];
+    KEYS.get(layer as usize).copied().unwrap_or(egui::Key::Num5)
 }
 
 /// How an action reacts to its chord.
@@ -257,14 +280,19 @@ pub struct ActionInfo {
 }
 
 impl Action {
-    /// Every action, in the file's order: the fixed ones, then the nine slots (save then load).
+    /// Every action, in the file's order: the fixed ones, the layer toggles, then the nine slots
+    /// (save then load).
     pub fn all() -> impl Iterator<Item = Action> {
-        FIXED.iter().map(|fixed| fixed.action).chain((1..=9).flat_map(|slot| [Action::SaveState(slot), Action::LoadState(slot)]))
+        FIXED.iter().map(|fixed| fixed.action).chain(TOGGLE_LAYERS.map(Action::ToggleLayer)).chain((1..=9).flat_map(|slot| [Action::SaveState(slot), Action::LoadState(slot)]))
     }
 
     /// This action's facts.
     fn info(self) -> ActionInfo {
         match self {
+            Action::ToggleLayer(layer) => {
+                let (name, label) = layer_names(layer);
+                ActionInfo { name: format!("toggle_{name}"), label: label.to_string(), kind: ActionKind::Toggle, default: Some(Chord::ctrl(layer_key(layer))) }
+            }
             Action::SaveState(slot) => ActionInfo { name: format!("save_state_{slot}"), label: format!("Slot {slot}"), kind: ActionKind::Press, default: slot_key(slot).map(Chord::shift) },
             Action::LoadState(slot) => ActionInfo { name: format!("load_state_{slot}"), label: format!("Slot {slot}"), kind: ActionKind::Press, default: slot_key(slot).map(Chord::key) },
             fixed => {
@@ -299,6 +327,11 @@ impl Action {
         }
         if let Some(slot) = slot(name, "load_state_") {
             return Some(Action::LoadState(slot));
+        }
+        if let Some(name) = name.strip_prefix("toggle_") {
+            if let Some(&layer) = TOGGLE_LAYERS.iter().find(|&&layer| layer_names(layer).0 == name) {
+                return Some(Action::ToggleLayer(layer));
+            }
         }
         None
     }

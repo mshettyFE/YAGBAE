@@ -5,6 +5,7 @@
 //! in the frame selected; and mode 4's index 0 transparent, and mode 5 scrolled.
 
 use super::super::Rendering;
+use super::super::Layer;
 use super::super::frame::{HEIGHT, WIDTH};
 use super::super::test_support::{BACKDROP, BG2PA, BG2PB, BG2PC, BG2PD, BG2X, BG2Y, DISPCNT, FRAME, FRAME_1, LINE, MODE_3, MODE_4, MODE_5, ONE, PIXEL, RENDERINGS, SHOW_BG2, VRAM, VRAM_FRAME_1, run_to, write_at};
 use crate::hardware::Hardware;
@@ -86,6 +87,39 @@ fn hidden_bg2_shows_the_backdrop() {
         let mut hw = mode3(rendering, MODE_3);
         run_to(&mut hw, FRAME);
         assert!(hw.state.ppu.frame.pixels().iter().all(|&color| color == BACKDROP_COLOR), "{rendering:?}");
+    }
+}
+
+/// The debug layer toggle hides a background `DISPCNT` still shows: the backdrop where it would
+/// have drawn, and the bitmap again once it's unhidden. Only the layer asked for is affected.
+#[test]
+fn a_debug_hidden_layer_is_skipped() {
+    for rendering in RENDERINGS {
+        let mut hw = mode3(rendering, MODE_3 | SHOW_BG2);
+        hw.set_layer_hidden(Layer::Bg2, true);
+        assert!(hw.layer_hidden(Layer::Bg2) && !hw.layer_hidden(Layer::Bg0), "{rendering:?}: only BG2 hidden");
+        run_to(&mut hw, FRAME);
+        assert!(hw.state.ppu.frame.pixels().iter().all(|&color| color == BACKDROP_COLOR), "{rendering:?}");
+
+        hw.set_layer_hidden(Layer::Bg2, false);
+        run_to(&mut hw, FRAME * 2);
+        assert_eq!(hw.state.ppu.frame.pixel(0, 0), pattern(0, 0), "{rendering:?}: drawn again once shown");
+    }
+}
+
+/// Toggling a layer mid-line catches up first: the pixels before the toggle keep the layer, the
+/// rest lose it, and the two drivers agree.
+#[test]
+fn a_mid_line_layer_toggle_keeps_the_prefix() {
+    const Y: u64 = 5;
+    const AT: usize = 100;
+    for rendering in RENDERINGS {
+        let mut hw = mode3(rendering, MODE_3 | SHOW_BG2);
+        run_to(&mut hw, Y * LINE + PIXEL * AT as u64);
+        hw.set_layer_hidden(Layer::Bg2, true);
+        run_to(&mut hw, (Y + 1) * LINE);
+        let expected: Vec<u16> = (0..WIDTH).map(|x| if x < AT { pattern(x, Y as usize) } else { BACKDROP_COLOR }).collect();
+        assert_eq!(hw.state.ppu.frame.line(Y as usize), expected, "{rendering:?}");
     }
 }
 

@@ -10,7 +10,7 @@ use crate::bitset::{BitSet, Member};
 use crate::field::Field;
 
 /// A layer the compositor chooses between.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum Layer {
     Bg0 = 0,
     Bg1 = 1,

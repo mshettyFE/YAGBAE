@@ -9,7 +9,7 @@ use std::collections::BTreeSet;
 use crate::audio::{Consumer, Source};
 
 use crate::cpu::{disassemble, CPU};
-use crate::state::{ApuState, BackupState, CpuState, DmaState, InterruptState, KeypadState, Keys, PpuState, SchedulerState, TimerState, WaitState, TIMERS};
+use crate::state::{ApuState, BackupState, CpuState, DmaState, InterruptState, KeypadState, Keys, Layer, PpuState, SchedulerState, TimerState, WaitState, TIMERS};
 use crate::profile::Profile;
 use crate::trace::{CpuStep, StepKind, TimelineCapacity, TimelineEntry};
 use crate::hardware::{Hardware, HardwareState};
@@ -456,6 +456,16 @@ impl Gba {
     /// `&mut`: catch-up draws lazily, so this draws up to the beam first.
     pub fn frame(&mut self) -> &Frame {
         self.hardware.frame()
+    }
+
+    /// Whether the debug layer toggles hide `layer` (rendering only).
+    pub fn layer_hidden(&self, layer: Layer) -> bool {
+        self.hardware.layer_hidden(layer)
+    }
+
+    /// Hide or show `layer` (rendering only; the registers are untouched).
+    pub fn set_layer_hidden(&mut self, layer: Layer, hidden: bool) {
+        self.hardware.set_layer_hidden(layer, hidden);
     }
 
     /// Background `bg`'s visible text tiles: one per 8×8 screen cell, 30 across and 20 down,

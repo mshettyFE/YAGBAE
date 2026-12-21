@@ -7,12 +7,12 @@ use std::time::Duration;
 use web_time::Instant;
 
 use eframe::egui::{self, Color32, Rect, TextureHandle, TextureOptions, pos2, vec2};
-use gba_core::state::{Button, Keys};
+use gba_core::state::{Button, Keys, Layers};
 use gba_core::{Gba, SCREEN_HEIGHT, SCREEN_WIDTH};
 
 use crate::audio::{Audio, QUEUE};
 use crate::config::{Config, Pacing};
-use crate::keys::{Action, ActionKind, Chord, Hotkeys};
+use crate::keys::{Action, ActionKind, Chord, Hotkeys, TOGGLE_LAYERS};
 use crate::rtc;
 use crate::session::{Build, Paths, Recording, SaveTimer, frames_due, image, keys_held, png, state_slot_path};
 use crate::store::Store;
@@ -487,6 +487,11 @@ impl Emulator {
                 self.reset();
                 self.notify("Reset");
             }
+            Action::ToggleLayer(layer) => {
+                let hidden = self.gba.layer_hidden(layer);
+                self.gba.set_layer_hidden(layer, !hidden);
+                self.notify(format!("{} {}", action.label(), if hidden { "shown" } else { "hidden" }));
+            }
             Action::Fullscreen => {
                 self.toggle_fullscreen(ctx);
                 self.notify(if self.fullscreen { "Fullscreen on" } else { "Fullscreen off" });
@@ -565,6 +570,12 @@ impl Emulator {
 
     /// The toggle states the menu bar shows (its check marks).
     fn menu_state(&self) -> MenuState {
+        let mut hidden = Layers::default();
+        for layer in TOGGLE_LAYERS {
+            if self.gba.layer_hidden(layer) {
+                hidden.insert(layer);
+            }
+        }
         MenuState {
             paused: self.controls.paused,
             fast_forward: self.controls.fast_forward_toggle,
@@ -573,6 +584,7 @@ impl Emulator {
             overlay: self.controls.overlay,
             replay: self.recording.is_some(),
             timeline: self.gba.timeline_enabled(),
+            hidden,
         }
     }
 
@@ -800,6 +812,8 @@ struct MenuState {
     overlay: bool,
     replay: bool,
     timeline: bool,
+    /// The layers the debug toggles hide (a menu check mark shows the ones still shown).
+    hidden: Layers,
 }
 
 /// What the menu bar was asked to do this frame: the actions clicked, and whether the remap
@@ -857,6 +871,12 @@ fn menubar(ui: &mut egui::Ui, state: MenuState, hotkeys: &Hotkeys) -> MenuClicks
                 item(ui, &mut clicked, Action::TimelineToggle, state.timeline, hotkeys);
                 item(ui, &mut clicked, Action::Dump, false, hotkeys);
                 item(ui, &mut clicked, Action::Overlay, state.overlay, hotkeys);
+                ui.separator();
+                ui.menu_button("Layers", |ui| {
+                    for layer in TOGGLE_LAYERS {
+                        item(ui, &mut clicked, Action::ToggleLayer(layer), !state.hidden.contains(layer), hotkeys);
+                    }
+                });
             });
         });
     });
@@ -894,6 +914,7 @@ mod tests {
     use super::*;
     use crate::store::Files;
     use gba_core::crc32;
+    use gba_core::state::Layer;
 
     const B_SELF: u32 = 0xEAFF_FFFE; // b .
 
@@ -1074,6 +1095,26 @@ mod tests {
         assert!(emulator.notice.is_some(), "still up the moment it appeared");
         emulator.expire_notice(at + NOTICE_DURATION);
         assert!(emulator.notice.is_none(), "gone after its time");
+    }
+
+    /// A layer toggle hides the layer (and shows it again), the notice says which way, and the
+    /// menu's check marks follow.
+    #[test]
+    fn layer_toggles_hide_a_layer() {
+        let dir = std::env::temp_dir().join(format!("gba-frontend-layer-{}", std::process::id()));
+        let mut emulator = emulator(&dir);
+        let ctx = egui::Context::default();
+        let mut demands = Demands::default();
+        assert!(!emulator.gba.layer_hidden(Layer::Bg0), "shown at the start");
+
+        emulator.apply(&ctx, Action::ToggleLayer(Layer::Bg0), &mut demands);
+        assert!(emulator.gba.layer_hidden(Layer::Bg0), "hidden");
+        assert!(emulator.menu_state().hidden.contains(Layer::Bg0), "the menu shows it hidden");
+        assert_eq!(emulator.notice.as_ref().unwrap().text, "BG0 hidden");
+
+        emulator.apply(&ctx, Action::ToggleLayer(Layer::Bg0), &mut demands);
+        assert!(!emulator.gba.layer_hidden(Layer::Bg0), "shown again");
+        assert_eq!(emulator.notice.as_ref().unwrap().text, "BG0 shown");
     }
 
     /// Reset builds a fresh console from the same ROM, carrying over the session's tracing (and

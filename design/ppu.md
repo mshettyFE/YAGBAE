@@ -581,6 +581,12 @@ code). Now that the memory and `DISPCNT` are in the same place, that's a local c
 
 - Forced blank: what's drawn (white, per GBATEK), and whether catch-up needs a trigger on
   leaving it ("two vertical lines" later, *verify*).
+- **Layer toggles**: hiding a layer (BG0–BG3, OBJ) is a debug view switch, not a register. The
+  PPU keeps a `hidden` set and `draw` removes those layers from `DISPCNT`'s shown set (so a
+  hidden OBJ takes the OBJ window with it); `Gba::set_layer_hidden` exposes it (`debugging.md`).
+  Like a write to video state, the setter **catches up first**, so a mid-line toggle leaves the
+  pixels before it alone and the two drivers agree. It's part of the state, so a save state
+  records what was on screen.
 - Writes during HBlank to state read "at each pixel": nothing left to draw on that line, so
   catch-up has nothing to do; the next line sees the write. Right by construction, but worth a
   test (it's the common case).

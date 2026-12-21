@@ -170,7 +170,7 @@ absolute ones; no `~`), and there are no comments to keep.
    | Fullscreen | F11 | toggle | **done**: `video.fullscreen`, written back, and eframe's viewport command |
    | Scale up / down | Ctrl+= / Ctrl+- | press | `video.scale`, written back |
    | FPS / speed overlay | F10 | toggle | an egui overlay |
-   | Layer toggles (BG0-3, OBJ) | Ctrl+1-5 | toggle | a PPU debug switch to skip a layer |
+   | Layer toggles (BG0-3, OBJ) | Ctrl+1-5 | toggle | **done**: `Gba::set_layer_hidden` (a PPU view switch), under Debug ▸ Layers |
    | Open ROM | Ctrl+O | press | a file picker; switching ROMs at run time |
    | Quit | Ctrl+Q | press | **done**: closes the window (`ViewportCommand::Close`) |
    | Replay record on/off | Shift+R | toggle | capture the state + log; write `<rom>.replay` + `<rom>.state` (`debugger.md`); F7 is a state slot |
@@ -191,7 +191,7 @@ absolute ones; no `~`), and there are no comments to keep.
      binding, naming it (`KeyTaken`).
    - **Order**: **done**, fast-forward (both), pause, frame advance, reset, fullscreen, screenshot, replay,
      the timeline toggle and dump, the overlay, mute/volume, save/load state slots, quit, the menu
-     bar and the key remapper; next, scale; then rewind; then layer toggles; then open ROM with
+     bar, the key remapper and the layer toggles; next, scale; then rewind; then open ROM with
      its bigger feature.
 4. **LCD colour correction.**
 5. **Sound** — **done** except pacing: the core queues DAC samples (`audio::Queue`), the

@@ -83,7 +83,8 @@ impl Ppu {
             return;
         }
         let mode = BG_MODE.get(dispcnt);
-        let shown = Layers::from_bits(LAYER_ENABLES.get(dispcnt));
+        let mut shown = Layers::from_bits(LAYER_ENABLES.get(dispcnt));
+        shown.remove_all(self.hidden);
         let enabled = shown.intersection(drawn_backgrounds(mode));
         let obj_shown = shown.contains(Layer::Obj);
         let priorities = std::array::from_fn(|number| PRIORITY_BITS.get(self.lcd.stored(bgcnt(number))) as u8);

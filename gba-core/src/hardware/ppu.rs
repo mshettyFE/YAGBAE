@@ -32,6 +32,7 @@ mod affine;
 mod affine_tiles;
 mod bitmap;
 mod compositor;
+pub use self::compositor::{Layer, Layers};
 mod effects;
 mod frame;
 mod mosaic;
@@ -126,6 +127,11 @@ pub struct Ppu {
     /// The current line's sprites, drawn at the end of the line before (or at its HBlank
     /// start, with `DISPCNT` bit 5).
     sprite_line: SpriteLine,
+    /// Layers the debug toggles hide (rendering only): `Layer::BACKGROUNDS` or `Layer::Obj`.
+    /// Empty means everything `DISPCNT` shows is drawn. A view setting, but kept in the state
+    /// so a save state records what was on screen.
+    #[serde(default)]
+    hidden: Layers,
 }
 
 impl Ppu {
@@ -148,6 +154,23 @@ impl Ppu {
 
     pub fn in_vblank(&self) -> bool {
         self.vblank
+    }
+
+    /// Whether the debug toggles hide `layer` (rendering only).
+    pub fn layer_hidden(&self, layer: Layer) -> bool {
+        self.hidden.contains(layer)
+    }
+
+    /// Hide or show `layer` (rendering only; the registers are untouched). Catches up first, at
+    /// `now`, so the pixels already drawn keep the state before the change: the same rule as a
+    /// write to video state, and what keeps the two drivers in agreement.
+    pub fn set_layer_hidden(&mut self, layer: Layer, hidden: bool, now: u64) {
+        self.catch_up(now);
+        if hidden {
+            self.hidden.insert(layer);
+        } else {
+            self.hidden.remove_all(Layers::from_bits(1u16 << layer as u16));
+        }
     }
 
     /// Whether the current line is the one `DISPSTAT` asks to match.

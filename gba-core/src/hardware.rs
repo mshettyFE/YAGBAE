@@ -29,7 +29,7 @@ pub(crate) use clocked::Timing;
 use interrupts::Interrupts;
 use keypad::{Keypad, Keys};
 use memory_map::{Mapping, Target, decode};
-use ppu::{Ppu, Region};
+use ppu::{Layer, Ppu, Region};
 pub(crate) use ppu::Rendering;
 use bus_latch::BusLatches;
 use apu::{Apu, ApuEvent};
@@ -438,6 +438,18 @@ impl Hardware {
     /// Device snapshots (see `state`).
     pub fn ppu_state(&self) -> PpuState {
         self.state.ppu.state()
+    }
+
+    /// Whether the debug layer toggles hide `layer` (rendering only).
+    pub fn layer_hidden(&self, layer: Layer) -> bool {
+        self.state.ppu.layer_hidden(layer)
+    }
+
+    /// Hide or show `layer` (rendering only; the registers are untouched). Catches up first, so
+    /// it's safe to call mid-line: the pixels already drawn keep the state before the change.
+    pub fn set_layer_hidden(&mut self, layer: Layer, hidden: bool) {
+        let now = self.state.scheduler.now;
+        self.state.ppu.set_layer_hidden(layer, hidden, now);
     }
 
     pub fn apu_state(&self) -> ApuState {

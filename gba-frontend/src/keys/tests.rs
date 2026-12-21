@@ -71,6 +71,22 @@ fn every_action_has_a_label() {
     }
 }
 
+/// The layer toggles are `toggle_bg0`..`toggle_obj`, on `Ctrl+1`..`Ctrl+5`, each reading back
+/// from its name.
+#[test]
+fn layer_toggles_round_trip() {
+    let cases = [
+        (Action::ToggleLayer(Layer::Bg0), "toggle_bg0", egui::Key::Num1),
+        (Action::ToggleLayer(Layer::Obj), "toggle_obj", egui::Key::Num5),
+    ];
+    for (action, name, key) in cases {
+        assert_eq!(action.name(), name);
+        assert_eq!(Action::from_name(name), Some(action), "`{name}` reads back");
+        assert_eq!(Hotkeys::default().get(action), Some(Chord::ctrl(key)));
+        assert_eq!(action.kind(), ActionKind::Toggle);
+    }
+}
+
 /// Every action's name is unique, and reads back to its action (`from_name`): two rows can't
 /// share a name, and a name can't point at the wrong action.
 #[test]

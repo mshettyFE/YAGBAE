@@ -39,7 +39,7 @@ keeps internals from leaking out piecemeal.
 - Scheduler: `now`, the pending queue, and a timeline of handled events (today's
   `cfg(test)` `event_log`).
 
-**Graphics (later)**: tile, palette, background map and sprite viewers; layer toggles.
+**Graphics (later)**: tile, palette, background map and sprite viewers; layer toggles (**done**: `Gba::set_layer_hidden`, the four backgrounds and OBJ).
 
 ## What to control
 

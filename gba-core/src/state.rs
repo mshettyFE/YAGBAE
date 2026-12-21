@@ -17,6 +17,7 @@ pub use crate::cpu::psr::{Flags, Psr};
 pub use crate::cpu::registers::Mode;
 pub use crate::hardware::interrupts::Interrupt;
 pub use crate::hardware::keypad::{Button, Keys, KeysError};
+pub use crate::hardware::ppu::{Layer, Layers};
 pub use crate::hardware::ppu::PpuEvent;
 pub use crate::hardware::scheduler::Event;
 pub use crate::hardware::timers::{TimerEvent, TIMERS};
