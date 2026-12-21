@@ -6,7 +6,7 @@
 
 use std::collections::BTreeSet;
 
-use crate::audio::Consumer;
+use crate::audio::{Consumer, Source};
 
 use crate::cpu::{disassemble, CPU};
 use crate::state::{ApuState, BackupState, CpuState, DmaState, InterruptState, KeypadState, Keys, PpuState, SchedulerState, TimerState, WaitState, TIMERS};
@@ -319,6 +319,17 @@ impl Gba {
     /// The DAC's current bias (`SOUNDBIAS`), for the host conversion.
     pub fn audio_bias(&self) -> u16 {
         self.hardware.audio_bias()
+    }
+
+    /// Render only `source` into the host output — a *stem* — or the full mix (`None`).
+    pub fn solo(&mut self, source: Option<Source>) {
+        self.hardware.solo(source);
+    }
+
+    /// Samples the audio queue has dropped (full), or `None` without one: the transport's
+    /// overflow count, for a capture's health (`audio.rs`).
+    pub fn audio_dropped(&self) -> Option<usize> {
+        self.hardware.audio_dropped()
     }
 
     /// Stop collecting mixed samples (the host drops the consumer end).

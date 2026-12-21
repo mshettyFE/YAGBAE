@@ -8,7 +8,7 @@
 //! The driver (`Output::fill`) is shared with the headless `wav` dump; only the sink differs.
 
 use std::sync::Arc;
-use std::sync::atomic::{AtomicU16, AtomicU32, Ordering};
+use std::sync::atomic::{AtomicU16, AtomicU32, AtomicUsize, Ordering};
 
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
 use gba_core::audio::{Consumer, Output, Sample};
@@ -25,6 +25,9 @@ pub struct Audio {
     dac_rate: Arc<AtomicU32>,
     /// The current DAC bias (`SOUNDBIAS`), the level silence sits at, likewise.
     bias: Arc<AtomicU16>,
+    /// Frames the device asked for but the queue couldn't supply, since start: the crackle
+    /// signal, read by the overlay.
+    underruns: Arc<AtomicUsize>,
 }
 
 impl Audio {
@@ -39,14 +42,19 @@ impl Audio {
         let device_rate = config.sample_rate;
         let rate = Arc::new(AtomicU32::new(dac_rate));
         let bias = Arc::new(AtomicU16::new(bias));
+        let underruns = Arc::new(AtomicUsize::new(0));
         let output = Output::new(consumer, dac_rate, device_rate);
 
         // F32 and I16 cover the common outputs; anything else runs silent rather than guessing.
         let stream = match sample_format {
             cpal::SampleFormat::F32 => {
-                let (mut output, rate, bias, mut scratch) = (output, Arc::clone(&rate), Arc::clone(&bias), Vec::new());
+                let (mut output, rate, bias, underruns, mut scratch) = (output, Arc::clone(&rate), Arc::clone(&bias), Arc::clone(&underruns), Vec::new());
                 device.build_output_stream(config, move |data: &mut [f32], _| {
-                    let produced = resample(&mut output, &rate, &mut scratch, data.len() / channels);
+                    let frames = data.len() / channels;
+                    let produced = resample(&mut output, &rate, &mut scratch, frames);
+                    if produced < frames {
+                        underruns.fetch_add(frames - produced, Ordering::Relaxed);
+                    }
                     let bias = bias.load(Ordering::Relaxed);
                     for (frame, chunk) in data.chunks_mut(channels).enumerate().take(produced) {
                         let [left, right] = scratch[frame].to_f32(bias);
@@ -58,9 +66,13 @@ impl Audio {
                 }, |error| eprintln!("audio: {error}"), None)
             }
             cpal::SampleFormat::I16 => {
-                let (mut output, rate, bias, mut scratch) = (output, Arc::clone(&rate), Arc::clone(&bias), Vec::new());
+                let (mut output, rate, bias, underruns, mut scratch) = (output, Arc::clone(&rate), Arc::clone(&bias), Arc::clone(&underruns), Vec::new());
                 device.build_output_stream(config, move |data: &mut [i16], _| {
-                    let produced = resample(&mut output, &rate, &mut scratch, data.len() / channels);
+                    let frames = data.len() / channels;
+                    let produced = resample(&mut output, &rate, &mut scratch, frames);
+                    if produced < frames {
+                        underruns.fetch_add(frames - produced, Ordering::Relaxed);
+                    }
                     let bias = bias.load(Ordering::Relaxed);
                     for (frame, chunk) in data.chunks_mut(channels).enumerate().take(produced) {
                         let [left, right] = scratch[frame].to_i16(bias);
@@ -75,7 +87,7 @@ impl Audio {
         }
         .map_err(|error| format!("couldn't build the output stream: {error}"))?;
         stream.play().map_err(|error| format!("couldn't start the stream: {error}"))?;
-        Ok(Audio { _stream: stream, dac_rate: rate, bias })
+        Ok(Audio { _stream: stream, dac_rate: rate, bias, underruns })
     }
 
     /// The DAC rate changed (`SOUNDBIAS`); the callback picks it up on the next buffer.
@@ -86,6 +98,11 @@ impl Audio {
     /// The DAC bias changed (`SOUNDBIAS`); likewise.
     pub fn set_bias(&self, bias: u16) {
         self.bias.store(bias, Ordering::Relaxed);
+    }
+
+    /// Frames the device asked for but the queue couldn't supply, since start (crackle).
+    pub fn underruns(&self) -> usize {
+        self.underruns.load(Ordering::Relaxed)
     }
 }
 

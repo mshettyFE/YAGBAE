@@ -630,6 +630,28 @@ mod clocked {
         assert_eq!(sample.left, sample.right, "both sides");
     }
 
+    /// A stem (`set_solo`) renders only the chosen source into `last_sample`.
+    #[test]
+    fn a_solo_isolates_a_source() {
+        let mut hw = Hardware::new(Timing::Scheduling);
+        hw.poke(SOUNDCNT_X, ENABLE);
+        hw.poke(SOUND1CNT_H, 15u16 << 12 | 2 << 6);
+        hw.poke(SOUND1CNT_X, TRIGGER | 0x7FF);
+        hw.poke(SOUNDCNT_L, 0xFF77u16);
+        run_to(&mut hw, 512);
+        assert_ne!(hw.state.apu.last_sample.left, 0x200, "channel 1 is mixed in");
+
+        // Solo the empty FIFO: the mix is silence (the bias) again.
+        hw.state.apu.set_solo(Some(crate::audio::Source::Fifo(0)));
+        run_to(&mut hw, 1024);
+        assert_eq!(hw.state.apu.last_sample.left, 0x200, "soloing a silent source leaves silence");
+
+        // And back to the full mix.
+        hw.state.apu.set_solo(None);
+        run_to(&mut hw, 1536);
+        assert_ne!(hw.state.apu.last_sample.left, 0x200, "the mix is back");
+    }
+
     /// A timer overflow reaches the APU: the FIFO it clocks moves a byte.
     #[test]
     fn a_timer_overflow_clocks_the_fifo_through_hardware() {

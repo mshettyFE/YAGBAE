@@ -276,3 +276,52 @@ fn the_host_conversion_takes_the_bias() {
     assert_eq!(sample(0x3FF, 0x3FF).to_i16(0x000), [i16::MAX, i16::MAX]);
     assert_eq!(sample(0x3FF, 0x3FF).to_f32(0x000), [1.0, 1.0]);
 }
+
+/// The whole core path for a known tone: program square channel 1 at ~440 Hz, capture the mix
+/// through the queue and resampler, and check (Goertzel) the energy is at 440, not elsewhere.
+#[test]
+fn a_tone_lands_at_its_frequency() {
+    let mut gba = crate::Gba::new(0xEAFF_FFFEu32.to_le_bytes().to_vec()); // b . (idle)
+    let consumer = gba.enable_audio(65_536);
+    gba.poke16(0x0400_0084, 0x0080); // SOUNDCNT_X: master enable
+    gba.poke16(0x0400_0080, 0xFF77); // SOUNDCNT_L: master volume 7 both sides, all enabled
+    gba.poke16(0x0400_0062, 0xF080); // SOUND1CNT_H: volume 15, 50% duty, no envelope step
+    let frequency: u16 = 1750; // 131072 / (2048 - 1750) = 439.8 Hz
+    gba.poke16(0x0400_0064, 0x8000 | frequency); // SOUND1CNT_X: trigger | frequency
+    for _ in 0..4 {
+        gba.run_frame();
+    }
+
+    // Resample the queue to 48 kHz and take the left channel.
+    let mut output = Output::new(consumer, gba.audio_rate(), 48_000);
+    let bias = gba.audio_bias();
+    let mut left = Vec::new();
+    let mut scratch = vec![Sample::default(); 1024];
+    loop {
+        let n = output.fill(&mut scratch);
+        if n == 0 {
+            break;
+        }
+        left.extend(scratch[..n].iter().map(|&s| s.to_i16(bias)[0]));
+    }
+    assert!(left.len() > 2_000, "captured only {} samples", left.len());
+
+    let tone = goertzel(&left, 48_000.0, 439.8);
+    let elsewhere = goertzel(&left, 48_000.0, 1_000.0);
+    assert!(tone > elsewhere * 10.0, "440 Hz energy {tone} vs 1000 Hz {elsewhere}");
+}
+
+/// The energy of `samples` at `frequency` (Goertzel): one DFT bin, O(n), no FFT.
+fn goertzel(samples: &[i16], rate: f64, frequency: f64) -> f64 {
+    let n = samples.len() as f64;
+    let k = (frequency * n / rate).round();
+    let w = std::f64::consts::TAU * k / n;
+    let coeff = 2.0 * w.cos();
+    let (mut s1, mut s2) = (0.0, 0.0);
+    for &x in samples {
+        let s0 = x as f64 + coeff * s1 - s2;
+        s2 = s1;
+        s1 = s0;
+    }
+    s1 * s1 + s2 * s2 - coeff * s1 * s2
+}

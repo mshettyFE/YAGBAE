@@ -67,6 +67,16 @@ fn normalize(code: u16, bias: u16) -> f32 {
     ((code as f32 - bias as f32) / 0x200 as f32).clamp(-1.0, 1.0)
 }
 
+/// One source of the APU's mix, for a **stem**: a debug render of a single source instead of the
+/// full mix (`Apu::set_solo`), so the headless `wav` can isolate a channel.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Source {
+    /// PSG channel 1-4 (0-3).
+    Psg(usize),
+    /// Direct Sound FIFO A (0) or B (1).
+    Fifo(usize),
+}
+
 /// The state a `Producer` and `Consumer` share. `written` and `read` are monotonically
 /// increasing counts (never wrapped), so `written - read` is the length and `count & mask`
 /// indexes the slot; the difference also distinguishes full from empty without a spare slot.

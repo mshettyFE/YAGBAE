@@ -3,7 +3,7 @@
 //! See `design/headless.md`.
 #![allow(dead_code)]
 
-use gba_core::audio::{Output as AudioOutput, Sample};
+use gba_core::audio::{Output as AudioOutput, Sample, Source};
 use gba_core::state::{Keys, Size};
 use gba_core::watch::{WatchKind, Watchpoint};
 use gba_core::{Gba, Replay, crc32};
@@ -66,7 +66,7 @@ pub fn execute(session: &mut Session, command: Monitor) -> Result<Output, Refusa
         }
         Monitor::TimelineTail { count, rings } => Ok(looked(look::timeline_tail(&session.gba, count, &rings))),
         Monitor::Shot { name } => output::shot(session, &name).map(|path| looked(vec![path])),
-        Monitor::Wav { name, frames } => wav(session, &name, frames),
+        Monitor::Wav { name, frames, solo } => wav(session, &name, frames, solo),
         Monitor::Save { name } => output::save(session, &name).map(|path| looked(vec![path])),
         Monitor::StateSave { slot } => {
             session.slots.insert(slot, session.gba.machine());
@@ -91,18 +91,24 @@ pub fn execute(session: &mut Session, command: Monitor) -> Result<Output, Refusa
     }
 }
 
-/// `wav`: enable sound, run `frames` frames capturing the mixed audio, and write it as a WAV.
-fn wav(session: &mut Session, name: &str, frames: u32) -> Result<Output, Refusal> {
+/// `wav`: enable sound, run `frames` frames capturing the audio, and write it as a WAV. `solo`
+/// renders one source (a stem) instead of the full mix.
+fn wav(session: &mut Session, name: &str, frames: u32, solo: Option<Source>) -> Result<Output, Refusal> {
     let path = output::file_path(&session.dir, name, "wav")?;
     let consumer = session.gba.enable_audio(WAV_QUEUE);
+    session.gba.solo(solo);
     let mut audio = AudioOutput::new(consumer, session.gba.audio_rate(), WAV_RATE);
     let mut samples: Vec<i16> = Vec::new();
     let mut scratch = vec![Sample::default(); 1024];
     let reason = capture(session, frames, &mut audio, &mut samples, &mut scratch);
+    let dropped = session.gba.audio_dropped().unwrap_or(0);
+    session.gba.solo(None);
     session.gba.disable_audio();
     output::wav(&path, WAV_RATE, &samples)?;
     let mut out = running(session, reason);
     out.lines.push(path.display().to_string());
+    // The capture's transport health: how much the queue dropped (a full queue is crackle).
+    out.lines.push(format!("audio: {} frames, {dropped} dropped", samples.len() / 2));
     Ok(out)
 }
 
@@ -348,14 +354,26 @@ mod tests {
         // mov r0, #0x04000000; mov r1, #0x80; strh r1, [r0, #0x84]; b . (enable sound)
         let mut session = Session::new(Gba::new(rom(&[0xE3A0_0404, 0xE3A0_1080, 0xE1C0_18B4, 0xEAFF_FFFE])), dir.clone());
         let output = execute(&mut session, parse("wav clip 2").unwrap()).unwrap();
-        let path = output.lines.last().expect("the path is printed");
-        assert!(path.ends_with("clip.wav"), "{path}");
+        let path = output.lines.iter().find(|line| line.ends_with("clip.wav")).expect("the path is printed");
         let bytes = std::fs::read(path).unwrap();
         assert_eq!(&bytes[..4], b"RIFF");
         assert_eq!(&bytes[8..12], b"WAVE");
         let data_len = u32::from_le_bytes(bytes[40..44].try_into().unwrap());
         assert!(data_len > 0, "captured some samples");
+        let stats = output.lines.last().expect("the stats line is printed");
+        assert!(stats.starts_with("audio: ") && stats.ends_with("0 dropped"), "{stats}");
         assert_eq!(output.stop.expect("a running command stops").reason, StopReason::Done);
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn wav_solo_writes_a_stem() {
+        let dir = std::env::temp_dir().join(format!("gba-headless-wav-solo-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let mut session = Session::new(Gba::new(rom(&[0xE3A0_0404, 0xE3A0_1080, 0xE1C0_18B4, 0xEAFF_FFFE])), dir.clone());
+        let output = execute(&mut session, parse("wav clip 2 solo ch1").unwrap()).unwrap();
+        let path = output.lines.iter().find(|line| line.ends_with("clip.wav")).expect("the path is printed");
+        assert!(std::fs::metadata(path).is_ok(), "the stem was written");
         std::fs::remove_dir_all(&dir).ok();
     }
 

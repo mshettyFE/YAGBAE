@@ -3,6 +3,7 @@
 //! Running a command against the `Gba` is the next layer.
 #![allow(dead_code)]
 
+use gba_core::audio::Source;
 use gba_core::profile::AccessKind;
 use gba_core::state::{Button, Size};
 use gba_core::trace::{TimelineCapacity, TimelineRing};
@@ -46,10 +47,11 @@ pub enum Monitor {
     Shot {
         name: String,
     },
-    /// `wav`: run frames and capture the mixed audio to a file.
+    /// `wav`: run frames and capture the audio to a file, optionally a single source (a stem).
     Wav {
         name: String,
         frames: u32,
+        solo: Option<Source>,
     },
     /// `timeline on`: the ring sizes, seeded from `TimelineCapacity::default()` and overridden.
     TimelineOn {
@@ -606,25 +608,47 @@ mod wav {
     /// Frames run with no argument, and the cap (about one second, and one minute).
     pub const DEFAULT_FRAMES: u32 = 60;
     pub const MAX_FRAMES: u32 = 3600;
-    pub const SUMMARY: &str = "run frames and write the mixed audio to a WAV";
+    pub const SUMMARY: &str = "run frames and write the audio to a WAV";
     pub const HELP: &str = "\
-wav <name> [frames]
+wav <name> [frames] [solo <source>]
 
-Enable sound, run `frames` frames (default 60, at most 3600), and write the mixed audio to
+Enable sound, run `frames` frames (default 60, at most 3600), and write the audio to
 `<dir>/<name>.wav` as stereo 16-bit PCM at 48000 Hz, where `<dir>` is the `--dir` directory.
-The name is a bare file name: no `/`, no `..`. Ends with a stop line.";
+`solo` renders only one source (a *stem*): `ch1`-`ch4` for the PSG channels, `a` or `b` for the
+Direct Sound FIFOs; without it, the full mix. The name is a bare file name: no `/`, no `..`.
+Ends with a stop line.";
     pub const EXAMPLE: &str = "wav clip 120";
     pub fn parse(args: &mut Args) -> Result<Monitor, Refusal> {
         let name = args.next_word().ok_or_else(|| Refusal::new("wav needs a name"))?.to_string();
         let frames = match args.peek() {
             None => DEFAULT_FRAMES,
-            Some(_) => args.number_u32()?,
+            Some(word) if is_number(word) => args.number_u32()?,
+            Some(_) => DEFAULT_FRAMES, // the next word is `solo`
         };
         if frames > MAX_FRAMES {
             return Err(Refusal::new(format!("at most {MAX_FRAMES} frames")));
         }
-        Ok(Monitor::Wav { name, frames })
+        let solo = if args.peek() == Some("solo") {
+            args.next_word();
+            Some(parse_source(args.next_word().ok_or_else(|| Refusal::new("solo needs a source"))?)?)
+        } else {
+            None
+        };
+        Ok(Monitor::Wav { name, frames, solo })
     }
+}
+
+/// The source a `wav`'s `solo` names: `ch1`-`ch4`, `a` or `b`.
+fn parse_source(word: &str) -> Result<Source, Refusal> {
+    Ok(match word {
+        "ch1" => Source::Psg(0),
+        "ch2" => Source::Psg(1),
+        "ch3" => Source::Psg(2),
+        "ch4" => Source::Psg(3),
+        "a" => Source::Fifo(0),
+        "b" => Source::Fifo(1),
+        _ => return Err(Refusal::new(format!("unknown source `{word}` (ch1-ch4, a, b)"))),
+    })
 }
 
 mod timeline {
@@ -1017,6 +1041,23 @@ mod tests {
                 frames: 1,
             }
         );
+    }
+
+    #[test]
+    fn wav_solo_names_a_source() {
+        assert_eq!(
+            parse("wav clip 120 solo ch1").unwrap(),
+            Monitor::Wav { name: "clip".into(), frames: 120, solo: Some(Source::Psg(0)) }
+        );
+        assert_eq!(
+            parse("wav clip solo b").unwrap(),
+            Monitor::Wav { name: "clip".into(), frames: 60, solo: Some(Source::Fifo(1)) }
+        );
+        assert_eq!(
+            parse("wav clip").unwrap(),
+            Monitor::Wav { name: "clip".into(), frames: 60, solo: None }
+        );
+        assert!(parse("wav clip 120 solo ch9").is_err());
     }
 
     #[test]

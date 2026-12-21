@@ -27,6 +27,8 @@ const SCREEN: [f32; 2] = [SCREEN_WIDTH as f32, SCREEN_HEIGHT as f32];
 pub struct Controls {
     pub paused: bool,
     pub fast_forward_toggle: bool,
+    /// The FPS / audio-health overlay (F10).
+    pub overlay: bool,
 }
 
 /// What this update's actions ask for, besides their own side effects.
@@ -224,6 +226,7 @@ impl Emulator {
                 Action::ReplayRecord => self.toggle_replay(),
                 Action::TimelineToggle => self.toggle_timeline(),
                 Action::Dump => self.dump(),
+                Action::Overlay => self.controls.overlay = !self.controls.overlay,
                 Action::FastForward => {}
             }
         }
@@ -243,7 +246,10 @@ impl Emulator {
                 self.frames += (due + skipped) * speed;
                 due * speed
             }
-            Pacing::Vsync => speed,
+            Pacing::Vsync => {
+                self.frames += speed;
+                speed
+            }
         }
     }
 }
@@ -289,6 +295,21 @@ impl eframe::App for Emulator {
         let screen = Rect::from_center_size(area.center(), size);
         let whole = Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0));
         ui.painter().image(texture.id(), screen, whole, Color32::WHITE);
+
+        // The FPS / audio-health overlay (`F10`): the rate, and the transport's crackle signals.
+        if self.controls.overlay {
+            let fps = self.frames as f64 / self.started.elapsed().as_secs_f64().max(1e-9);
+            let underruns = self.audio.as_ref().map_or(0, Audio::underruns);
+            let dropped = self.gba.audio_dropped().unwrap_or(0);
+            let text = format!("{fps:.1} fps\nunderruns {underruns}\ndropped {dropped}");
+            ui.painter().text(
+                area.left_top() + vec2(8.0, 8.0),
+                egui::Align2::LEFT_TOP,
+                text,
+                egui::FontId::monospace(14.0),
+                Color32::LIGHT_GREEN,
+            );
+        }
     }
 
     /// On shutdown: keep the clock's time, so the RTC resumes where it left off (the save is

@@ -17,6 +17,7 @@ use super::dma::Dma;
 use super::io::ByteMask;
 use super::scheduler::Scheduler;
 use crate::field::Field;
+use crate::audio::Source;
 use crate::state::{ApuState, ChannelState, FifoState};
 
 mod envelope;
@@ -300,6 +301,10 @@ pub struct Apu {
     /// The last mixed sample: the start of the host-output path.
     #[serde(default)]
     last_sample: mixer::Sample,
+    /// A debug *stem* (`audio::Source`): render only this source into `last_sample`. A host-side
+    /// render, not the machine's, so it's skipped by save states.
+    #[serde(skip)]
+    solo: Option<Source>,
     /// The byte each FIFO is replaying: moved from its queue on a timer overflow, with the last
     /// one repeating when the queue empties (GBATEK's sound DMA procedure).
     #[serde(default)]
@@ -329,6 +334,7 @@ impl Default for Apu {
             sample_at: 0,
             psg_levels: [0; 4],
             last_sample: mixer::Sample::default(),
+            solo: None,
             fifo_samples: [0; 2],
         }
     }
@@ -378,6 +384,11 @@ impl Apu {
             left: output(MASTER_VOLUME[1], PSG_ENABLED[1], FIFO_LEFT),
             bias: self.audio_bias() as i32,
         }
+    }
+
+    /// Render only `source` into the host output — a *stem* — or the full mix (`None`).
+    pub(crate) fn set_solo(&mut self, source: Option<Source>) {
+        self.solo = source;
     }
 
     /// The sound chip's snapshot, for a debugger's `device apu` (see `state`): the control
@@ -557,6 +568,12 @@ impl Apu {
         // A stopped channel is silent, whatever its last level was.
         let psg = std::array::from_fn(|channel| if self.playing[channel] { self.psg_levels[channel] } else { 0 });
         let fifo = std::array::from_fn(|channel| level::fifo_level(self.fifo_samples[channel], self.fifo_gain(channel)));
+        // A stem: render only the selected source.
+        let (psg, fifo) = match self.solo {
+            None => (psg, fifo),
+            Some(Source::Psg(solo)) => (std::array::from_fn(|i| if i == solo { psg[i] } else { 0 }), [0; 2]),
+            Some(Source::Fifo(solo)) => ([0; 4], std::array::from_fn(|i| if i == solo { fifo[i] } else { 0 })),
+        };
         self.last_sample = self.mixer().mix(mixer::Sources { psg, fifo });
     }
 

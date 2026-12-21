@@ -19,7 +19,7 @@ mod unpredictable;
 mod waitstates;
 
 use crate::bus::{Access, Bus, Size, Timed, Width};
-use crate::audio::{Consumer, Producer};
+use crate::audio::{Consumer, Producer, Source};
 use crate::state::{ApuState, BackupState, DmaState, InterruptState, KeypadState, PpuState, SchedulerState, TimerState, WaitState};
 use crate::profile::{AccessKey, AccessKind, Profile, ProfileCounts};
 use crate::watch::{Watches, Watchpoint};
@@ -234,6 +234,17 @@ impl Hardware {
     /// The DAC's current bias (`SOUNDBIAS`), for the host conversion.
     pub fn audio_bias(&self) -> u16 {
         self.state.apu.audio_bias()
+    }
+
+    /// Render only `source` into the host output — a *stem* — or the full mix (`None`).
+    pub fn solo(&mut self, source: Option<Source>) {
+        self.state.apu.set_solo(source);
+    }
+
+    /// Samples the audio queue has dropped (full), or `None` without a queue: the transport's
+    /// overflow count, for a capture's health (`audio.rs`).
+    pub fn audio_dropped(&self) -> Option<usize> {
+        self.audio.as_ref().map(Producer::dropped)
     }
 
     /// Stop collecting samples: the queue's consumer end is dropped.
