@@ -108,6 +108,16 @@ fn all_the_paths_for_a_game() {
     assert_eq!(paths.rtc.as_deref(), Some(Path::new("/saves/emerald.clock")));
 }
 
+/// A `Build` makes a fresh console: the backup chip holds what was handed in (so a reset keeps
+/// the battery-backed save), and an untouched chip reads `FF`.
+#[test]
+fn a_build_seeds_the_backup() {
+    let build = Build { rom: vec![0; 0x100], bios: Vec::new(), skip_boot: true, backup_type: Some(BackupType::Sram), rtc: false };
+    let save = vec![0xAB; 32 * 1024];
+    assert_eq!(build.console(Some(&save), None).save(), Some(save.as_slice()), "the SRAM holds what was handed in");
+    assert_eq!(build.console(None, None).save(), Some([0xFF; 32 * 1024].as_slice()), "a fresh chip reads FF");
+}
+
 #[test]
 fn a_screenshot_is_a_png() {
     let mut gba = gba_core::Gba::new(vec![0u8; 0x100]);

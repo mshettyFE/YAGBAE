@@ -16,12 +16,12 @@ use std::process::ExitCode;
 
 use clap::Parser;
 use eframe::egui;
-use gba_core::{Cartridge, Gba, crc32};
+use gba_core::crc32;
 
 use app::{Emulator, Setup};
 use config::Config;
 use games::Games;
-use session::{Paths, game_code};
+use session::{Build, Paths, game_code};
 use store::{Files, Store};
 
 /// Play a Game Boy Advance game.
@@ -144,26 +144,27 @@ fn run(rom_path: &Path, config: Option<PathBuf>) -> Result<(), String> {
         }
     };
 
-    let mut cartridge = Cartridge::new(rom);
-    if let Some(backup_type) = game.backup_type {
-        cartridge = cartridge.with_backup_type(backup_type);
-    }
-    let paths = Paths::new(rom_path, config.saves.directory.as_deref(), game.rtc == Some(true));
-    if let Some(save) = store.load(&paths.save)? {
-        cartridge = cartridge.with_save(&save);
-    }
-    println!("game: {}, save: {:?} at {}", code.as_deref().unwrap_or("(no code)"), cartridge.backup_type(), paths.save.display());
-
+    let build = Build {
+        rom,
+        bios,
+        skip_boot: config.system.skip_boot,
+        backup_type: game.backup_type,
+        rtc: game.rtc == Some(true),
+    };
+    let paths = Paths::new(rom_path, config.saves.directory.as_deref(), build.rtc);
+    let save = store.load(&paths.save)?;
     // The RTC, if this game has one: frozen between sessions, so the clock resumes at what it
     // read last time; the user can edit `<rom>.clock` to set it.
-    if let Some(rtc_path) = &paths.rtc {
-        let rtc = rtc::load(&store, rtc_path)?.unwrap_or_default();
-        let (start, settings) = rtc.parts();
-        cartridge = cartridge.with_rtc(start, settings);
-        println!("RTC: {}", rtc_path.display());
-    }
-
-    let mut gba = if config.system.skip_boot { Gba::with_bios(cartridge, &bios) } else { Gba::boot(cartridge, &bios) };
+    let rtc = match &paths.rtc {
+        Some(rtc_path) => {
+            let rtc = rtc::load(&store, rtc_path)?.unwrap_or_default();
+            println!("RTC: {}", rtc_path.display());
+            Some(rtc.parts())
+        }
+        None => None,
+    };
+    let mut gba = build.console(save.as_deref(), rtc);
+    println!("game: {}, save: {:?} at {}", code.as_deref().unwrap_or("(no code)"), gba.backup_state().kind, paths.save.display());
     if config.debug.on {
         gba.enable_timeline(config.debug.capacity());
         println!("timeline: on");
@@ -190,6 +191,7 @@ fn run(rom_path: &Path, config: Option<PathBuf>) -> Result<(), String> {
         config_path,
         store: Box::new(store),
         paths,
+        build,
         rom_crc32,
         game_code: code,
     });

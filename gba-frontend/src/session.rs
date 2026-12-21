@@ -6,7 +6,7 @@ use std::time::Duration;
 
 use eframe::egui::{self, Color32, ColorImage};
 use gba_core::state::{Button, Keys};
-use gba_core::{DateTime, Frame, Header, InputLog, Replay, crc32, SCREEN_HEIGHT, SCREEN_WIDTH};
+use gba_core::{BackupType, Cartridge, DateTime, Frame, Gba, Header, InputLog, Replay, RtcSettings, crc32, SCREEN_HEIGHT, SCREEN_WIDTH};
 
 use crate::games::GAME_CODE_LENGTH;
 
@@ -177,6 +177,37 @@ impl Paths {
             timeline: timeline_path(rom, directory),
             rtc: rtc.then(|| crate::rtc::path(rom, directory)),
         }
+    }
+}
+
+/// What it takes to build a console: the ROM and BIOS bytes and the choices fixed for a session.
+/// A reset rebuilds from this, so it has to outlive the `Gba` it first built.
+pub struct Build {
+    pub rom: Vec<u8>,
+    pub bios: Vec<u8>,
+    /// Start at the game, as the BIOS leaves things; false runs the BIOS boot.
+    pub skip_boot: bool,
+    /// Overrides backup detection when the host knows better (`games.toml`).
+    pub backup_type: Option<BackupType>,
+    /// Whether this game has an RTC (the per-game override).
+    pub rtc: bool,
+}
+
+impl Build {
+    /// A fresh console: the ROM, its backup chip seeded with `save` (a loaded file at start-up,
+    /// or the current chip's contents on a reset), and its clock at `rtc` if it has one.
+    pub fn console(&self, save: Option<&[u8]>, rtc: Option<(DateTime, RtcSettings)>) -> Gba {
+        let mut cartridge = Cartridge::new(self.rom.clone());
+        if let Some(backup_type) = self.backup_type {
+            cartridge = cartridge.with_backup_type(backup_type);
+        }
+        if let Some(save) = save {
+            cartridge = cartridge.with_save(save);
+        }
+        if let Some((start, settings)) = rtc {
+            cartridge = cartridge.with_rtc(start, settings);
+        }
+        if self.skip_boot { Gba::with_bios(cartridge, &self.bios) } else { Gba::boot(cartridge, &self.bios) }
     }
 }
 

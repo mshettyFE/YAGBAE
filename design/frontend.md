@@ -111,7 +111,8 @@ absolute ones; no `~`), and there are no comments to keep.
 - `keys.rs`: the key binding types (`ButtonKeys`, `Hotkeys`).
 - `games.rs`: the per-game overrides and their file.
 - `session.rs`: the logic as plain, tested functions: colours, keys, pacing, when to write a
-  save, game codes, and every per-game file path (`Paths`, derived from the ROM's path).
+  save, game codes, every per-game file path (`Paths`), and `Build` (the ROM/BIOS and fixed
+  choices a console is built from, used again by reset).
 - `store.rs`: where stored data is read and written (the configuration, `games.toml`, save
   files): the `Store` trait (`load` a key's bytes, or `None`; `save` them whole or not at
   all), and `Files`, the native store (the atomic write; missing directories created). The ROM
@@ -119,10 +120,12 @@ absolute ones; no `~`), and there are no comments to keep.
 - `app.rs`: the thin eframe layer: per update, keys in, frames run, the picture updated, the
   save written when due; drawing. `Emulator::new(Setup)` derives the live bindings, pacing,
   volume and timeline rings from the configuration, so a caller (or the tests) can't drift from
-  it. The menu bar is a free function (`menubar`) over the action state, so a click is just an
-  `Action`; the action handling (`apply`) is shared with the hotkeys, unit tested, and leaves a
-  `Notice` (the transient confirmation). `remap_window` lists the bindings and arms capture, and
-  `capture_key` reads the frame's key event to rebind (or to cancel on Escape).
+  it. `reset` rebuilds the console from `Build`, seeding the backup chip with its current
+  contents and the clock with its current time, and re-attaching tracing and sound. The menu bar
+  is a free function (`menubar`) over the action state, so a click is just an `Action`; the
+  action handling (`apply`) is shared with the hotkeys, unit tested, and leaves a `Notice` (the
+  transient confirmation). `remap_window` lists the bindings and arms capture, and `capture_key`
+  reads the frame's key event to rebind (or to cancel on Escape).
 
 ## Order of work
 
@@ -159,7 +162,7 @@ absolute ones; no `~`), and there are no comments to keep.
    | Fast-forward toggle | Shift+Tab | press | its own speed (mGBA keeps two) |
    | Pause / resume | P | press | stop running frames |
    | Frame advance | N | press, repeats held | one frame while paused |
-   | Reset | Ctrl+R | press | rebuild the `Gba` from the same cartridge and save |
+   | Reset | Ctrl+R | press | **done**: `Build` holds the ROM and BIOS, and `reset` rebuilds the console with the chip's current save and the clock's current time |
    | Slow motion | Shift+S | toggle | a speed below 1x |
    | Save state n / load state n | Shift+F1-F9 / F1-F9 | press | **done**: `save_state` / `load_state` to `<rom>.ss<n>` via the `Store` (`savestate.md`) |
    | Rewind | ` | hold | a ring of `machine()` snapshots (ROM-free) every few frames, sized by a setting |
@@ -186,10 +189,10 @@ absolute ones; no `~`), and there are no comments to keep.
      While such a chord is held, that button's input is suppressed, so `Shift+S` (slow motion)
      doesn't also press the `S` button. No two actions share a chord. Rebinding refuses a taken
      binding, naming it (`KeyTaken`).
-   - **Order**: **done**, fast-forward (both), pause, frame advance, fullscreen, screenshot, replay, the
-     timeline toggle and dump, the overlay, mute/volume, save/load state slots, quit, the menu bar
-     and the key remapper; next, reset and scale; then rewind; then layer toggles; then open ROM
-     with its bigger feature.
+   - **Order**: **done**, fast-forward (both), pause, frame advance, reset, fullscreen, screenshot, replay,
+     the timeline toggle and dump, the overlay, mute/volume, save/load state slots, quit, the menu
+     bar and the key remapper; next, scale; then rewind; then layer toggles; then open ROM with
+     its bigger feature.
 4. **LCD colour correction.**
 5. **Sound** — **done** except pacing: the core queues DAC samples (`audio::Queue`), the
    frontend resamples and plays them (`cpal`, `gba-frontend/src/audio.rs`), with mute/volume

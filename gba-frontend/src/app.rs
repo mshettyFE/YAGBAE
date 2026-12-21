@@ -10,11 +10,11 @@ use eframe::egui::{self, Color32, Rect, TextureHandle, TextureOptions, pos2, vec
 use gba_core::state::{Button, Keys};
 use gba_core::{Gba, SCREEN_HEIGHT, SCREEN_WIDTH};
 
-use crate::audio::Audio;
+use crate::audio::{Audio, QUEUE};
 use crate::config::{Config, Pacing};
 use crate::keys::{Action, ActionKind, Chord, Hotkeys};
 use crate::rtc;
-use crate::session::{Paths, Recording, SaveTimer, frames_due, image, keys_held, png, state_slot_path};
+use crate::session::{Build, Paths, Recording, SaveTimer, frames_due, image, keys_held, png, state_slot_path};
 use crate::store::Store;
 
 /// The window's size when the config asks for "the largest that fits" (scale 0).
@@ -84,6 +84,8 @@ pub struct Setup {
     pub config_path: PathBuf,
     pub store: Box<dyn Store>,
     pub paths: Paths,
+    /// What it takes to rebuild the console on reset.
+    pub build: Build,
     /// The ROM's CRC-32, for a replay's header.
     pub rom_crc32: u32,
     pub game_code: Option<String>,
@@ -103,6 +105,8 @@ pub struct Emulator {
     pub fullscreen: bool,
     /// Every file this game reads and writes (save, states, replay, screenshot, timeline, clock).
     pub paths: Paths,
+    /// What it takes to rebuild the console (`reset`).
+    pub build: Build,
     /// Where the save is written (files, natively).
     pub store: Box<dyn Store>,
     /// The playing audio stream, if one started (`None` without an output device).
@@ -140,7 +144,7 @@ impl Emulator {
     /// Start a session: derive the live bindings, pacing, volume and timeline rings from the
     /// configuration, and default the rest.
     pub fn new(setup: Setup) -> Emulator {
-        let Setup { gba, audio, config, config_path, store, paths, rom_crc32, game_code } = setup;
+        let Setup { gba, audio, config, config_path, store, paths, build, rom_crc32, game_code } = setup;
         let bindings = config.input.buttons.bindings();
         let hotkeys = config.input.hotkeys.clone();
         let allow_opposite = config.input.allow_opposite_directions;
@@ -158,6 +162,7 @@ impl Emulator {
             scale,
             fullscreen,
             paths,
+            build,
             store,
             audio,
             volume,
@@ -290,6 +295,39 @@ impl Emulator {
         if let Err(error) = rtc::save(&*self.store, path, rtc) {
             eprintln!("{error}");
         }
+    }
+
+    /// Reset the console: a fresh `Gba` from the same ROM and BIOS, its backup chip seeded with
+    /// what it holds now and its clock left at the time it reads (a reset neither wipes the
+    /// battery-backed save nor stops the clock). Tracing and sound are re-attached; an input
+    /// recording is dropped, since its run is over.
+    fn reset(&mut self) {
+        let save = self.gba.save().map(<[u8]>::to_vec);
+        let rtc = match (self.gba.rtc_settings(), self.gba.rtc_now()) {
+            (Some(settings), Some(now)) => Some((now, settings)),
+            _ => None,
+        };
+        let (timeline, sound) = (self.gba.timeline_enabled(), self.audio.is_some());
+        self.gba = self.build.console(save.as_deref(), rtc);
+        if timeline {
+            self.gba.enable_timeline(self.timeline_capacity);
+        }
+        if sound {
+            self.audio = None; // stop the old stream: it fed the console just replaced
+            let consumer = self.gba.enable_audio(QUEUE);
+            match Audio::start(consumer, self.gba.audio_rate(), self.gba.audio_bias(), self.volume) {
+                Ok(audio) => {
+                    self.audio = Some(audio);
+                    self.apply_volume();
+                }
+                Err(error) => {
+                    eprintln!("audio: {error}; running without sound");
+                    self.gba.disable_audio();
+                    self.audio = None;
+                }
+            }
+        }
+        self.recording = None;
     }
 
     /// The scale to draw at in physical pixels, for `available` points at `pixels_per_point`.
@@ -445,6 +483,10 @@ impl Emulator {
                 self.notify(if self.controls.fast_forward_toggle { "Fast-forward on" } else { "Fast-forward off" });
             }
             Action::FrameAdvance => demands.advance = true,
+            Action::Reset => {
+                self.reset();
+                self.notify("Reset");
+            }
             Action::Fullscreen => {
                 self.toggle_fullscreen(ctx);
                 self.notify(if self.fullscreen { "Fullscreen on" } else { "Fullscreen off" });
@@ -795,6 +837,7 @@ fn menubar(ui: &mut egui::Ui, state: MenuState, hotkeys: &Hotkeys) -> MenuClicks
             ui.menu_button("Emulator", |ui| {
                 item(ui, &mut clicked, Action::Pause, state.paused, hotkeys);
                 item(ui, &mut clicked, Action::FrameAdvance, false, hotkeys);
+                item(ui, &mut clicked, Action::Reset, false, hotkeys);
                 item(ui, &mut clicked, Action::FastForwardToggle, state.fast_forward, hotkeys);
                 item(ui, &mut clicked, Action::Fullscreen, state.fullscreen, hotkeys);
             });
@@ -855,13 +898,22 @@ mod tests {
     const B_SELF: u32 = 0xEAFF_FFFE; // b .
 
     fn emulator(dir: &std::path::Path) -> Emulator {
+        let build = Build {
+            rom: B_SELF.to_le_bytes().to_vec(),
+            bios: Vec::new(),
+            skip_boot: true,
+            backup_type: None,
+            rtc: false,
+        };
+        let gba = Gba::new(B_SELF.to_le_bytes().to_vec());
         Emulator::new(Setup {
-            gba: Gba::new(B_SELF.to_le_bytes().to_vec()),
+            gba,
             audio: None,
             config: Config::default(),
             config_path: dir.join("config.toml"),
             store: Box::new(Files),
             paths: Paths::new(&dir.join("game.gba"), None, false),
+            build,
             rom_crc32: 0x1234_5678,
             game_code: Some("TEST".into()),
         })
@@ -1022,6 +1074,25 @@ mod tests {
         assert!(emulator.notice.is_some(), "still up the moment it appeared");
         emulator.expire_notice(at + NOTICE_DURATION);
         assert!(emulator.notice.is_none(), "gone after its time");
+    }
+
+    /// Reset builds a fresh console from the same ROM, carrying over the session's tracing (and
+    /// dropping an input recording, whose run is over).
+    #[test]
+    fn reset_starts_a_fresh_console() {
+        let dir = std::env::temp_dir().join(format!("gba-frontend-reset-{}", std::process::id()));
+        let mut emulator = emulator(&dir);
+        let fresh = emulator.gba.cycles();
+        emulator.gba.run(1000);
+        assert!(emulator.gba.cycles() > fresh, "the console has run");
+        emulator.gba.enable_timeline(emulator.timeline_capacity);
+        let _ = emulator.toggle_replay();
+        assert!(emulator.recording.is_some());
+
+        emulator.reset();
+        assert_eq!(emulator.gba.cycles(), fresh, "a fresh console's time is back");
+        assert!(emulator.gba.timeline_enabled(), "tracing is re-attached");
+        assert!(emulator.recording.is_none(), "the recording is dropped");
     }
 
     /// A button's key, from the live bindings.
