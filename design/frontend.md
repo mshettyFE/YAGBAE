@@ -73,6 +73,19 @@ absolute ones; no `~`), and there are no comments to keep.
   states) lives beside the ROM, not in the configuration.
 - **Sound**, `[audio]`: `volume` (0–100%), the output level. Muting is a run-time action, not a
   setting.
+- **Picture and run speed**, `[video]`: `scale` (integer; 0 = the largest that fits, what
+  `scale_up` / `scale_down` step from), `fullscreen`, `pacing` (`timer` or `vsync`),
+  `fast_forward` and `fast_forward_toggle` (frames per paced frame while fast-forward is held
+  or toggled: mGBA's two speeds) and `slow_motion` (one frame every this many paced frames; 2
+  is half speed). Scaling and fullscreen are written back when the action changes them.
+- **Rewind**, `[rewind]`: `enabled` (**off by default** — a snapshot is a full machine, cloned
+  every `interval` frames, so the memory and the clone are paid whether or not rewind is used),
+  `interval` (frames between `Gba::machine` snapshots) and `size` (how many the ring keeps).
+  With it on, the two trade rewind length for memory: the defaults keep about two seconds at
+  30 MB. The `rewind_toggle` action flips `enabled` at run time, and the first rewind request
+  (`\`` or the menu) turns it on too — **lazy enable**, so the hold just works without finding the
+  toggle. Either way the ring starts fresh, and the change isn't written back, so the file keeps
+  the boot default.
 - **Input**, `[input]`: `allow_opposite_directions`; `[input.buttons]`, the host key for each
   GBA button (egui's `Key` variant names); `[input.hotkeys]`, the emulator's own commands, one
   **chord** (`"Ctrl+R"`, a `Chord`) per action, each optional. The binding types are in
@@ -114,7 +127,8 @@ absolute ones; no `~`), and there are no comments to keep.
 - `keys.rs`: the key binding types (`ButtonKeys`, `Hotkeys`).
 - `games.rs`: the per-game overrides and their file.
 - `session.rs`: the logic as plain, tested functions: colours, keys, pacing, when to write a
-  save, game codes, every per-game file path (`Paths`), and `Build` (the ROM/BIOS and fixed
+  save, game codes, every per-game file path (`Paths`), scaling steps (`scale_up` /
+  `scale_down`), the rewind ring (`Rewind`), and `Build` (the ROM/BIOS and fixed
   choices a console is built from, used again by reset).
 - `store.rs`: where stored data is read and written (the configuration, `games.toml`, save
   files): the `Store` trait (`load` a key's bytes, or `None`; `save` them whole or not at
@@ -122,13 +136,15 @@ absolute ones; no `~`), and there are no comments to keep.
   and the BIOS aren't stored data, so `main.rs` reads them directly.
 - `app.rs`: the thin eframe layer: per update, keys in, frames run, the picture updated, the
   save written when due; drawing. `logic` runs one update as **named phases whose order is
-  explicit** (`read_intent` → `apply_actions` → `set_keys` / `sync_remap_pause` → `run_frames` →
-  `present` → `tick`), passing the input between them as values (`Intent`, the advance flag)
-  rather than state on the emulator, so a phase can't be silently skipped or reordered.
-  `Emulator::new(Setup)` derives the live bindings, pacing,
+  explicit** (`read_intent` → `apply_actions` → `set_keys` / `sync_remap_pause` →
+  `run_frames` / `step_back` → `present` → `tick`), passing the input between them as values
+  (`Intent`, `Requests`) rather than state on the emulator, so a phase's data dependencies are
+  the compiler's to enforce. `Emulator::new(Setup)` derives the live bindings, pacing,
   volume and timeline rings from the configuration, so a caller (or the tests) can't drift from
   it. `reset` rebuilds the console from `Build`, seeding the backup chip with its current
-  contents and the clock with its current time, and re-attaching tracing and sound. The menu bar
+  contents and the clock with its current time, and re-attaching tracing and sound; `open_rom`
+  rebuilds the whole session (`Build`, `Paths`, save, clock) around another ROM, reached for now
+  from a file dropped on the window (a picker action waits on a dialog crate). The menu bar
   is a free function (`menubar`) taking the emulator's `checked` query (one place that reads
   every toggle's state, wherever it lives), so a click is just an `Action`; the action handling
   (`apply`) is shared with the hotkeys, unit tested, and leaves a `Notice` (the transient
@@ -154,38 +170,43 @@ absolute ones; no `~`), and there are no comments to keep.
    chord per action; touch layouts and menus name the same actions. **Built so far**: the
    `Action` enum (fixed commands, plus `SaveState(n)` / `LoadState(n)` for the nine slots),
    `Chord`, `[input.hotkeys]`, `Input::check` / `rebind_action`, and: fast-forward (hold and
-   toggle), pause, frame advance, fullscreen, screenshot, replay, the timeline toggle and dump,
-   the overlay, mute/volume, save/load state slots and quit. A **top menu bar** (File / Emulator /
+   toggle), slow motion, pause, frame advance, reset, rewind, fullscreen and scaling,
+   screenshot, replay, the timeline toggle and dump, the overlay, mute/volume, save/load state
+   slots and quit. A **top menu bar** (File / Emulator /
    Input / Audio / Debug) runs the same actions, so the commands are reachable without a
    keyboard; a clicked item is queued and applied in `logic` next frame, so a menu frame-advance
-   runs a frame. Toggle items carry a `✓` and show the action's chord. The **Input** menu opens
+   runs a frame. (A **hold** action — fast-forward, rewind — has no menu item: a click can't be
+   held.) Toggle items carry a `✓` and show the action's chord. The **Input** menu opens
    the remap window (above). Every action that does something leaves a brief **notice** (a
    transient confirmation at the bottom-left, ~2 s, newest replaces oldest): the state a toggle
    ended in, a file written, or a refusal in red. It shows whether or not the `F10` overlay is
-   on, so a hotkey-only action (save/load state, screenshot) still has a cue. The rest are the
-   plan. The suggested defaults (letters preferred where the browser owns the usual key):
+   on, so a hotkey-only action (save/load state, screenshot) still has a cue. Every row below is
+   built but Open ROM: switching ROMs at run time works (`open_rom`) and a file **dropped** on
+   the window opens it, but there is no picker action until a dialog crate is available. The
+   suggested defaults (letters preferred where the browser owns the usual key):
 
    | Action | Default key | Kind | Needs |
    |---|---|---|---|
-   | Fast-forward | Tab | hold | a speed setting (a multiple, or as fast as possible) |
-   | Fast-forward toggle | Shift+Tab | press | its own speed (mGBA keeps two) |
-   | Pause / resume | P | press | stop running frames |
-   | Frame advance | N | press, repeats held | one frame while paused |
+   | Fast-forward | Tab | hold | **done**: `video.fast_forward` (a multiple) |
+   | Fast-forward toggle | Shift+Tab | toggle | **done**: its own `video.fast_forward_toggle` (mGBA keeps two) |
+   | Pause / resume | P | toggle | **done**: stop running frames |
+   | Frame advance | N | press, repeats held | **done**: one frame while paused |
    | Reset | Ctrl+R | press | **done**: `Build` holds the ROM and BIOS, and `reset` rebuilds the console with the chip's current save and the clock's current time |
-   | Slow motion | Shift+S | toggle | a speed below 1x |
+   | Slow motion | Shift+S | toggle | **done**: `video.slow_motion` (a divisor below 1x), with the remainder carried between updates |
    | Save state n / load state n | Shift+F1-F9 / F1-F9 | press | **done**: `save_state` / `load_state` to `<rom>.ss<n>` via the `Store` (`savestate.md`) |
-   | Rewind | ` | hold | a ring of `machine()` snapshots (ROM-free) every few frames, sized by a setting |
-   | Screenshot | F12 | press | a PNG encoder (shared with the debugger's `dump screen`) |
+   | Rewind | ` | hold | **done** (opt-in): a ring of `machine()` snapshots (ROM-free) every `rewind.interval` frames, `rewind.size` of them, once `rewind.enabled` or the first request |
+   | Rewind on/off | Shift+W | toggle | **done**: flips `rewind.enabled` at run time, starting a fresh ring |
+   | Screenshot | F12 | press | **done**: a PNG encoder (shared with the debugger's `dump screen`) |
    | Fullscreen | F11 | toggle | **done**: `video.fullscreen`, written back, and eframe's viewport command |
-   | Scale up / down | Ctrl+= / Ctrl+- | press | `video.scale`, written back |
-   | FPS / speed overlay | F10 | toggle | an egui overlay |
+   | Scale up / down | Ctrl+= / Ctrl+- | press | **done**: `video.scale`, written back, stepping from the window's fit |
+   | FPS / speed overlay | F10 | toggle | **done**: an egui overlay (rate, volume, underruns, dropped samples, rewind depth) |
    | Layer toggles (BG0-3, OBJ) | Ctrl+1-5 | toggle | **done**: `Gba::set_layer_hidden` (a PPU view switch), under Debug ▸ Layers |
-   | Open ROM | Ctrl+O | press | a file picker; switching ROMs at run time |
+   | Open ROM | Ctrl+O | press | **pending**: a file picker (`rfd`, not reachable from this sandbox); a dropped file already opens a ROM |
    | Quit | Ctrl+Q | press | **done**: closes the window (`ViewportCommand::Close`) |
-   | Replay record on/off | Shift+R | toggle | capture the state + log; write `<rom>.replay` + `<rom>.state` (`debugger.md`); F7 is a state slot |
-   | Timeline toggle | Shift+T | toggle | tracing on/off (`debugger.md`) |
-   | Dump | Shift+D | press | write `<rom>.timeline` and, if recording, the replay pair |
-   | Mute / volume | M, Ctrl+Up/Down | press | sound (step 5) |
+   | Replay record on/off | Shift+R | toggle | **done**: capture the state + log; write `<rom>.replay` + `<rom>.state` (`debugger.md`); F7 is a state slot |
+   | Timeline toggle | Shift+T | toggle | **done**: tracing on/off (`debugger.md`) |
+   | Dump | Shift+D | press | **done**: write `<rom>.timeline` and, if recording, the replay pair |
+   | Mute / volume | M, Ctrl+Up/Down | press | **done**: sound (`audio.volume`), a run-time mute |
 
    - **Chords**: a binding is a key plus modifiers (`"Ctrl+R"` in the file), a `Chord`, not a
      bare `egui::Key`; conflicts compare whole chords, so Tab and Shift+Tab don't clash. Matching
@@ -198,10 +219,11 @@ absolute ones; no `~`), and there are no comments to keep.
      While such a chord is held, that button's input is suppressed, so `Shift+S` (slow motion)
      doesn't also press the `S` button. No two actions share a chord. Rebinding refuses a taken
      binding, naming it (`KeyTaken`).
-   - **Order**: **done**, fast-forward (both), pause, frame advance, reset, fullscreen, screenshot, replay,
-     the timeline toggle and dump, the overlay, mute/volume, save/load state slots, quit, the menu
-     bar, the key remapper and the layer toggles; next, scale; then rewind; then open ROM with
-     its bigger feature.
+   - **Order**: **done**: fast-forward (both), pause, frame advance, reset, slow motion,
+     fullscreen, scale, rewind, screenshot, replay, the timeline toggle and dump, the overlay,
+     mute/volume, save/load state slots, quit, the menu bar, the key remapper and the layer
+     toggles, and the ROM switching behind a dropped file. Still to come: the **Open ROM action**
+     with a file picker (`rfd`), which completes step 3.
 4. **LCD colour correction.**
 5. **Sound** — **done** except pacing: the core queues DAC samples (`audio::Queue`), the
    frontend resamples and plays them (`cpal`, `gba-frontend/src/audio.rs`), with mute/volume
@@ -258,6 +280,9 @@ absolute ones; no `~`), and there are no comments to keep.
 
 ## Open
 
+- A **file picker** for Open ROM (`rfd`): crates.io wasn't reachable when this was written, so
+  only a dropped file opens a ROM for now. `open_rom` already does the work; the action just
+  needs a path from a dialog (and, on the web, a browser file input).
 - Whether `missing_hardware()` should be reported at exit, as a hint about what a game used
   that isn't emulated.
 - Config locations on macOS and Windows (only Linux's for now).

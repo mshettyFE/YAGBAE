@@ -51,8 +51,9 @@ keeps internals from leaking out piecemeal.
 
 ## Comparison and replay
 
-- Save states and "rewind a few frames" — **ready**: `Gba::machine` / `restore` (ROM-free) and
-  `save_state` / `load_state` (`savestate.md`).
+- Save states and "rewind a few frames" — **done**: `Gba::machine` / `restore` (ROM-free) and
+  `save_state` / `load_state` (`savestate.md`), the frontend's state slots and its `Rewind` ring
+  (`frontend.md`, step 3).
 - Deterministic replay from an input log (maybe).
 - **Trace diffing** against a reference emulator (maybe)
 
