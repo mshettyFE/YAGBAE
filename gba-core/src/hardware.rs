@@ -687,6 +687,14 @@ impl Hardware {
     /// `transfer`'s read and write, as `T`. Both take the transfer's access type.
     fn dma_move<T: Width>(&mut self, transfer: &Transfer) {
         let value: T = self.read(transfer.source, transfer.access).value;
+        // What a unit moved is what the bus carries until something drives it again: a later
+        // unit reading open bus sees it (`bus.md`). A protected BIOS read doesn't drive (the
+        // ROM isn't enabled), and an unmapped one has nothing to drive it.
+        if let Some(m) = decode(transfer.source)
+            && !(m.target == Target::Bios && !self.state.latches.in_bios())
+        {
+            self.state.latches = self.state.latches.after_read(m, transfer.source, value, || self.load::<u32>(m, transfer.source));
+        }
         if writes_dma_registers(transfer.destination) {
             unpredictable::dma_writes_dma_registers(transfer.channel, transfer.destination);
         }

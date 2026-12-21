@@ -26,29 +26,65 @@ prefetch buffer. The profiler and watchpoints also tell the two apart.
 
 ## Open bus
 
-Reading unmapped memory returns what the bus last carried, which in practice is the most
-recently fetched opcode (GBATEK "Unpredictable Things", reading unused memory). It's a
-32-bit latch, updated by every fetch from mapped memory. It lives with the BIOS latch (below) in
-`hardware/bus_latch.rs` (`BusLatches`): `Hardware` decides when an access is a fetch or a
-protected read, `BusLatches` holds the rules for what's latched:
+The bus is 32 data lines shared by every device. A read drives the lines the addressed device
+has; lines it doesn't drive keep their last level (bus capacitance with weak keepers) long
+enough for the next access to sample. "Open bus" is therefore not a value but **one held level
+per line**: a read of an address no device drives returns the held lines, through the lanes the
+address selects (a byte at `addr & 3`, a halfword at `addr & 2`); `peek` reads it the same way.
 
-- **ARM fetch**: the word.
-- **THUMB fetch**, by the bus the halfword came over:
-    - 16-bit (EWRAM, palette, VRAM, cartridge): the halfword on both halves.
-    - 32-bit BIOS and OAM: the whole aligned word around the halfword.
-    - IWRAM (32-bit): only the addressed half; the other keeps its old value.
+So the latch is 32 bits, and an access updates it by the lines it drives:
+`lines = merge_bits(lines, driven, mask)`. What an access drives is a property of its size and
+the device:
 
-An unmapped read takes the byte lanes its address selects (a byte at `addr & 3`, a halfword
-at `addr & 2`); `peek` reads it the same way. Data reads and writes don't update it, nor does a
-fetch from unmapped memory. Since the CPU fetches at the start of each instruction, a load
-from open bus sees `[$+8]` (ARM) or `[$+4]` (THUMB), as GBATEK describes. Zero at power-on.
+- **Word access** (any device): all 32 lines. A 16-bit device takes two cycles and an 8-bit one
+  four, but the controller ends with the whole word on the lines.
+- **Halfword access**:
+    - IWRAM (32-bit, byte-addressable): only the addressed 16 lines; the other half holds its
+      old level.
+    - BIOS and OAM (32-bit, word-granular): the whole aligned word, even though a halfword was
+      asked for.
+    - 16-bit devices (EWRAM, palette, VRAM, cartridge): the halfword on **both** halves: the
+      16-bit data can't lane-select, and the bridge fans it out.
+- **Byte access**: the addressed byte lane. For a 16-bit device the bridge may drive the whole
+  halfword (as a byte write does); *verify*.
+
+The rules live in `hardware/bus_latch.rs` (`BusLatches`), with the BIOS latch: `Hardware`
+decides whether an access drives and what, `BusLatches` holds the lines.
+
+### Why a load from open bus sees `[$+8]` / `[$+4]`
+
+It is not a rule of the latch; the CPU fetches ahead. `step` fetches the opcode at `pc()` (this
+instruction + 8 ARM, + 4 THUMB) *before* executing, so by the time a load's data access runs the
+lines already carry that fetch. That is GBATEK's "reading unused memory returns the last
+opcode," and it falls out of the pipeline. A data access with no fetch after it — the second
+and later registers of an `LDM`, or anything while the CPU is halted for DMA — carries that data
+instead. We model fetches and DMA; CPU data accesses aren't modelled (*verify*).
+
+Writes drive the lines with the stored value as a read does, then a following fetch overwrites
+them; whether a fetch-free window exposes one is unconfirmed, so writes aren't modelled.
+
+Zero at power-on.
+
+### IO is a decoder, not a float
+
+The IO block answers per **32-bit word**, not per line:
+
+- a word holding at least one readable register: the block drives the readable half and drives
+  the unreadable half to **0** (the register file's default output);
+- a word holding no readable register: the block doesn't answer, and the read is ordinary open
+  bus.
+
+So a wholly write-only word (`DMA0SAD`) floats, while `DMA0CNT_LO` (with readable `CNT_H` beside
+it) reads 0. `0x04C` (`MOSAIC`, write-only, beside unused `0x04E`) is the one ambiguous word —
+whether a *defined* register makes the decoder answer with 0s, or only a *readable* one makes it
+answer, decides it and the other all-write-only words; GBATEK's prose and its word rule disagree
+(*verify*). `0x0400_0400` and up is unmapped, so already open bus.
 
 Not yet:
 
-- **Unused and write-only IO registers** inside `0x000`–`0x3FF` read as open bus too
-  when the whole word is unused or write-only (GBATEK); they're plain `io_fallback` storage
-  for now. `0x0400_0400` and up is unmapped, so already open bus.
-- **DMA** updates the latch with the values it moves (`dma.md`).
+- The IO decoder rule: unused halfwords are still `io_fallback` storage echoing writes, and
+  write-only registers in implemented devices read 0.
+- CPU data accesses driving the lines.
 
 ## BIOS read protection
 

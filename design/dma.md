@@ -216,8 +216,6 @@ The debugging interfaces each need a rule for DMA steps:
 
 - Special start timing: video capture (DMA3) never, probably.
 - Game Pak DRQ (DMA3 bit 11): no cartridge uses it in practice.
-- Open bus: the last value DMA moved should become the open-bus value, by updating the latch
-  CPU fetches already update (`bus.md`, "Open bus").
 - Where exactly the startup cycles fall (before the first unit, as now, or partly between
   units), and whether the ~2 cycles between the enabling write and the transfer (`system.md`)
   are the same cycles: needs hardware timing tests.

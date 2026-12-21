@@ -498,6 +498,17 @@ mod dma {
         assert_eq!(hw.read16(0x0800_0012, Seq).cycles, 3, "then as asked");
     }
 
+    /// What a unit moved is what the bus carries until something drives it again, so a later
+    /// unit reading open bus sees it (`bus.md`, "Open bus").
+    #[test]
+    fn a_units_moved_value_becomes_open_bus() {
+        let mut hw = Hardware::default();
+        hw.poke(0x0300_0000, 0x1234_5678_u32);
+        start_dma3(&mut hw, 0x0300_0000, 0x0100_0000, 1, WORDS);
+        run_dma(&mut hw);
+        assert_eq!(hw.read32(0x0100_0000, NonSeq).value, 0x1234_5678, "the value the unit drove");
+    }
+
     /// DMA's writes take the same path as the CPU's, IO dispatch included: a DMA into `IE`
     /// reaches the interrupt controller.
     #[test]

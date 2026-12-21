@@ -131,8 +131,8 @@ Design:
       between). The CPU can't know; `Hardware` can, and charges that access as
       non-sequential whatever the CPU asked for. Same trick as the 128 KB ROM rule, and it
       keeps the CPU unaware of DMA.
-- Open bus after DMA returns the last value DMA moved (the latching `meta.md` mentions): DMA
-  updates `Hardware`'s open-bus latch, which CPU fetches update today (`bus.md`, "Open bus").
+- **Open bus after DMA** returns the last value a unit moved: a unit drives its moved value
+  onto the bus lines, as a fetch does (`bus_latch.rs`; `bus.md`, "Open bus").
 
 ## Validation
 
