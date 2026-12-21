@@ -131,7 +131,6 @@ impl Input {
 
     /// Bind `button` to `key`, unless the key has another use (another button, or a bare action
     /// chord): then `Err` saying which, and nothing changes. `button`'s own key is fine.
-    #[cfg_attr(not(test), expect(dead_code, reason = "no rebinding screen yet"))]
     pub fn rebind_button(&mut self, button: Button, key: egui::Key) -> Result<(), KeyTaken> {
         let chord = Chord::key(key);
         if let Some((_, other)) = self.buttons.bindings().into_iter().find(|&(bound, other)| bound == key && other != button) {
@@ -146,7 +145,6 @@ impl Input {
 
     /// Bind `action` to `chord` (or unbind it with `None`), unless the chord has another use:
     /// another action, or a button's key when the chord is bare. Then `Err`, nothing changes.
-    #[cfg_attr(not(test), expect(dead_code, reason = "no rebinding screen yet"))]
     pub fn rebind_action(&mut self, action: Action, chord: Option<Chord>) -> Result<(), KeyTaken> {
         if let Some(chord) = chord {
             if let Some((_, other)) = self.hotkeys.bindings().into_iter().find(|&(bound, other)| bound == chord && other != action) {

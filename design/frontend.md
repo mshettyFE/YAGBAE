@@ -80,6 +80,13 @@ absolute ones; no `~`), and there are no comments to keep.
   changed), and `Input::check`, run on every load, rejects a file where a key is two buttons',
   two actions share a chord, or a bare chord uses a button's key. `ButtonKeys::set` and
   `Hotkeys::set` are the unchecked parts underneath.
+- **The remap window** (Input ▸ Remap keys…): a window listing every button and action with its
+  binding, each clickable to arm the next key press (a bare key for a button, a chord for an
+  action; Escape cancels). While armed the game sees no keys. A rebind goes through the same
+  `Input::rebind_*` checks as a file, so a conflict is refused and shown in the window rather
+  than kept; a success writes the configuration back. The opposite-directions rule is a
+  checkbox in the same window, and the game is **paused while the window is open** (the
+  player's own pause state is put back when it closes).
 - **Strict**: an unknown key, or a value that isn't one, is an error naming its key path
   (`in video.pacing`); a syntax error gives the line. Every key optional (the defaults fill
   in).
@@ -112,7 +119,8 @@ absolute ones; no `~`), and there are no comments to keep.
 - `app.rs`: the thin eframe layer: per update, keys in, frames run, the picture updated, the
   save written when due; drawing. The menu bar is a free function (`menubar`) over the action
   state, so a click is just an `Action`; the action handling (`apply`) is shared with the
-  hotkeys and unit tested.
+  hotkeys and unit tested. `remap_window` lists the bindings and arms capture, and `capture_key`
+  reads the frame's key event to rebind (or to cancel on Escape).
 
 ## Order of work
 
@@ -134,10 +142,11 @@ absolute ones; no `~`), and there are no comments to keep.
    `Chord`, `[input.hotkeys]`, `Input::check` / `rebind_action`, and: fast-forward (hold and
    toggle), pause, frame advance, fullscreen, screenshot, replay, the timeline toggle and dump,
    the overlay, mute/volume, save/load state slots and quit. A **top menu bar** (File / Emulator /
-   Audio / Debug) runs the same actions, so the commands are reachable without a keyboard; a
-   clicked item is queued and applied in `logic` next frame, so a menu frame-advance runs a
-   frame. Toggle items carry a `✓` and show the action's chord. The rest are the plan. The
-   suggested defaults (letters preferred where the browser owns the usual key):
+   Input / Audio / Debug) runs the same actions, so the commands are reachable without a
+   keyboard; a clicked item is queued and applied in `logic` next frame, so a menu frame-advance
+   runs a frame. Toggle items carry a `✓` and show the action's chord. The **Input** menu opens
+   the remap window (above). The rest are the plan. The suggested defaults (letters preferred
+   where the browser owns the usual key):
 
    | Action | Default key | Kind | Needs |
    |---|---|---|---|
@@ -173,9 +182,9 @@ absolute ones; no `~`), and there are no comments to keep.
      doesn't also press the `S` button. No two actions share a chord. Rebinding refuses a taken
      binding, naming it (`KeyTaken`).
    - **Order**: **done**, fast-forward (both), pause, frame advance, fullscreen, screenshot, replay, the
-     timeline toggle and dump, the overlay, mute/volume, save/load state slots, quit and the menu
-     bar; next, reset and scale; then rewind; then layer toggles; then open ROM with its bigger
-     feature.
+     timeline toggle and dump, the overlay, mute/volume, save/load state slots, quit, the menu bar
+     and the key remapper; next, reset and scale; then rewind; then layer toggles; then open ROM
+     with its bigger feature.
 4. **LCD colour correction.**
 5. **Sound** — **done** except pacing: the core queues DAC samples (`audio::Queue`), the
    frontend resamples and plays them (`cpal`, `gba-frontend/src/audio.rs`), with mute/volume

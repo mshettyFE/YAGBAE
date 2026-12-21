@@ -12,7 +12,7 @@ use gba_core::{Gba, SCREEN_HEIGHT, SCREEN_WIDTH};
 
 use crate::audio::Audio;
 use crate::config::{Config, Pacing};
-use crate::keys::{Action, ActionKind, Hotkeys};
+use crate::keys::{Action, ActionKind, Chord, Hotkeys};
 use crate::rtc;
 use crate::session::{Recording, SaveTimer, frames_due, image, keys_held, png, state_slot_path};
 use crate::store::Store;
@@ -44,6 +44,24 @@ struct Demands {
     fast_forward_held: bool,
 }
 
+/// The key-remap window's state: whether it's showing, which binding is waiting for a key, and
+/// why the last rebind was refused.
+#[derive(Clone, Debug, Default)]
+pub struct Remap {
+    pub open: bool,
+    pub target: Option<RemapTarget>,
+    pub error: Option<String>,
+    /// Whether the game was paused when the window opened, so closing it can restore that.
+    pub paused_before: Option<bool>,
+}
+
+/// A binding row armed for the next key press: a GBA button (a bare key) or an action (a chord).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RemapTarget {
+    Button(Button),
+    Action(Action),
+}
+
 pub struct Emulator {
     pub gba: Gba,
     pub bindings: [(egui::Key, Button); 10],
@@ -73,6 +91,8 @@ pub struct Emulator {
     pub screenshot_path: PathBuf,
     /// The toggled settings, and the hold flags for this update.
     pub controls: Controls,
+    /// The key-remap window (Input ▸ Remap keys…).
+    pub remap: Remap,
     /// Menu items clicked in `ui`, applied at the start of the next `logic` (so a frame advance
     /// still runs through the frame loop).
     pub menu_actions: Vec<Action>,
@@ -121,6 +141,71 @@ impl Emulator {
                 }
             }
             Err(error) => eprintln!("config: {error}; not written"),
+        }
+    }
+
+    /// Re-derive the live bindings from the configuration after a rebind: the button keys, the
+    /// action chords and the opposite-directions rule all live in `config.input`.
+    fn refresh_input(&mut self) {
+        self.bindings = self.config.input.buttons.bindings();
+        self.hotkeys = self.config.input.hotkeys.clone();
+        self.allow_opposite = self.config.input.allow_opposite_directions;
+    }
+
+    /// Bind a GBA button to a key, keep it, and write it back. `Err` is why it was refused.
+    fn rebind_button(&mut self, button: Button, key: egui::Key) -> Result<(), String> {
+        self.config.input.rebind_button(button, key).map_err(|taken| taken.to_string())?;
+        self.refresh_input();
+        self.save_config();
+        Ok(())
+    }
+
+    /// Bind an action to a chord (or unbind it with `None`), keep it, and write it back.
+    fn rebind_action(&mut self, action: Action, chord: Option<Chord>) -> Result<(), String> {
+        self.config.input.rebind_action(action, chord).map_err(|taken| taken.to_string())?;
+        self.refresh_input();
+        self.save_config();
+        Ok(())
+    }
+
+    /// While a remap row is armed, take the next key press as its new binding. Buttons take a
+    /// bare key; actions take a chord. Escape cancels. Returns nothing: the error (if any) is
+    /// kept for the window to show.
+    fn capture_key(&mut self, ctx: &egui::Context) {
+        let Some(target) = self.remap.target else { return };
+        let Some((key, modifiers)) = ctx.input(|input| {
+            input.events.iter().find_map(|event| match event {
+                egui::Event::Key { key, pressed: true, repeat: false, .. } => Some((*key, input.modifiers)),
+                _ => None,
+            })
+        }) else {
+            return;
+        };
+
+        if key == egui::Key::Escape {
+            self.remap.target = None;
+            self.remap.error = None;
+            return;
+        }
+        let result = match target {
+            RemapTarget::Button(button) => {
+                if modifiers == egui::Modifiers::default() {
+                    self.rebind_button(button, key)
+                } else {
+                    Err("a button is a single key, with no Ctrl/Shift/Alt".into())
+                }
+            }
+            RemapTarget::Action(action) => {
+                let chord = Chord { ctrl: modifiers.ctrl || modifiers.command, shift: modifiers.shift, alt: modifiers.alt, key };
+                self.rebind_action(action, Some(chord))
+            }
+        };
+        match result {
+            Ok(()) => {
+                self.remap.target = None;
+                self.remap.error = None;
+            }
+            Err(error) => self.remap.error = Some(error),
         }
     }
 
@@ -392,15 +477,115 @@ impl Emulator {
             }
         }
     }
+
+    /// Hold the game paused while the remap window is open, and put back the player's pause
+    /// state when it closes (a game already paused stays paused).
+    fn sync_remap_pause(&mut self) {
+        if self.remap.open {
+            if self.remap.paused_before.is_none() {
+                self.remap.paused_before = Some(self.controls.paused);
+            }
+            self.controls.paused = true;
+        } else if let Some(paused) = self.remap.paused_before.take() {
+            self.controls.paused = paused;
+        }
+    }
+
+    /// The key-remap window (`Input ▸ Remap keys…`): every button and action with its binding,
+    /// each clickable to arm the next key press. Changes go through the same `Input` checks the
+    /// file does, so an inconsistency is refused with a message rather than kept.
+    fn remap_window(&mut self, ctx: &egui::Context) {
+        if !self.remap.open {
+            self.remap.target = None;
+            return;
+        }
+        let mut open = self.remap.open;
+        egui::Window::new("Input").open(&mut open).resizable(false).show(ctx, |ui| {
+            ui.label("Click a binding, then press the key (Escape cancels).");
+            let mut allow = self.config.input.allow_opposite_directions;
+            if ui.checkbox(&mut allow, "Allow opposite directions").changed() {
+                self.config.input.allow_opposite_directions = allow;
+                self.refresh_input();
+                self.save_config();
+            }
+            if let Some(error) = &self.remap.error {
+                ui.colored_label(egui::Color32::LIGHT_RED, error);
+            }
+
+            ui.separator();
+            let mut capture = None;
+            egui::ScrollArea::vertical().max_height(420.0).show(ui, |ui| {
+                ui.label("Buttons");
+                egui::Grid::new("remap-buttons").num_columns(2).show(ui, |ui| {
+                    for (key, button) in self.bindings {
+                        ui.label(format!("{button:?}"));
+                        let armed = self.remap.target == Some(RemapTarget::Button(button));
+                        let text = if armed { "press a key…".to_string() } else { key.name().to_string() };
+                        if ui.button(text).clicked() {
+                            capture = Some(RemapTarget::Button(button));
+                        }
+                        ui.end_row();
+                    }
+                });
+
+                ui.separator();
+                ui.label("Actions");
+                egui::Grid::new("remap-actions").num_columns(3).show(ui, |ui| {
+                    for action in Action::all() {
+                        ui.label(action.name());
+                        let armed = self.remap.target == Some(RemapTarget::Action(action));
+                        let text = if armed {
+                            "press a chord…".to_string()
+                        } else {
+                            self.hotkeys.get(action).map_or_else(|| "unbound".to_string(), |chord| chord.to_string())
+                        };
+                        if ui.button(text).clicked() {
+                            capture = Some(RemapTarget::Action(action));
+                        }
+                        let mut clear = false;
+                        ui.add_enabled_ui(self.hotkeys.get(action).is_some(), |ui| {
+                            clear = ui.small_button("clear").clicked();
+                        });
+                        if clear {
+                            let _ = self.rebind_action(action, None);
+                        }
+                        ui.end_row();
+                    }
+                });
+            });
+
+            if let Some(target) = capture {
+                self.remap.target = Some(target);
+                self.remap.error = None;
+            }
+        });
+        self.remap.open = open;
+        if !open {
+            self.remap.target = None;
+        }
+    }
 }
 
 impl eframe::App for Emulator {
     fn logic(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
-        let (held, mut demands) = self.dispatch(ctx);
+        // While a remap row is armed, the next key is its new binding: the game doesn't run the
+        // actions or see the buttons until it's bound (or Escape cancels).
+        let capturing = self.remap.target.is_some();
+        if capturing {
+            self.capture_key(ctx);
+        }
+        let (held, mut demands) = if capturing {
+            (Keys::from_bits(0), Demands::default())
+        } else {
+            self.dispatch(ctx)
+        };
         for action in std::mem::take(&mut self.menu_actions) {
             self.apply(ctx, action, &mut demands);
         }
         self.gba.set_keys(held);
+        // The remap window holds the game paused (after the actions, so a Pause toggle that frame
+        // doesn't win over it).
+        self.sync_remap_pause();
 
         let fast_forward = self.controls.fast_forward_toggle || demands.fast_forward_held;
         let run = self.frames_for(fast_forward, demands.advance);
@@ -429,9 +614,13 @@ impl eframe::App for Emulator {
     }
 
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
-        let clicked = menubar(ui, self.menu_state(), &self.hotkeys);
-        self.menu_actions.extend(clicked);
+        let clicks = menubar(ui, self.menu_state(), &self.hotkeys);
+        self.menu_actions.extend(clicks.actions);
+        if clicks.remap {
+            self.remap.open = true;
+        }
         egui::CentralPanel::default().frame(egui::Frame::NONE.fill(Color32::BLACK)).show(ui, |ui| self.picture(ui));
+        self.remap_window(ui.ctx());
     }
 
     /// On shutdown: keep the clock's time, so the RTC resumes where it left off (the save is
@@ -453,11 +642,20 @@ struct MenuState {
     timeline: bool,
 }
 
+/// What the menu bar was asked to do this frame: the actions clicked, and whether the remap
+/// window should open.
+#[derive(Default)]
+struct MenuClicks {
+    actions: Vec<Action>,
+    remap: bool,
+}
+
 /// The top menu bar: the implemented actions as menu items, grouped the way a person looks for
 /// them. Returns the items clicked this frame, for `logic` to apply, so a menu item and its
 /// hotkey run the same code (and menus work on a phone with no keyboard).
-fn menubar(ui: &mut egui::Ui, state: MenuState, hotkeys: &Hotkeys) -> Vec<Action> {
+fn menubar(ui: &mut egui::Ui, state: MenuState, hotkeys: &Hotkeys) -> MenuClicks {
     let mut clicked = Vec::new();
+    let mut remap = false;
     egui::Panel::top("menubar").show(ui, |ui| {
         egui::MenuBar::new().ui(ui, |ui| {
             ui.menu_button("File", |ui| {
@@ -482,6 +680,12 @@ fn menubar(ui: &mut egui::Ui, state: MenuState, hotkeys: &Hotkeys) -> Vec<Action
                 item(ui, &mut clicked, Action::FastForwardToggle, "Fast-forward", state.fast_forward, hotkeys);
                 item(ui, &mut clicked, Action::Fullscreen, "Fullscreen", state.fullscreen, hotkeys);
             });
+            ui.menu_button("Input", |ui| {
+                if ui.button("Remap keys…").clicked() {
+                    remap = true;
+                    ui.close();
+                }
+            });
             ui.menu_button("Audio", |ui| {
                 item(ui, &mut clicked, Action::Mute, "Mute", state.muted, hotkeys);
                 item(ui, &mut clicked, Action::VolumeUp, "Volume up", false, hotkeys);
@@ -495,7 +699,7 @@ fn menubar(ui: &mut egui::Ui, state: MenuState, hotkeys: &Hotkeys) -> Vec<Action
             });
         });
     });
-    clicked
+    MenuClicks { actions: clicked, remap }
 }
 
 /// One menu item: `✓` when `checked`, the action's chord shown on the right. Pushes the action
@@ -552,6 +756,7 @@ mod tests {
             save_timer: save_timer(1000),
             screenshot_path: dir.join("game.png"),
             controls: Controls::default(),
+            remap: Remap::default(),
             menu_actions: Vec::new(),
             recording: None,
             rom_crc32: 0x1234_5678,
@@ -679,6 +884,85 @@ mod tests {
 
         emulator.apply(&ctx, Action::Pause, &mut demands);
         assert!(!emulator.menu_state().paused, "and off again");
+    }
+
+    /// A button's key, from the live bindings.
+    fn key_of(bindings: &[(egui::Key, Button)], button: Button) -> egui::Key {
+        bindings.iter().find(|&&(_, each)| each == button).unwrap().0
+    }
+
+    /// A rebind goes through `Input`'s checks (a taken key is refused), updates the live
+    /// bindings, and writes the configuration back.
+    #[test]
+    fn rebinding_updates_the_bindings_and_the_file() {
+        let dir = std::env::temp_dir().join(format!("gba-frontend-remap-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let mut emulator = emulator(&dir);
+
+        assert_eq!(emulator.rebind_button(Button::A, egui::Key::K), Ok(()));
+        assert_eq!(key_of(&emulator.bindings, Button::A), egui::Key::K);
+        assert!(emulator.rebind_button(Button::A, egui::Key::Z).is_err(), "Z is B's key");
+        assert_eq!(key_of(&emulator.bindings, Button::A), egui::Key::K, "a refusal changes nothing");
+
+        let chord = Chord { ctrl: true, shift: false, alt: false, key: egui::Key::F };
+        assert_eq!(emulator.rebind_action(Action::Pause, Some(chord)), Ok(()));
+        assert_eq!(emulator.hotkeys.get(Action::Pause), Some(chord));
+        assert!(emulator.rebind_action(Action::Pause, Some(Chord::key(egui::Key::Tab))).is_err(), "Tab is fast_forward's");
+        assert_eq!(emulator.hotkeys.get(Action::Pause), Some(chord), "the refusal left it alone");
+
+        let text = std::fs::read_to_string(&emulator.config_path).unwrap();
+        assert!(text.contains("a = \"K\""), "{text}");
+        assert!(text.contains("pause = \"Ctrl+F\""), "{text}");
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    /// Arming a row and pressing a key binds it (the capture reads the frame's key event);
+    /// Escape cancels without binding.
+    #[test]
+    fn capturing_a_key_rebinds_or_cancels() {
+        let dir = std::env::temp_dir().join(format!("gba-frontend-capture-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let mut emulator = emulator(&dir);
+        let ctx = egui::Context::default();
+
+        let press = |key: egui::Key| egui::RawInput {
+            events: vec![egui::Event::Key { key, physical_key: None, pressed: true, repeat: false, modifiers: egui::Modifiers::default() }],
+            ..Default::default()
+        };
+
+        emulator.remap.target = Some(RemapTarget::Button(Button::A));
+        let _ = ctx.run_ui(press(egui::Key::K), |ui| emulator.capture_key(ui.ctx()));
+        assert_eq!(key_of(&emulator.bindings, Button::A), egui::Key::K);
+        assert!(emulator.remap.target.is_none(), "the row is disarmed after binding");
+
+        emulator.remap.target = Some(RemapTarget::Button(Button::B));
+        let _ = ctx.run_ui(press(egui::Key::Escape), |ui| emulator.capture_key(ui.ctx()));
+        assert!(emulator.remap.target.is_none(), "Escape cancels");
+        assert_eq!(key_of(&emulator.bindings, Button::B), egui::Key::Z, "B is unchanged");
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    /// The remap window pauses the game while it's open, and closing it puts back whatever the
+    /// player had: running stays running, already-paused stays paused.
+    #[test]
+    fn the_remap_window_pauses_and_restores() {
+        let dir = std::env::temp_dir().join(format!("gba-frontend-remap-pause-{}", std::process::id()));
+        let mut emulator = emulator(&dir);
+
+        emulator.remap.open = true;
+        emulator.sync_remap_pause();
+        assert!(emulator.controls.paused, "opening the window pauses");
+        emulator.remap.open = false;
+        emulator.sync_remap_pause();
+        assert!(!emulator.controls.paused, "closing resumes a game that was running");
+
+        emulator.controls.paused = true;
+        emulator.remap.open = true;
+        emulator.sync_remap_pause();
+        assert!(emulator.controls.paused, "still paused while open");
+        emulator.remap.open = false;
+        emulator.sync_remap_pause();
+        assert!(emulator.controls.paused, "a game paused by the player stays paused on close");
     }
 
     /// A run-time setting change is written back to the configuration file.
