@@ -19,6 +19,8 @@ mod detection {
         let cases = [
             (&b"EEPROM_V124"[..], BackupType::Eeprom),
             (b"SRAM_V113", BackupType::Sram),
+            // Fire Emblem's ID: a distinct library variant that is also SRAM.
+            (b"SRAM_F_V103", BackupType::Sram),
             (b"FLASH_V126", BackupType::Flash64K),
             (b"FLASH512_V131", BackupType::Flash64K),
             (b"FLASH1M_V103", BackupType::Flash128K),
@@ -26,6 +28,14 @@ mod detection {
         for (id, kind) in cases {
             assert_eq!(Cartridge::new(rom_with(id, 0x100)).backup_type(), kind, "{}", id.escape_ascii());
         }
+    }
+
+    #[test]
+    fn sram_f_is_sram() {
+        // A distinct library variant (Fire Emblem's `SRAM_F_V103`), still the 32 KB SRAM chip.
+        let cartridge = Cartridge::new(rom_with(b"SRAM_F_V103", 0x100));
+        assert_eq!(cartridge.backup_type(), BackupType::Sram);
+        assert_eq!(cartridge.save().unwrap().len(), 32 * KB as usize);
     }
 
     #[test]
@@ -240,6 +250,32 @@ mod state {
         assert!(cartridge.state(0).save_changed, "still");
         assert!(cartridge.take_save_changed());
         assert!(!cartridge.state(0).save_changed);
+    }
+
+    /// A loaded state's chip yields to the console's type; its contents travel only when the
+    /// types agree (the stale-detection case, and each direction).
+    #[test]
+    fn keep_console_backup() {
+        let console = sram();
+
+        // The state has no chip (recorded before the SRAM_F_V detection fix): the console's
+        // fresh SRAM takes its place.
+        let mut state = Save::default();
+        state.keep_console_backup(&console.save);
+        assert_eq!(state.kind, BackupType::Sram);
+        assert_eq!(state.contents().map(<[u8]>::len), Some(32 * 1024), "a fresh SRAM, not no chip");
+
+        // The same type: the state's chip and its contents are kept.
+        let mut loaded = Save::new(BackupType::Sram, &[1, 2, 3], None);
+        loaded.keep_console_backup(&console.save);
+        assert_eq!(loaded.contents().map(|bytes| &bytes[..3]), Some(&[1, 2, 3][..]), "contents survive");
+
+        // The other direction: a console with no chip keeps none, whatever the state held.
+        let none = Cartridge::default();
+        let mut loaded = Save::new(BackupType::Sram, &[1, 2, 3], None);
+        loaded.keep_console_backup(&none.save);
+        assert_eq!(loaded.kind, BackupType::None);
+        assert_eq!(loaded.contents(), None);
     }
 }
 

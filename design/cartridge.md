@@ -28,12 +28,15 @@ The header has no backup-type field. Nintendo's save library leaves an ID string
 |---|---|---|
 | `EEPROM_Vnnn` | EEPROM | 512 bytes or 8 KB (the ID doesn't say which) |
 | `SRAM_Vnnn` | SRAM / FRAM | 32 KB |
+| `SRAM_F_Vnnn` | SRAM / FRAM | 32 KB |
 | `FLASH_Vnnn` | Flash (older library) | 64 KB |
 | `FLASH512_Vnnn` | Flash | 64 KB |
 | `FLASH1M_Vnnn` | Flash | 128 KB |
 
-`nnn` is the library version. Games without the library (homebrew, a few commercial ones) have
-no ID, or the wrong one: detection needs a host override.
+GBATEK's version of this table omits `SRAM_F_Vnnn`, a separate library variant (Fire Emblem
+and others) that is still the 32 KB SRAM chip; it was found from a game's ID string, not the
+document. `nnn` is the library version. Games without the library (homebrew, a few commercial
+ones) have no ID, or the wrong one: detection needs a host override.
 
 ### SRAM / FRAM
 

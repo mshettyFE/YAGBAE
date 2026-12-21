@@ -25,9 +25,12 @@ Everything that affects what the machine does next:
   stop), keypad (the buttons the host last set), serial.
 - **The scheduler's pending events**, the bus latches (open bus, BIOS protection), and the
   DMA-used-the-bus flag.
-- **The cartridge's changing parts**: the backup type, the backup chip's command state (Flash
-  step and mode, EEPROM progress) **and its contents**, the GPIO port and RTC (its time is
-  emulated cycles, so it's state like any other).
+- **The cartridge's changing parts**: the backup chip's command state (Flash step and mode,
+  EEPROM progress) **and its contents**, the GPIO port and RTC (its time is emulated cycles, so
+  it's state like any other). The backup *type* is written too, but on load it is reconciled to
+  the type the ROM — or the host's override — gives the console, not the state's: which chip a
+  cart has is not something a state may change, and a state made when detection got the type
+  wrong must not put its (missing or wrong) chip back. Contents travel only when the two agree.
 - **The configuration the machine runs under**: timing and rendering modes. Small, and saved
   so a state never runs under a different setup.
 
@@ -81,7 +84,8 @@ Left out, and where each lives:
 `MachineState` is the shared unit for both halves: `Gba::machine(&self) -> MachineState` clones
 the mutable half out (as of the last completed step — there is no time argument), and
 `Gba::restore(&mut self, MachineState)` writes it back, leaving the ROM, BIOS and session state
-alone and clearing `save_changed`. `save_state` is then the header plus CBOR of
+alone, reconciling the backup type to the console's own (`Save::keep_console_backup`) and
+clearing `save_changed`. `save_state` is then the header plus CBOR of
 `self.machine()`; `load_state` is verify, decode, `restore`. Because a `MachineState` excludes
 the ROM and BIOS, it — not a whole `Gba` clone — is the cheap unit for rewind and in-memory
 state slots (a `Gba` clone copies the ROM).

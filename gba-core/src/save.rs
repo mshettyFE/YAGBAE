@@ -183,7 +183,7 @@ pub(crate) mod array {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::BUILT_IN_BIOS;
+    use crate::{BUILT_IN_BIOS, BackupType, Cartridge};
 
     const ROM: &[u8] = include_bytes!(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/roms/thumb.gba"));
 
@@ -260,5 +260,22 @@ mod tests {
 
         let state = Gba::with_bios(ROM.to_vec(), BUILT_IN_BIOS).save_state();
         assert_eq!(Gba::new(ROM.to_vec()).load_state(&state), Err(StateError::WrongBios));
+    }
+
+    /// The backup type is the ROM's (or the host's), not the state's: a state made when
+    /// detection got it wrong (here, forced to no chip) must not take a working console's chip
+    /// away, or a later save is silently lost.
+    #[test]
+    fn a_states_backup_type_does_not_replace_the_roms() {
+        let mut rom = vec![0u8; 0x200];
+        rom[0x100..0x10c].copy_from_slice(b"SRAM_V113\0\0\0");
+        // A state recorded by a console told (wrongly) the cart has no backup.
+        let no_chip = Gba::new(Cartridge::new(rom.clone()).with_backup_type(BackupType::None)).save_state();
+        // A console that detects the SRAM, as it should.
+        let mut console = Gba::new(rom);
+        assert_eq!(console.save().map(<[u8]>::len), Some(32 * 1024), "detected");
+        console.load_state(&no_chip).expect("the same ROM");
+        assert_eq!(console.backup_state().kind, BackupType::Sram, "the console keeps its detected chip");
+        assert_eq!(console.save().map(<[u8]>::len), Some(32 * 1024), "and can still save");
     }
 }

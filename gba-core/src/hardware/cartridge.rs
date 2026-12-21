@@ -53,9 +53,12 @@ pub enum BackupType {
 
 /// The ID strings Nintendo's save library leaves in the ROM (the library version follows),
 /// and the chip each means.
-const BACKUP_IDS: [(&[u8], BackupType); 5] = [
+const BACKUP_IDS: [(&[u8], BackupType); 6] = [
     (b"EEPROM_V", BackupType::Eeprom),
     (b"SRAM_V", BackupType::Sram),
+    // `SRAM_F_V` is a separate library variant, not `SRAM_V` with an extra letter: Fire Emblem
+    // and others ship it, and it is SRAM too (GBATEK's ID table omits it).
+    (b"SRAM_F_V", BackupType::Sram),
     (b"FLASH_V", BackupType::Flash64K),
     (b"FLASH512_V", BackupType::Flash64K),
     (b"FLASH1M_V", BackupType::Flash128K),
@@ -136,6 +139,18 @@ impl Save {
     /// size is known).
     pub(super) fn contents(&self) -> Option<&[u8]> {
         self.backup.contents()
+    }
+
+    /// Adopt `console`'s backup type over this (loaded) state's. The type is a property of the
+    /// ROM, or the host's override, not machine state: a state recorded before a detection fix,
+    /// or under another override, must not resurrect its old chip. When the types disagree, this
+    /// state's chip is left behind and a fresh one of the console's type takes its place, so the
+    /// chip's contents travel only when the type agrees. The GPIO/RTC is untouched.
+    pub(super) fn keep_console_backup(&mut self, console: &Save) {
+        if self.kind != console.kind {
+            self.kind = console.kind;
+            self.backup = Backup::new(console.kind, &[]);
+        }
     }
 
     /// What a game has set on the RTC, to keep for next time, or `None` without one.

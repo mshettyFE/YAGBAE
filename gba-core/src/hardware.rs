@@ -269,7 +269,11 @@ impl Hardware {
 
     /// Replace the mutable machine, for `Gba::restore`. Keeps the ROM, BIOS and session state;
     /// clears `save_changed` (a load doesn't leave a pending save).
-    pub(crate) fn restore(&mut self, state: HardwareState) {
+    pub(crate) fn restore(&mut self, mut state: HardwareState) {
+        // The backup type comes from the ROM (and the host's override), not the state: a state
+        // recorded when detection got it wrong must not clobber the console's own chip
+        // (`Save::keep_console_backup`).
+        state.save.keep_console_backup(&self.state.save);
         self.state = state;
         self.save_changed = false;
     }
