@@ -71,6 +71,12 @@ fn save_paths() {
 }
 
 #[test]
+fn state_slot_paths_are_beside_the_save() {
+    assert_eq!(state_slot_path(Path::new("/games/emerald.sav"), 1), Path::new("/games/emerald.ss1"));
+    assert_eq!(state_slot_path(Path::new("/saves/emerald.sav"), 9), Path::new("/saves/emerald.ss9"));
+}
+
+#[test]
 fn the_system_clock_as_a_date() {
     assert_eq!(date_time_from_unix(946_684_800), DateTime { year: 2000, month: 1, day: 1, hour: 0, minute: 0, second: 0 });
     assert_eq!(date_time_from_unix(1_709_214_330), DateTime { year: 2024, month: 2, day: 29, hour: 13, minute: 45, second: 30 }, "a leap day");

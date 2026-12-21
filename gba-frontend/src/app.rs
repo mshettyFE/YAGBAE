@@ -14,7 +14,7 @@ use crate::audio::Audio;
 use crate::config::{Config, Pacing};
 use crate::keys::{Action, ActionKind, Hotkeys};
 use crate::rtc;
-use crate::session::{Recording, SaveTimer, frames_due, image, keys_held, png};
+use crate::session::{Recording, SaveTimer, frames_due, image, keys_held, png, state_slot_path};
 use crate::store::Store;
 
 /// The window's size when the config asks for "the largest that fits" (scale 0).
@@ -149,6 +149,31 @@ impl Emulator {
         fit.floor().max(1.0)
     }
 
+    /// Save slot `slot` (1-9) to `<save>.ss<slot>` (`Gba::save_state`). Errors are reported, not
+    /// fatal, like the save file.
+    fn save_state(&mut self, slot: u8) {
+        let path = state_slot_path(&self.save_path, slot);
+        let bytes = self.gba.save_state();
+        match self.store.save(&path, &bytes) {
+            Ok(()) => println!("state: saved slot {slot} to {}", path.display()),
+            Err(error) => eprintln!("{error}"),
+        }
+    }
+
+    /// Load slot `slot` (1-9) from `<save>.ss<slot>` (`Gba::load_state`), which checks it against
+    /// this ROM and BIOS.
+    fn load_state(&mut self, slot: u8) {
+        let path = state_slot_path(&self.save_path, slot);
+        match self.store.load(&path) {
+            Ok(Some(bytes)) => match self.gba.load_state(&bytes) {
+                Ok(()) => println!("state: loaded slot {slot} from {}", path.display()),
+                Err(error) => eprintln!("{error}"),
+            },
+            Ok(None) => eprintln!("state: no slot {slot} at {}", path.display()),
+            Err(error) => eprintln!("{error}"),
+        }
+    }
+
     /// The current frame as a PNG beside the save (`screenshot`).
     fn screenshot(&mut self) {
         let bytes = match png(self.gba.frame()) {
@@ -273,6 +298,8 @@ impl Emulator {
                     self.set_volume((self.volume + VOLUME_STEP).min(100));
                 }
                 Action::VolumeDown => self.set_volume(self.volume.saturating_sub(VOLUME_STEP)),
+                Action::SaveState(slot) => self.save_state(slot),
+                Action::LoadState(slot) => self.load_state(slot),
                 Action::FastForward => {}
             }
         }
@@ -488,6 +515,23 @@ mod tests {
         emulator.set_volume(40);
         let text = std::fs::read_to_string(&emulator.config_path).unwrap();
         assert!(text.contains("volume = 40"), "{text}");
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    /// A save state round-trips through a slot file beside the save.
+    #[test]
+    fn save_and_load_state_slots() {
+        let dir = std::env::temp_dir().join(format!("gba-frontend-state-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let mut emulator = emulator(&dir);
+        emulator.gba.run(1000);
+        let cycle = emulator.gba.cycles();
+        emulator.save_state(2);
+        assert!(dir.join("game.ss2").exists(), "the slot was written");
+        emulator.gba.run(1000);
+        assert_ne!(emulator.gba.cycles(), cycle, "the machine moved on");
+        emulator.load_state(2);
+        assert_eq!(emulator.gba.cycles(), cycle, "the slot is back");
         std::fs::remove_dir_all(&dir).ok();
     }
 }

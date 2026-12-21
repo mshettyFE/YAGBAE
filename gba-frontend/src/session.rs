@@ -118,6 +118,12 @@ pub fn save_path(rom: &Path, directory: Option<&Path>) -> PathBuf {
     directory.join(name).with_extension("sav")
 }
 
+/// Where a save-state slot goes: the save file's path with `ss<slot>` for its extension
+/// (`game.sav` → `game.ss3`), so a slot lives beside its save.
+pub fn state_slot_path(save_path: &Path, slot: u8) -> PathBuf {
+    save_path.with_extension(format!("ss{slot}"))
+}
+
 /// Where `rom`'s replay goes: `<rom name>.replay`, beside the save.
 pub fn replay_path(rom: &Path, directory: Option<&Path>) -> PathBuf {
     let name = rom.file_stem().map(|stem| stem.to_os_string()).unwrap_or_else(|| "game".into());

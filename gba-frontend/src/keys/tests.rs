@@ -57,14 +57,14 @@ fn the_default_hotkeys_are_distinct() {
 /// share a name, and a name can't point at the wrong action.
 #[test]
 fn every_action_has_one_unique_name() {
-    let mut names: Vec<&str> = ACTION_INFO.iter().map(|info| info.name).collect();
+    let mut names: Vec<String> = Action::all().map(Action::name).collect();
     let rows = names.len();
     names.sort_unstable();
     names.dedup();
     assert_eq!(names.len(), rows, "no two actions share a name");
-    for info in ACTION_INFO {
-        assert_eq!(Action::from_name(info.name), Some(info.action), "`{}` reads back to its action", info.name);
-        assert_eq!(info.action.name(), info.name, "`{}` names itself", info.name);
+    for action in Action::all() {
+        let name = action.name();
+        assert_eq!(Action::from_name(&name), Some(action), "`{name}` reads back to its action");
     }
 }
 

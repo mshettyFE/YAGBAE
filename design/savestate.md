@@ -229,7 +229,8 @@ so distinct machines can share one, and snapshot equality is necessary but never
    by construction (the embedded `HardwareState`). Evolution is deferred (above).
 4. In the headless runner — **done**: `state save` / `state load` in memory via `machine()` /
    `restore` (`Session::slots`). Whole-state files aren't a monitor command yet.
-5. In the frontend: slots, actions (`frontend.md`, step 3), files through the `Store`.
+5. In the frontend: **done** — the `SaveState(n)` / `LoadState(n)` actions, files at
+   `<rom>.ss<n>` beside the save through the `Store` (`frontend.md`, step 3).
 
 ## Open
 

@@ -181,7 +181,8 @@ impl<'de> Deserialize<'de> for Chord {
 }
 
 /// An emulator command, not a key: the same action can be triggered by a chord, a menu item or
-/// an on-screen button (mobile, later). Everything but what it *does* lives in `ACTION_INFO`.
+/// an on-screen button (mobile, later). A fixed action's facts are in `FIXED`; the nine
+/// save-state slots (`SaveState`/`LoadState`) compute theirs from the slot.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum Action {
     FastForward,
@@ -196,6 +197,9 @@ pub enum Action {
     Mute,
     VolumeUp,
     VolumeDown,
+    /// Save / load a save-state slot (1-9).
+    SaveState(u8),
+    LoadState(u8),
 }
 
 /// How an action reacts to its chord.
@@ -211,44 +215,58 @@ pub enum ActionKind {
     Toggle,
 }
 
-/// One action's fixed facts: what to call it, how its chord behaves, its suggested default.
-struct ActionInfo {
+/// One fixed action's facts: what to call it, how its chord behaves, its suggested default.
+struct Fixed {
     action: Action,
     name: &'static str,
     kind: ActionKind,
     default: Option<Chord>,
 }
 
-/// Every action, in the file's order.
-const ACTION_INFO: &[ActionInfo] = &[
-    ActionInfo { action: Action::FastForward, name: "fast_forward", kind: ActionKind::Hold, default: Some(Chord::key(egui::Key::Tab)) },
-    ActionInfo { action: Action::FastForwardToggle, name: "fast_forward_toggle", kind: ActionKind::Toggle, default: Some(Chord::shift(egui::Key::Tab)) },
-    ActionInfo { action: Action::Pause, name: "pause", kind: ActionKind::Toggle, default: Some(Chord::key(egui::Key::P)) },
-    ActionInfo { action: Action::FrameAdvance, name: "frame_advance", kind: ActionKind::Repeat, default: Some(Chord::key(egui::Key::N)) },
-    ActionInfo { action: Action::Screenshot, name: "screenshot", kind: ActionKind::Press, default: Some(Chord::key(egui::Key::F12)) },
-    ActionInfo { action: Action::ReplayRecord, name: "replay", kind: ActionKind::Toggle, default: Some(Chord::key(egui::Key::F7)) },
-    ActionInfo { action: Action::TimelineToggle, name: "timeline", kind: ActionKind::Toggle, default: Some(Chord::shift(egui::Key::T)) },
-    ActionInfo { action: Action::Dump, name: "dump", kind: ActionKind::Press, default: Some(Chord::shift(egui::Key::D)) },
-    ActionInfo { action: Action::Overlay, name: "overlay", kind: ActionKind::Toggle, default: Some(Chord::key(egui::Key::F10)) },
-    ActionInfo { action: Action::Mute, name: "mute", kind: ActionKind::Toggle, default: Some(Chord::key(egui::Key::M)) },
-    ActionInfo { action: Action::VolumeUp, name: "volume_up", kind: ActionKind::Repeat, default: Some(Chord::ctrl(egui::Key::ArrowUp)) },
-    ActionInfo { action: Action::VolumeDown, name: "volume_down", kind: ActionKind::Repeat, default: Some(Chord::ctrl(egui::Key::ArrowDown)) },
+/// The fixed actions, in the file's order; the nine state slots follow (computed).
+const FIXED: &[Fixed] = &[
+    Fixed { action: Action::FastForward, name: "fast_forward", kind: ActionKind::Hold, default: Some(Chord::key(egui::Key::Tab)) },
+    Fixed { action: Action::FastForwardToggle, name: "fast_forward_toggle", kind: ActionKind::Toggle, default: Some(Chord::shift(egui::Key::Tab)) },
+    Fixed { action: Action::Pause, name: "pause", kind: ActionKind::Toggle, default: Some(Chord::key(egui::Key::P)) },
+    Fixed { action: Action::FrameAdvance, name: "frame_advance", kind: ActionKind::Repeat, default: Some(Chord::key(egui::Key::N)) },
+    Fixed { action: Action::Screenshot, name: "screenshot", kind: ActionKind::Press, default: Some(Chord::key(egui::Key::F12)) },
+    Fixed { action: Action::ReplayRecord, name: "replay", kind: ActionKind::Toggle, default: Some(Chord::shift(egui::Key::R)) },
+    Fixed { action: Action::TimelineToggle, name: "timeline", kind: ActionKind::Toggle, default: Some(Chord::shift(egui::Key::T)) },
+    Fixed { action: Action::Dump, name: "dump", kind: ActionKind::Press, default: Some(Chord::shift(egui::Key::D)) },
+    Fixed { action: Action::Overlay, name: "overlay", kind: ActionKind::Toggle, default: Some(Chord::key(egui::Key::F10)) },
+    Fixed { action: Action::Mute, name: "mute", kind: ActionKind::Toggle, default: Some(Chord::key(egui::Key::M)) },
+    Fixed { action: Action::VolumeUp, name: "volume_up", kind: ActionKind::Repeat, default: Some(Chord::ctrl(egui::Key::ArrowUp)) },
+    Fixed { action: Action::VolumeDown, name: "volume_down", kind: ActionKind::Repeat, default: Some(Chord::ctrl(egui::Key::ArrowDown)) },
 ];
 
+/// One action's facts, as `info` builds them: a fixed action's row, or a state slot's computed
+/// name and default.
+pub struct ActionInfo {
+    pub name: String,
+    pub kind: ActionKind,
+    pub default: Option<Chord>,
+}
+
 impl Action {
-    /// Every action, in the file's order. For a menu or touch layout .
-    #[cfg_attr(not(test), expect(dead_code, reason = "no menu or touch layout yet"))]
+    /// Every action, in the file's order: the fixed ones, then the nine slots (save then load).
     pub fn all() -> impl Iterator<Item = Action> {
-        ACTION_INFO.iter().map(|info| info.action)
+        FIXED.iter().map(|fixed| fixed.action).chain((1..=9).flat_map(|slot| [Action::SaveState(slot), Action::LoadState(slot)]))
     }
 
-    /// This action's row. Panics only if a variant is missing from `ACTION_INFO`.
-    fn info(self) -> &'static ActionInfo {
-        ACTION_INFO.iter().find(|info| info.action == self).expect("every action has a row")
+    /// This action's facts.
+    fn info(self) -> ActionInfo {
+        match self {
+            Action::SaveState(slot) => ActionInfo { name: format!("save_state_{slot}"), kind: ActionKind::Press, default: slot_key(slot).map(Chord::shift) },
+            Action::LoadState(slot) => ActionInfo { name: format!("load_state_{slot}"), kind: ActionKind::Press, default: slot_key(slot).map(Chord::key) },
+            fixed => {
+                let row = FIXED.iter().find(|row| row.action == fixed).expect("every fixed action has a row");
+                ActionInfo { name: row.name.to_string(), kind: row.kind, default: row.default }
+            }
+        }
     }
 
     /// The action's name in the file and in messages.
-    pub fn name(self) -> &'static str {
+    pub fn name(self) -> String {
         self.info().name
     }
 
@@ -258,13 +276,32 @@ impl Action {
 
     /// The action `name` names, if any.
     pub fn from_name(name: &str) -> Option<Action> {
-        ACTION_INFO.iter().find(|info| info.name == name).map(|info| info.action)
+        if let Some(row) = FIXED.iter().find(|row| row.name == name) {
+            return Some(row.action);
+        }
+        let slot = |name: &str, prefix: &str| name.strip_prefix(prefix)?.parse::<u8>().ok().filter(|slot| (1..=9).contains(slot));
+        if let Some(slot) = slot(name, "save_state_") {
+            return Some(Action::SaveState(slot));
+        }
+        if let Some(slot) = slot(name, "load_state_") {
+            return Some(Action::LoadState(slot));
+        }
+        None
     }
+}
+
+/// The function key a state slot (1-9) defaults to.
+fn slot_key(slot: u8) -> Option<egui::Key> {
+    const KEYS: [egui::Key; 9] = [
+        egui::Key::F1, egui::Key::F2, egui::Key::F3, egui::Key::F4, egui::Key::F5,
+        egui::Key::F6, egui::Key::F7, egui::Key::F8, egui::Key::F9,
+    ];
+    KEYS.get(usize::from(slot).checked_sub(1)?).copied()
 }
 
 impl Serialize for Action {
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        serializer.serialize_str(self.name())
+        serializer.serialize_str(&self.name())
     }
 }
 
@@ -283,7 +320,7 @@ pub struct Hotkeys(BTreeMap<Action, Chord>);
 
 impl Default for Hotkeys {
     fn default() -> Hotkeys {
-        Hotkeys(ACTION_INFO.iter().filter_map(|info| info.default.map(|chord| (info.action, chord))).collect())
+        Hotkeys(Action::all().filter_map(|action| action.info().default.map(|chord| (action, chord))).collect())
     }
 }
 
