@@ -6,6 +6,8 @@
 
 use std::collections::BTreeSet;
 
+use crate::audio::Consumer;
+
 use crate::cpu::{disassemble, CPU};
 use crate::state::{BackupState, CpuState, DmaState, InterruptState, KeypadState, Keys, PpuState, SchedulerState, TimerState, WaitState, TIMERS};
 use crate::profile::Profile;
@@ -302,6 +304,26 @@ impl Gba {
     /// something new to save. Pokes count.
     pub fn save_changed(&mut self) -> bool {
         self.hardware.take_save_changed()
+    }
+
+    /// Start collecting mixed samples in a queue
+    pub fn enable_audio(&mut self, capacity: usize) -> Consumer {
+        self.hardware.enable_audio(capacity)
+    }
+
+    /// The DAC's current sampling rate in Hz (`SOUNDBIAS`), for the host resampler.
+    pub fn audio_rate(&self) -> u32 {
+        self.hardware.audio_rate()
+    }
+
+    /// The DAC's current bias (`SOUNDBIAS`), for the host conversion.
+    pub fn audio_bias(&self) -> u16 {
+        self.hardware.audio_bias()
+    }
+
+    /// Stop collecting mixed samples (the host drops the consumer end).
+    pub fn disable_audio(&mut self) {
+        self.hardware.disable_audio();
     }
 
     /// The keys held down from now on, until the next call: the player's input. Call between

@@ -375,7 +375,7 @@ impl Apu {
         mixer::Control {
             right: output(MASTER_VOLUME[0], PSG_ENABLED[0], FIFO_RIGHT),
             left: output(MASTER_VOLUME[1], PSG_ENABLED[1], FIFO_LEFT),
-            bias: (SOUNDBIAS_BIAS.get(self.stored[SOUNDBIAS_AT]) as i32) << 1,
+            bias: self.audio_bias() as i32,
         }
     }
 
@@ -433,6 +433,12 @@ impl Apu {
     /// 262.144 kHz). For the host resampler (`audio.rs`).
     pub(crate) fn audio_rate(&self) -> u32 {
         1 << (15 + SOUNDBIAS_RESOLUTION.get(self.stored[SOUNDBIAS_AT]) as u32)
+    }
+
+    /// The DAC's current bias (`SOUNDBIAS`), `0x200` at reset: the level silence sits at, for
+    /// the host conversion (`audio.rs`).
+    pub(crate) fn audio_bias(&self) -> u16 {
+        SOUNDBIAS_BIAS.get(self.stored[SOUNDBIAS_AT]) << 1
     }
 
     /// Whether the master enable is set (`SOUNDCNT_X` bit 7). While clear, the PSG registers

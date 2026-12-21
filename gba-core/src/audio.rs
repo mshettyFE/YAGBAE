@@ -20,8 +20,10 @@
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU32, AtomicUsize, Ordering};
 
+mod output;
 mod resampler;
 
+pub use output::Output;
 pub use resampler::Resampler;
 
 /// One mixed stereo sample: an unsigned 10-bit DAC code per side, `0..=0x3FF`, the bias at
@@ -41,6 +43,28 @@ impl Sample {
     fn unpack(bits: u32) -> Sample {
         Sample { left: bits as u16, right: (bits >> 16) as u16 }
     }
+
+    /// The left and right codes as signed 16-bit samples, silence at 0: the 10-bit code less
+    /// `bias` (the DAC's, from `SOUNDBIAS`), widened 6 bits.
+    pub fn to_i16(self, bias: u16) -> [i16; 2] {
+        [widen(self.left, bias), widen(self.right, bias)]
+    }
+
+    /// The left and right codes as normalized floats in `[-1, 1]`, silence at 0.
+    pub fn to_f32(self, bias: u16) -> [f32; 2] {
+        [normalize(self.left, bias), normalize(self.right, bias)]
+    }
+}
+
+/// One code less `bias`, widened 6 bits (10-bit → 16-bit) and clipped: a non-default bias makes
+/// the range lopsided, so the far end can exceed full scale.
+fn widen(code: u16, bias: u16) -> i16 {
+    ((code as i32 - bias as i32) * 64).clamp(i16::MIN as i32, i16::MAX as i32) as i16
+}
+
+/// One code less `bias`, normalized: `0x200` apart from it is full scale.
+fn normalize(code: u16, bias: u16) -> f32 {
+    ((code as f32 - bias as f32) / 0x200 as f32).clamp(-1.0, 1.0)
 }
 
 /// The state a `Producer` and `Consumer` share. `written` and `read` are monotonically
@@ -66,6 +90,8 @@ pub struct Queue {
 }
 
 /// The producer half: the emulator pushes samples here. One thread only.
+///
+#[derive(Clone)]
 pub struct Producer {
     inner: Arc<Inner>,
 }

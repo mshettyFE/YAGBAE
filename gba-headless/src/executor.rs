@@ -3,6 +3,7 @@
 //! See `design/headless.md`.
 #![allow(dead_code)]
 
+use gba_core::audio::{Output as AudioOutput, Sample};
 use gba_core::state::{Keys, Size};
 use gba_core::watch::{WatchKind, Watchpoint};
 use gba_core::{Gba, Replay, crc32};
@@ -11,6 +12,11 @@ use crate::look;
 use crate::monitor::{self, Condition, Monitor, Output, Refusal, StopLine, StopReason};
 use crate::output;
 use crate::session::{Halt, Session};
+
+/// The WAV dump's output rate, and a queue that holds a frame's samples at any `SOUNDBIAS`
+/// rate (the fastest, 262.144 kHz, yields ~4400 a frame).
+const WAV_RATE: u32 = 48_000;
+const WAV_QUEUE: usize = 8192;
 
 /// Run one parsed command. `Err` is a refusal, the line the client sees after `E01`.
 pub fn execute(session: &mut Session, command: Monitor) -> Result<Output, Refusal> {
@@ -60,6 +66,7 @@ pub fn execute(session: &mut Session, command: Monitor) -> Result<Output, Refusa
         }
         Monitor::TimelineTail { count, rings } => Ok(looked(look::timeline_tail(&session.gba, count, &rings))),
         Monitor::Shot { name } => output::shot(session, &name).map(|path| looked(vec![path])),
+        Monitor::Wav { name, frames } => wav(session, &name, frames),
         Monitor::Save { name } => output::save(session, &name).map(|path| looked(vec![path])),
         Monitor::StateSave { slot } => {
             session.slots.insert(slot, session.gba.machine());
@@ -81,6 +88,53 @@ pub fn execute(session: &mut Session, command: Monitor) -> Result<Output, Refusa
             })
         }
         Monitor::Replay { name } => replay(session, &name),
+    }
+}
+
+/// `wav`: enable sound, run `frames` frames capturing the mixed audio, and write it as a WAV.
+fn wav(session: &mut Session, name: &str, frames: u32) -> Result<Output, Refusal> {
+    let path = output::file_path(&session.dir, name, "wav")?;
+    let consumer = session.gba.enable_audio(WAV_QUEUE);
+    let mut audio = AudioOutput::new(consumer, session.gba.audio_rate(), WAV_RATE);
+    let mut samples: Vec<i16> = Vec::new();
+    let mut scratch = vec![Sample::default(); 1024];
+    let reason = capture(session, frames, &mut audio, &mut samples, &mut scratch);
+    session.gba.disable_audio();
+    output::wav(&path, WAV_RATE, &samples)?;
+    let mut out = running(session, reason);
+    out.lines.push(path.display().to_string());
+    Ok(out)
+}
+
+/// Run `frames` frames, draining the audio after each, stopping early like `frame`.
+fn capture(session: &mut Session, frames: u32, audio: &mut AudioOutput, samples: &mut Vec<i16>, scratch: &mut [Sample]) -> StopReason {
+    let mut done = 0;
+    while done < frames {
+        match Halt::of(session.run_until(u64::MAX, |_| false)) {
+            Halt::Frame => done += 1,
+            Halt::Break { addr } => return StopReason::Break { addr },
+            Halt::Watch(hit) => return StopReason::Watch(hit),
+            Halt::Stopped => return StopReason::Stopped,
+            Halt::Condition => return StopReason::Interrupt,
+            Halt::StepLimit => {}
+        }
+        // The DAC rate and bias can change mid-run (`SOUNDBIAS`); keep the conversion current.
+        audio.set_dac_rate(session.gba.audio_rate());
+        drain(audio, samples, scratch, session.gba.audio_bias());
+    }
+    StopReason::Done
+}
+
+/// Pull everything the queue has through the resampler into `samples`, interleaved.
+fn drain(audio: &mut AudioOutput, samples: &mut Vec<i16>, scratch: &mut [Sample], bias: u16) {
+    loop {
+        let n = audio.fill(scratch);
+        if n == 0 {
+            return;
+        }
+        for sample in &scratch[..n] {
+            samples.extend_from_slice(&sample.to_i16(bias));
+        }
     }
 }
 
@@ -285,6 +339,24 @@ mod tests {
             .unwrap()
             .stop
             .expect("a running command stops")
+    }
+
+    #[test]
+    fn wav_writes_a_riff_file_of_captured_audio() {
+        let dir = std::env::temp_dir().join(format!("gba-headless-wav-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        // mov r0, #0x04000000; mov r1, #0x80; strh r1, [r0, #0x84]; b . (enable sound)
+        let mut session = Session::new(Gba::new(rom(&[0xE3A0_0404, 0xE3A0_1080, 0xE1C0_18B4, 0xEAFF_FFFE])), dir.clone());
+        let output = execute(&mut session, parse("wav clip 2").unwrap()).unwrap();
+        let path = output.lines.last().expect("the path is printed");
+        assert!(path.ends_with("clip.wav"), "{path}");
+        let bytes = std::fs::read(path).unwrap();
+        assert_eq!(&bytes[..4], b"RIFF");
+        assert_eq!(&bytes[8..12], b"WAVE");
+        let data_len = u32::from_le_bytes(bytes[40..44].try_into().unwrap());
+        assert!(data_len > 0, "captured some samples");
+        assert_eq!(output.stop.expect("a running command stops").reason, StopReason::Done);
+        std::fs::remove_dir_all(&dir).ok();
     }
 
     #[test]

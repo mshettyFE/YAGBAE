@@ -10,6 +10,7 @@ use eframe::egui::{self, Color32, Rect, TextureHandle, TextureOptions, pos2, vec
 use gba_core::state::{Button, Keys};
 use gba_core::{Gba, SCREEN_HEIGHT, SCREEN_WIDTH};
 
+use crate::audio::Audio;
 use crate::config::Pacing;
 use crate::keys::{Action, ActionKind, Hotkeys};
 use crate::rtc;
@@ -52,6 +53,8 @@ pub struct Emulator {
     pub rtc_path: Option<PathBuf>,
     /// Where the save is written (files, natively).
     pub store: Box<dyn Store>,
+    /// The playing audio stream, if one started (`None` without an output device).
+    pub audio: Option<Audio>,
     pub save_timer: SaveTimer,
     /// Where a screenshot goes: `<rom name>.png`.
     pub screenshot_path: PathBuf,
@@ -255,6 +258,11 @@ impl eframe::App for Emulator {
         for _ in 0..run {
             self.gba.run_frame();
         }
+        // `SOUNDBIAS` may have changed while frames ran; the audio callback reads these.
+        if let Some(audio) = &self.audio {
+            audio.set_dac_rate(self.gba.audio_rate());
+            audio.set_bias(self.gba.audio_bias());
+        }
         if run > 0 {
             let picture = image(self.gba.frame());
             match &mut self.texture {
@@ -322,6 +330,7 @@ mod tests {
             save_path: dir.join("game.sav"),
             rtc_path: None,
             store: Box::new(Files),
+            audio: None,
             save_timer: save_timer(1000),
             screenshot_path: dir.join("game.png"),
             controls: Controls::default(),

@@ -19,6 +19,7 @@ mod unpredictable;
 mod waitstates;
 
 use crate::bus::{Access, Bus, Size, Timed, Width};
+use crate::audio::{Consumer, Producer};
 use crate::state::{BackupState, DmaState, InterruptState, KeypadState, PpuState, SchedulerState, TimerState, WaitState};
 use crate::profile::{AccessKey, AccessKind, Profile, ProfileCounts};
 use crate::watch::{Watches, Watchpoint};
@@ -31,7 +32,7 @@ use memory_map::{Mapping, Target, decode};
 use ppu::{Ppu, Region};
 pub(crate) use ppu::Rendering;
 use bus_latch::BusLatches;
-use apu::Apu;
+use apu::{Apu, ApuEvent};
 use cartridge::{Cartridge, Save};
 use dma::{DMA_FIRST, DMA_LAST, Dma, Transfer};
 use scheduler::{Event, Scheduler};
@@ -85,6 +86,8 @@ pub(crate) struct Hardware {
     profile: Option<ProfileCounts>,
     /// The watchpoints, and the first access that hit one (see `watch`).
     watches: Watches,
+    /// The host's audio queue, when sound is enabled
+    audio: Option<Producer>,
 }
 
 /// The mutable half of the machine: every field a save state keeps, and nothing else. 
@@ -171,6 +174,7 @@ impl Hardware {
             timeline: None,
             profile: None,
             watches: Watches::default(),
+            audio: None,
         };
         // Power-on: when scheduling, producers seed their first events. When polling, their
         // counters start at zero and `poll` finds the events.
@@ -213,6 +217,28 @@ impl Hardware {
     /// Whether the backup (or the RTC's settings) changed since the last call.
     pub fn take_save_changed(&mut self) -> bool {
         std::mem::take(&mut self.save_changed)
+    }
+
+    /// Start collecting the APU's mixed samples in a queue.
+    pub fn enable_audio(&mut self, capacity: usize) -> Consumer {
+        let (producer, consumer) = crate::audio::Queue::new(capacity).split();
+        self.audio = Some(producer);
+        consumer
+    }
+
+    /// The DAC's current sampling rate in Hz (`SOUNDBIAS`), for the host resampler.
+    pub fn audio_rate(&self) -> u32 {
+        self.state.apu.audio_rate()
+    }
+
+    /// The DAC's current bias (`SOUNDBIAS`), for the host conversion.
+    pub fn audio_bias(&self) -> u16 {
+        self.state.apu.audio_bias()
+    }
+
+    /// Stop collecting samples: the queue's consumer end is dropped.
+    pub fn disable_audio(&mut self) {
+        self.audio = None;
     }
 
     /// The mutable machine, for `Gba::machine`.
@@ -585,6 +611,12 @@ impl Hardware {
             // A timer overflow clocks the sound FIFOs selected on it.
             if let Event::Timer(TimerEvent::Overflow(n)) = event {
                 apu.timer_overflow(n, dma);
+            }
+            // The APU mixed one sample: hand it to the host queue, if one is attached.
+            if let Event::Apu(ApuEvent::Sample) = event
+                && let Some(audio) = &self.audio
+            {
+                audio.push(apu.last_sample());
             }
             // Events due at the same time, so this loop pops it next.
             if let Some(follow_up) = follow_up {

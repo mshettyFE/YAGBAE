@@ -240,3 +240,39 @@ fn halves_are_send() {
     assert_send::<Producer>();
     assert_send::<Consumer>();
 }
+
+/// The core feeds the queue end to end: a program that turns sound on makes the DAC emit samples
+/// into the consumer (`Gba::enable_audio`). No channel is playing, so every sample is the DAC's
+/// bias — enough to prove the wiring from the sound registers through the sample event.
+#[test]
+fn the_core_feeds_the_queue() {
+    // mov r0, #0x04000000 ; mov r1, #0x80 ; strh r1, [r0, #0x84] ; b .
+    //                                     ^ SOUNDCNT_X, master enable (bit 7)
+    let mut rom = Vec::new();
+    for word in [0xE3A0_0404u32, 0xE3A0_1080, 0xE1C0_18B4, 0xEAFF_FFFE] {
+        rom.extend_from_slice(&word.to_le_bytes());
+    }
+    let mut gba = crate::Gba::new(rom);
+    let consumer = gba.enable_audio(4096);
+    gba.run_frame();
+    let mut out = vec![Sample::default(); 64];
+    let read = consumer.read_into(&mut out);
+    assert!(read > 0, "the DAC produced samples into the queue");
+    const BIAS: u16 = 0x200;
+    assert!(out[..read].iter().all(|&s| s.left == BIAS && s.right == BIAS), "silence is the bias: {:?}", &out[..read]);
+}
+
+/// The host conversion subtracts the DAC's bias: the bias code maps to 0, and the far end clips
+/// when the bias isn't the midpoint.
+#[test]
+fn the_host_conversion_takes_the_bias() {
+    assert_eq!(sample(0x200, 0x200).to_i16(0x200), [0, 0], "silence at the default bias");
+    assert_eq!(sample(0x200, 0x200).to_f32(0x200), [0.0, 0.0]);
+    assert_eq!(sample(0x000, 0x3FF).to_i16(0x200), [-32768, 32704], "full scale either side");
+    // A non-default bias moves where silence sits.
+    assert_eq!(sample(0x100, 0x100).to_i16(0x100), [0, 0]);
+    assert_eq!(sample(0x100, 0x100).to_f32(0x100), [0.0, 0.0]);
+    // ...and the far end clips rather than wrapping.
+    assert_eq!(sample(0x3FF, 0x3FF).to_i16(0x000), [i16::MAX, i16::MAX]);
+    assert_eq!(sample(0x3FF, 0x3FF).to_f32(0x000), [1.0, 1.0]);
+}

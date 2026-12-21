@@ -3,6 +3,7 @@
 //! `--licenses` shows the built-in BIOS's licence.
 
 mod app;
+mod audio;
 mod config;
 mod games;
 mod keys;
@@ -177,8 +178,24 @@ fn run(rom_path: &Path, config: Option<PathBuf>) -> Result<(), String> {
         gba.enable_timeline(config.debug.capacity());
         println!("timeline: on");
     }
+    // Sound: the core queues mixed samples, the sink resamples and plays them.
+    let audio = {
+        let consumer = gba.enable_audio(audio::QUEUE);
+        match audio::Audio::start(consumer, gba.audio_rate(), gba.audio_bias()) {
+            Ok(audio) => {
+                println!("audio: on");
+                Some(audio)
+            }
+            Err(error) => {
+                eprintln!("audio: {error}; running without sound");
+                gba.disable_audio();
+                None
+            }
+        }
+    };
     let emulator = Emulator {
         gba,
+        audio,
         bindings: config.input.buttons.bindings(),
         hotkeys: config.input.hotkeys.clone(),
         allow_opposite: config.input.allow_opposite_directions,

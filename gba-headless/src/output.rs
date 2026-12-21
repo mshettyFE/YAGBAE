@@ -69,6 +69,34 @@ fn png(frame: &Frame) -> Result<Vec<u8>, png::EncodingError> {
     Ok(bytes)
 }
 
+/// Interleaved stereo 16-bit PCM as a WAV (RIFF): a 44-byte header, then the samples. Written
+/// whole, like the PNG.
+///
+/// The size is `44 + samples.len() * 2` bytes, and the frame count bounds it (`wav`'s `frames`),
+/// so a dump can't run away.
+pub fn wav(path: &Path, sample_rate: u32, samples: &[i16]) -> Result<(), Refusal> {
+    let block_align = 4u16; // two channels, 16 bits each
+    let byte_rate = sample_rate * u32::from(block_align);
+    let data_len = (samples.len() * size_of::<i16>()) as u32;
+    let mut bytes = Vec::with_capacity(44 + data_len as usize);
+    bytes.extend_from_slice(b"RIFF");
+    bytes.extend_from_slice(&(36 + data_len).to_le_bytes());
+    bytes.extend_from_slice(b"WAVEfmt ");
+    bytes.extend_from_slice(&16u32.to_le_bytes()); // fmt chunk size
+    bytes.extend_from_slice(&1u16.to_le_bytes()); // PCM
+    bytes.extend_from_slice(&2u16.to_le_bytes()); // stereo
+    bytes.extend_from_slice(&sample_rate.to_le_bytes());
+    bytes.extend_from_slice(&byte_rate.to_le_bytes());
+    bytes.extend_from_slice(&block_align.to_le_bytes());
+    bytes.extend_from_slice(&16u16.to_le_bytes()); // bits per sample
+    bytes.extend_from_slice(b"data");
+    bytes.extend_from_slice(&data_len.to_le_bytes());
+    for &sample in samples {
+        bytes.extend_from_slice(&sample.to_le_bytes());
+    }
+    write(path, &bytes)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -91,6 +119,27 @@ mod tests {
         assert_eq!(&bytes[..8], b"\x89PNG\r\n\x1a\n", "a PNG signature");
         assert!(path.ends_with("frame.png"));
         std::fs::remove_dir_all(&session.dir).ok();
+    }
+
+    #[test]
+    fn wav_writes_a_riff_header_and_the_samples() {
+        let dir = std::env::temp_dir().join(format!("gba-headless-wav-out-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let path = dir.join("clip.wav");
+        wav(&path, 48_000, &[0, 1, -1, 32767, -32768]).unwrap();
+        let bytes = std::fs::read(&path).unwrap();
+        assert_eq!(&bytes[..4], b"RIFF");
+        assert_eq!(&bytes[8..12], b"WAVE");
+        assert_eq!(&bytes[12..16], b"fmt ");
+        assert_eq!(u32::from_le_bytes(bytes[16..20].try_into().unwrap()), 16, "fmt chunk size");
+        assert_eq!(u16::from_le_bytes(bytes[20..22].try_into().unwrap()), 1, "PCM");
+        assert_eq!(u16::from_le_bytes(bytes[22..24].try_into().unwrap()), 2, "stereo");
+        assert_eq!(u32::from_le_bytes(bytes[24..28].try_into().unwrap()), 48_000);
+        assert_eq!(u32::from_le_bytes(bytes[28..32].try_into().unwrap()), 192_000, "byte rate");
+        assert_eq!(&bytes[36..40], b"data");
+        assert_eq!(u32::from_le_bytes(bytes[40..44].try_into().unwrap()), 10, "5 samples x 2 bytes");
+        assert_eq!(bytes.len(), 44 + 10);
+        std::fs::remove_dir_all(&dir).ok();
     }
 
     #[test]
