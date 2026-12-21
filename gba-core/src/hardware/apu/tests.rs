@@ -10,6 +10,13 @@ fn write(apu: &mut Apu, offset: u32, value: u16, mask: ByteMask) {
     apu.write(offset, value, mask, &mut crate::hardware::scheduler::Scheduler::default());
 }
 
+/// An APU with sound on, so the PSG registers (`0x060`-`0x080`) aren't gated.
+fn enabled() -> Apu {
+    let mut apu = Apu::default();
+    write(&mut apu, SOUNDCNT_X, MASTER_ENABLE.mask(), ByteMask::Both);
+    apu
+}
+
 const SOUND1CNT_L: u32 = 0x060;
 const SOUND1CNT_H: u32 = 0x062;
 const SOUND1CNT_X: u32 = 0x064;
@@ -48,6 +55,15 @@ fn reset_defaults_to_soundbias_only() {
     }
 }
 
+/// `SOUNDBIAS`'s bias field (bits 1-9) reaches the mixer, in units of 2: silence sits at it.
+#[test]
+fn soundbias_bias_reaches_the_mixer() {
+    let mut apu = Apu::default();
+    assert_eq!(apu.mixer().bias, 0x200, "the reset bias is the output's midpoint");
+    write(&mut apu, SOUNDBIAS, 0x0100, ByteMask::Both);
+    assert_eq!(apu.mixer().bias, 0x100, "a lower bias moves silence down");
+}
+
 /// A write of all ones leaves each control register's bits that exist
 #[test]
 fn control_registers_keep_the_bits_that_exist() {
@@ -68,7 +84,7 @@ fn control_registers_keep_the_bits_that_exist() {
         (SOUNDBIAS, 0xC3FE),
     ];
     for (offset, mask) in cases {
-        let mut apu = Apu::default();
+        let mut apu = enabled();
         write(&mut apu, offset, 0xFFFF, ByteMask::Both);
         assert_eq!(apu.read(offset), mask, "at {offset:#x}");
     }
@@ -87,7 +103,7 @@ fn unused_registers_drop_writes_and_read_zero() {
 /// A byte write touches only its byte, of the bits that exist (`SOUNDCNT_L` bit 3 doesn't).
 #[test]
 fn byte_writes_merge_into_the_halfword() {
-    let mut apu = Apu::default();
+    let mut apu = enabled();
     write(&mut apu, SOUNDCNT_L, 0x000F, ByteMask::Low);
     assert_eq!(apu.read(SOUNDCNT_L), 0x0007, "bit 3 isn't writable");
     write(&mut apu, SOUNDCNT_L, 0xDD00, ByteMask::High);
@@ -168,14 +184,17 @@ fn soundcnt_h_reset_bits_clear_the_fifos() {
 /// low byte, but leaves `SOUNDBIAS`, Wave RAM and the FIFOs.
 #[test]
 fn clearing_the_master_enable_resets_the_psg_registers() {
-    let mut apu = Apu::default();
+    let mut apu = enabled();
     write(&mut apu, SOUND1CNT_L, 0x007F, ByteMask::Both);
+    // Wave RAM's window follows the played bank: write it before selecting a bank, so it lands
+    // in bank 1 (the window the sound-off state reaches).
+    write(&mut apu, WAVE0_L, 0xABCD, ByteMask::Both);
     write(&mut apu, SOUND3CNT_L, 0x00E0, ByteMask::Both);
     write(&mut apu, SOUNDCNT_L, 0xFF77, ByteMask::Both);
     write(&mut apu, SOUNDCNT_H, 0x770F, ByteMask::Both);
     write(&mut apu, SOUNDBIAS, 0xC3FE, ByteMask::Both);
-    write(&mut apu, WAVE0_L, 0xABCD, ByteMask::Both);
     write(&mut apu, FIFO_A_L, 0x1234, ByteMask::Both);
+    assert_eq!(apu.read(SOUND1CNT_L), 0x007F, "set while sound is on");
 
     write(&mut apu, SOUNDCNT_X, 0x0000, ByteMask::Both);
 
@@ -188,14 +207,29 @@ fn clearing_the_master_enable_resets_the_psg_registers() {
     assert_eq!(drain(&mut apu.fifo_a), [0x34, 0x12], "the FIFO is kept");
 }
 
-/// Setting the master enable keeps the PSG registers.
+/// Enabling sound keeps what the PSG registers hold.
 #[test]
 fn setting_the_master_enable_keeps_the_psg_registers() {
-    let mut apu = Apu::default();
+    let mut apu = enabled();
     write(&mut apu, SOUND1CNT_L, 0x007F, ByteMask::Both);
-    write(&mut apu, SOUNDCNT_X, 0x0080, ByteMask::Both);
+    write(&mut apu, SOUNDCNT_X, MASTER_ENABLE.mask(), ByteMask::Both); // enable again: no clear
     assert_eq!(apu.read(SOUND1CNT_L), 0x007F);
     assert_eq!(apu.read(SOUNDCNT_X), 0x0080);
+}
+
+/// While sound is off, the PSG registers are gated: writes ignored, reads 0. `SOUNDCNT_H`,
+/// `SOUNDCNT_X` and `SOUNDBIAS` are not gated.
+#[test]
+fn the_psg_registers_are_gated_while_sound_is_off() {
+    let mut apu = Apu::default();
+    write(&mut apu, SOUND1CNT_L, 0x007F, ByteMask::Both);
+    write(&mut apu, SOUNDCNT_L, 0xFF77, ByteMask::Both);
+    assert_eq!(apu.read(SOUND1CNT_L), 0, "the write was ignored");
+    assert_eq!(apu.read(SOUNDCNT_L), 0, "the write was ignored");
+    write(&mut apu, SOUNDCNT_H, 0x770F, ByteMask::Both);
+    write(&mut apu, SOUNDBIAS, 0xC3FE, ByteMask::Both);
+    assert_eq!(apu.read(SOUNDCNT_H), 0x770F, "not gated");
+    assert_eq!(apu.read(SOUNDBIAS), 0xC3FE, "not gated");
 }
 
 /// Through the bus: the sound block is owned now, so it no longer shows up as missing
@@ -207,6 +241,7 @@ fn the_bus_routes_sound_registers_to_the_apu() {
     use crate::hardware::Hardware;
 
     let mut hw = Hardware::default();
+    hw.write16(0x0400_0084, 0x0080, NonSeq); // sound on: the PSG registers aren't gated
     hw.write16(0x0400_0060, 0xFFFF, NonSeq);
     assert_eq!(hw.read16(0x0400_0060, NonSeq).value, 0x007F);
 
@@ -220,7 +255,7 @@ fn the_bus_routes_sound_registers_to_the_apu() {
 /// `SOUND4CNT_H`'s trigger (bit 15) reseeds channel 4's noise counter.
 #[test]
 fn the_noise_trigger_resets_the_counter() {
-    let mut apu = Apu::default();
+    let mut apu = enabled();
     for _ in 0..10 {
         apu.ch4.step(false);
     }
@@ -231,7 +266,7 @@ fn the_noise_trigger_resets_the_counter() {
 /// Channels 1 and 2's triggers (bit 15) return their duty phase to step 0.
 #[test]
 fn the_square_triggers_reset_the_phase() {
-    let mut apu = Apu::default();
+    let mut apu = enabled();
     for _ in 0..5 {
         apu.ch1.step(2);
         apu.ch2.step(2);
@@ -245,7 +280,7 @@ fn the_square_triggers_reset_the_phase() {
 /// A trigger loads the square/noise envelope's initial volume from its control register.
 #[test]
 fn triggers_load_the_envelopes() {
-    let mut apu = Apu::default();
+    let mut apu = enabled();
     write(&mut apu, SOUND1CNT_H, 0xA000, ByteMask::Both); // initial volume 10 (bits 12–15)
     write(&mut apu, SOUND1CNT_X, TRIGGER.mask(), ByteMask::Both);
     assert_eq!(apu.ch1.volume(), 10);
@@ -262,7 +297,7 @@ fn triggers_load_the_envelopes() {
 /// The wave and FIFO gain accessors read their registers.
 #[test]
 fn gains_read_the_registers() {
-    let mut apu = Apu::default();
+    let mut apu = enabled();
     write(&mut apu, SOUND3CNT_H, 2 << 13, ByteMask::Both); // wave volume 50%
     assert_eq!(apu.wave_gain(), super::level::wave_gain(2, false));
     write(&mut apu, SOUND3CNT_H, 1 << 15, ByteMask::Both); // forced 75%
@@ -276,7 +311,7 @@ fn gains_read_the_registers() {
 /// A frequency write updates the matching sample clock's reload.
 #[test]
 fn frequency_writes_update_the_clocks() {
-    let mut apu = Apu::default();
+    let mut apu = enabled();
     write(&mut apu, SOUND1CNT_X, 0x0123, ByteMask::Both);
     assert_eq!(apu.clocks.square(0).reload(), square_reload(0x0123));
     write(&mut apu, SOUND2CNT_H, 0x0456, ByteMask::Both);
@@ -293,7 +328,7 @@ fn frequency_writes_update_the_clocks() {
 fn the_mixer_reads_the_control_registers() {
     use super::level::{master_gain, psg_volume_gain};
 
-    let mut apu = Apu::default();
+    let mut apu = enabled();
     write(&mut apu, SOUNDCNT_L, 0xFF57, ByteMask::Both); // right master 7, left master 5, all enables
     write(&mut apu, SOUNDCNT_H, 0x1306, ByteMask::Both); // PSG/A 100%, A right+left, B right
     let control = apu.mixer();
@@ -414,22 +449,22 @@ mod clocked {
 
     /// Enable sound and start channels 1 and 4 on a decreasing envelope.
     fn envelopes(hw: &mut Hardware) {
+        hw.poke(SOUNDCNT_X, ENABLE); // sound on first: the PSG registers are gated while off
         hw.poke(SOUND1CNT_H, ENVELOPE);
         hw.poke(SOUND1CNT_X, TRIGGER);
         hw.poke(SOUND4CNT_L, ENVELOPE);
         hw.poke(SOUND4CNT_H, TRIGGER);
-        hw.poke(SOUNDCNT_X, ENABLE);
     }
 
     /// Enable sound and start channel 1 (envelope, a short length, a sweep) and channel 4
     /// (envelope, a short length).
     fn channels(hw: &mut Hardware) {
+        hw.poke(SOUNDCNT_X, ENABLE);
         hw.poke(SOUND1CNT_H, ENVELOPE | 0x3E); // length data 62 -> counter 2
         hw.poke(SOUND1CNT_L, 1u16 << 4 | 1); // sweep: shift 1, time 1, increase
         hw.poke(SOUND1CNT_X, TRIGGER | 1 << 14 | 0x400); // trigger, length flag, frequency
         hw.poke(SOUND4CNT_L, ENVELOPE | 0x3E);
         hw.poke(SOUND4CNT_H, TRIGGER | 1 << 14);
-        hw.poke(SOUNDCNT_X, ENABLE);
     }
 
     /// The frame sequencer clocks the envelope on step 7, once per 8 ticks: 8 * 32768 cycles.
@@ -453,9 +488,11 @@ mod clocked {
     #[test]
     fn the_sequencer_does_nothing_while_disabled() {
         let mut hw = Hardware::new(Timing::Scheduling);
+        hw.poke(SOUNDCNT_X, ENABLE); // trigger while on (writes are gated while off)
         hw.poke(SOUND1CNT_H, ENVELOPE);
         hw.poke(SOUND1CNT_X, TRIGGER);
         assert_eq!(hw.state.apu.ch1.volume(), 5);
+        hw.poke(SOUNDCNT_X, 0u16); // now disable
         run_to(&mut hw, 32 * FRAME_CYCLES);
         assert_eq!(hw.state.apu.ch1.volume(), 5, "disabled: the envelope didn't step");
     }
@@ -478,10 +515,10 @@ mod clocked {
     #[test]
     fn the_wave_length_is_256() {
         let mut hw = Hardware::new(Timing::Scheduling);
+        hw.poke(SOUNDCNT_X, ENABLE);
         hw.poke(SOUND3CNT_L, 1u16 << 7); // playback on
         hw.poke(SOUND3CNT_H, 254u16); // length data 254 -> counter 2
         hw.poke(SOUND3CNT_X, TRIGGER | 1 << 14);
-        hw.poke(SOUNDCNT_X, ENABLE);
         assert_eq!(hw.peek::<u16>(SOUNDCNT_X) & 0xF, 0b0100, "channel 3 on");
         run_to(&mut hw, 3 * FRAME_CYCLES);
         assert_eq!(hw.peek::<u16>(SOUNDCNT_X) & 0xF, 0, "length expired");
@@ -492,9 +529,9 @@ mod clocked {
     #[test]
     fn the_sweep_changes_channel_1s_frequency() {
         let mut hw = Hardware::new(Timing::Scheduling);
+        hw.poke(SOUNDCNT_X, ENABLE);
         hw.poke(SOUND1CNT_L, 1u16 << 4 | 1); // shift 1, time 1, increase
         hw.poke(SOUND1CNT_X, TRIGGER | 0x400);
-        hw.poke(SOUNDCNT_X, ENABLE);
         let before = hw.state.apu.clocks.square(0).reload();
 
         run_to(&mut hw, 2 * FRAME_CYCLES);
@@ -507,9 +544,9 @@ mod clocked {
     #[test]
     fn a_sweep_overflow_stops_the_channel() {
         let mut hw = Hardware::new(Timing::Scheduling);
+        hw.poke(SOUNDCNT_X, ENABLE);
         hw.poke(SOUND1CNT_L, 1u16 << 4 | 1); // shift 1, time 1, increase
         hw.poke(SOUND1CNT_X, TRIGGER | 0x700); // 0x700 + 0x380 = 0xA80
-        hw.poke(SOUNDCNT_X, ENABLE);
         assert_eq!(hw.peek::<u16>(SOUNDCNT_X) & 0xF, 0b0001);
         run_to(&mut hw, 3 * FRAME_CYCLES);
         assert_eq!(hw.peek::<u16>(SOUNDCNT_X) & 0xF, 0, "swept out of range");
@@ -519,6 +556,7 @@ mod clocked {
     #[test]
     fn the_status_bits_report_the_playing_channels() {
         let mut hw = Hardware::new(Timing::Scheduling);
+        hw.poke(SOUNDCNT_X, ENABLE);
         hw.poke(SOUND3CNT_L, 1u16 << 7);
         for offset in [SOUND1CNT_X, SOUND3CNT_X] {
             hw.poke(offset, TRIGGER);
@@ -526,7 +564,6 @@ mod clocked {
         for offset in [IO + 0x06C, SOUND4CNT_H] {
             hw.poke(offset, TRIGGER);
         }
-        hw.poke(SOUNDCNT_X, ENABLE);
         assert_eq!(hw.peek::<u16>(SOUNDCNT_X) & 0xF, 0b1111, "all four on");
         hw.poke(SOUNDCNT_X, 0u16);
         assert_eq!(hw.peek::<u16>(SOUNDCNT_X) & 0xF, 0, "disabled");
@@ -563,10 +600,10 @@ mod clocked {
     #[test]
     fn the_sample_event_mixes_a_channel() {
         let mut hw = Hardware::new(Timing::Scheduling);
+        hw.poke(SOUNDCNT_X, ENABLE);
         hw.poke(SOUND1CNT_H, 15u16 << 12 | 2 << 6); // volume 15, 50% duty, no envelope step
         hw.poke(SOUND1CNT_X, TRIGGER | 0x7FF); // trigger, the fastest square steps
         hw.poke(SOUNDCNT_L, 0xFF77u16); // both master volumes 7, all channels enabled
-        hw.poke(SOUNDCNT_X, ENABLE);
         run_to(&mut hw, 512); // one sample
         let sample = hw.state.apu.last_sample;
         assert_ne!(sample.left, 0x200, "a channel is mixed in");

@@ -7,10 +7,10 @@
 //!                    (`wave.rs`), reached through this window
 //!   `0x0A0`–`0x0A6`  FIFO A and B (write-only)
 //!
-//! *verify*: while the master enable (`SOUNDCNT_X` bit 7) is clear, GBATEK says the PSG
-//! registers `0x060`–`0x081` are reset to zero.
-//! This layer stores writes regardless and only clears the registers on the disabling write;
-//! the engine step should add the read/write gating, which a program only sees while sound is off.
+//! While the master enable (`SOUNDCNT_X` bit 7) is clear, the PSG registers `0x060`-`0x081` are
+//! gated: reads return 0 and writes (and their side effects) are ignored. Clearing the enable
+//! also resets them. `SOUNDCNT_H`, `SOUNDCNT_X`, `SOUNDBIAS`, Wave RAM and the FIFOs are not
+//! gated.
 
 use super::clocked::{Clocked, Signals, Timing};
 use super::dma::Dma;
@@ -133,10 +133,14 @@ const PSG_VOLUME: Field<u16> = Field::new(0, 2);
 const FIFO_RIGHT: [Field<u16>; 2] = [Field::bit(8), Field::bit(12)];
 const FIFO_LEFT: [Field<u16>; 2] = [Field::bit(9), Field::bit(13)];
 
-/// `SOUNDBIAS`'s reset value (GBATEK): bias 0x100, PWM rate 0 (9-bit, 32.768 kHz).
+/// `SOUNDBIAS`'s reset value (GBATEK): bias field 0x100 (a DAC bias of 0x200), PWM rate 0
+/// (9-bit, 32.768 kHz).
 const SOUNDBIAS_DEFAULT: u16 = 0x0200;
 /// `SOUNDBIAS` bits 14-15: the amplitude resolution / sampling cycle (9, 8, 7 or 6 bits).
 const SOUNDBIAS_RESOLUTION: Field<u16> = Field::new(14, 2);
+/// `SOUNDBIAS` bits 1-9: the DAC's bias, the level silence sits at, in units of 2 (the DAC is
+/// 10-bit). The reset's 0x100 is a bias of 0x200 — the output's midpoint.
+const SOUNDBIAS_BIAS: Field<u16> = Field::new(1, 9);
 
 /// A Direct Sound FIFO's capacity: 8 x 32-bit words (32 bytes, GBATEK).
 const FIFO_BYTES: usize = 32;
@@ -371,6 +375,7 @@ impl Apu {
         mixer::Control {
             right: output(MASTER_VOLUME[0], PSG_ENABLED[0], FIFO_RIGHT),
             left: output(MASTER_VOLUME[1], PSG_ENABLED[1], FIFO_LEFT),
+            bias: (SOUNDBIAS_BIAS.get(self.stored[SOUNDBIAS_AT]) as i32) << 1,
         }
     }
 
@@ -400,6 +405,11 @@ impl Apu {
             WAVE_FIRST..=WAVE_LAST => self.ch3.read(offset, self.wave_mode()),
             FIFO_FIRST..=FIFO_LAST => 0,
             CONTROL_FIRST..=CONTROL_LAST => {
+                // While sound is off, the PSG registers (`0x060`-`0x081`, through `SOUNDCNT_L`)
+                // read 0. `SOUNDCNT_H`, `SOUNDCNT_X` and `SOUNDBIAS` are not gated.
+                if offset <= SOUNDCNT_L && !self.enabled() {
+                    return 0;
+                }
                 let (index, register) = register(offset);
                 let value = self.stored[index] & register.readable;
                 // `SOUNDCNT_X`'s channel status bits come from the channels, not a write.
@@ -417,6 +427,24 @@ impl Apu {
     /// every `2^bits` master cycles — 512, 256, 128 or 64, i.e. 32.768 down to 262.144 kHz.
     fn sample_period(&self) -> u32 {
         1 << (9 - SOUNDBIAS_RESOLUTION.get(self.stored[SOUNDBIAS_AT]) as u32)
+    }
+
+    /// The DAC's current sampling rate in Hz: `2^24 / sample_period` (32.768, 65.536, 131.072 or
+    /// 262.144 kHz). For the host resampler (`audio.rs`).
+    pub(crate) fn audio_rate(&self) -> u32 {
+        1 << (15 + SOUNDBIAS_RESOLUTION.get(self.stored[SOUNDBIAS_AT]) as u32)
+    }
+
+    /// Whether the master enable is set (`SOUNDCNT_X` bit 7). While clear, the PSG registers
+    /// (`0x060`-`0x081`, through `SOUNDCNT_L`) are gated: writes are ignored and reads return 0.
+    fn enabled(&self) -> bool {
+        MASTER_ENABLE.flag(self.stored[SOUNDCNT_X_AT])
+    }
+
+    /// The last sample the mixer produced, for the host queue (`audio.rs`). `sample_tick` sets
+    /// it.
+    pub(crate) fn last_sample(&self) -> mixer::Sample {
+        self.last_sample
     }
 
     /// The master enable came on: start the sample event (scheduling mode).
@@ -519,6 +547,11 @@ impl Apu {
                 }
             }
             CONTROL_FIRST..=CONTROL_LAST => {
+                // While sound is off, writes to the PSG registers (`0x060`-`0x081`, through
+                // `SOUNDCNT_L`) are ignored: no store, no side effects.
+                if offset <= SOUNDCNT_L && !self.enabled() {
+                    return;
+                }
                 let (index, register) = register(offset);
                 let old = self.stored[index];
                 self.stored[index] = mask.merge_writable(old, value, register.writable);

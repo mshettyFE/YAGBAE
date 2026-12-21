@@ -3,6 +3,8 @@
 use super::super::level::{master_gain, psg_volume_gain, Gain, FULL};
 use super::*;
 
+/// The DAC's reset bias (`SOUNDBIAS`): the silence code, with a zero mix.
+const BIAS: i32 = 0x200;
 /// The silence code: the bias, with a zero mix.
 const SILENCE: u16 = BIAS as u16;
 /// One PSG channel's full-scale contribution (a quarter of the range).
@@ -13,10 +15,10 @@ fn full_gain() -> Gain {
     master_gain(7).then(psg_volume_gain(2))
 }
 
-/// A control with the same settings on both sides.
+/// A control with the same settings on both sides, at the reset bias.
 fn both(psg: Gain, psg_enabled: u8, fifo_enabled: u8) -> Control {
     let output = OutputMix { psg, psg_enabled, fifo_enabled };
-    Control { left: output, right: output }
+    Control { left: output, right: output, bias: BIAS }
 }
 
 /// Silence is the bias, whatever is enabled.
@@ -24,6 +26,14 @@ fn both(psg: Gain, psg_enabled: u8, fifo_enabled: u8) -> Control {
 fn silence_is_the_bias() {
     let control = both(full_gain(), 0xF, 0x3);
     assert_eq!(control.mix(Sources::default()), Sample { left: SILENCE, right: SILENCE });
+}
+
+/// A non-default bias lifts silence to wherever `SOUNDBIAS` puts it.
+#[test]
+fn a_custom_bias_lifts_silence() {
+    let mut control = both(full_gain(), 0, 0);
+    control.bias = 0x100;
+    assert_eq!(control.mix(Sources::default()), Sample { left: 0x100, right: 0x100 });
 }
 
 /// A PSG channel spans a quarter of the range (±0x80) at maximum volume.
@@ -46,7 +56,7 @@ fn enables_gate_a_source() {
     // Only the left: the right stays silent.
     let left = OutputMix { psg: full_gain(), psg_enabled: 1, fifo_enabled: 0 };
     let right = OutputMix { psg: full_gain(), psg_enabled: 0, fifo_enabled: 0 };
-    assert_eq!(Control { left, right }.mix(sources), Sample { left: SILENCE + 0x80, right: SILENCE });
+    assert_eq!(Control { left, right, bias: BIAS }.mix(sources), Sample { left: SILENCE + 0x80, right: SILENCE });
 }
 
 /// A FIFO's share is four PSG shares: GBATEK, ±0x200 against ±0x80.

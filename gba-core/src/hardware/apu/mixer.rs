@@ -2,24 +2,22 @@
 //! Values from GBATEK ("GBA Sound Control Registers", "Max Output Levels").
 //!
 //! This is the y axis's last stage. Each source already comes in at one amplitude scale
-//! (`level.rs`). The enabled sources are summed, the bias (0x200)
-//! lifts the signed sum into the DAC's unsigned 10-bit range, and values outside `0..=0x3FF`
-//! are clipped.
+//! (`level.rs`). The enabled sources are summed, the DAC's bias (`SOUNDBIAS`'s, `0x200` by
+//! default) lifts the signed sum into the DAC's unsigned 10-bit range, and values outside
+//! `0..=0x3FF` are clipped.
 //!
 //! Volumes are split by when they apply. A channel's own volume (the square/noise envelope, the
 //! wave level, a FIFO's 50/100%) is already in its `Level`, from `level.rs`. The mixer applies
 //! only the *global* ones.
 //!
 //! The register bits live in `apu.rs`, which builds `Control`; this module knows only volumes,
-//! enables and shares.
+//! enables, the bias and shares.
 
 use super::level::{Gain, Level};
 
 /// The mixer's output type lives with the rest of the host-output path (`audio.rs`).
 pub use crate::audio::Sample;
 
-/// The DAC's bias (GBATEK): added to the signed mix; the midpoint of the unsigned output.
-const BIAS: i32 = 0x200;
 /// The DAC's output (GBATEK): 10 bits, unsigned.
 const MIN: i32 = 0;
 const MAX: i32 = 0x3FF;
@@ -46,11 +44,14 @@ pub struct OutputMix {
     pub fifo_enabled: u8,
 }
 
-/// The mixer's control inputs: one `OutputMix` per side.
+/// The mixer's control inputs: one `OutputMix` per side, and the DAC's shared bias.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Control {
     pub left: OutputMix,
     pub right: OutputMix,
+    /// The DAC's bias, from `SOUNDBIAS`: added to the signed mix, the midpoint of the output at
+    /// the reset value (`0x200`).
+    pub bias: i32,
 }
 
 impl Control {
@@ -75,7 +76,7 @@ impl Control {
                 sum += level * FIFO_SHARE;
             }
         }
-        (sum + BIAS).clamp(MIN, MAX) as u16
+        (sum + self.bias).clamp(MIN, MAX) as u16
     }
 }
 
