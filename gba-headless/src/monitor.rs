@@ -84,6 +84,7 @@ pub enum Monitor {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Device {
     Ppu,
+    Apu,
     Irq,
     Timers,
     Dma,
@@ -98,6 +99,7 @@ impl Device {
     pub fn from_name(word: &str) -> Option<Device> {
         Some(match word {
             "ppu" => Device::Ppu,
+            "apu" => Device::Apu,
             "irq" => Device::Irq,
             "timers" => Device::Timers,
             "dma" => Device::Dma,
@@ -541,7 +543,7 @@ mod device {
 device <name>
 
 Print the device's snapshot, one field per line as `path: value` (`timers[0].reload: 0xFFFF`).
-Names: ppu irq timers dma keypad sched waits backup";
+Names: ppu apu irq timers dma keypad sched waits backup";
     pub const EXAMPLE: &str = "device ppu";
     pub fn parse(args: &mut Args) -> Result<Monitor, Refusal> {
         let name = args
@@ -991,7 +993,7 @@ mod tests {
 
     #[test]
     fn device_and_state_names() {
-        for name in ["ppu", "irq", "timers", "dma", "keypad", "sched", "waits", "backup"] {
+        for name in ["ppu", "apu", "irq", "timers", "dma", "keypad", "sched", "waits", "backup"] {
             assert!(parse(&format!("device {name}")).is_ok(), "{name}");
         }
         assert_eq!(InstructionSet::from_name("arm"), Some(InstructionSet::Arm));

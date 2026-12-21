@@ -20,7 +20,7 @@ mod waitstates;
 
 use crate::bus::{Access, Bus, Size, Timed, Width};
 use crate::audio::{Consumer, Producer};
-use crate::state::{BackupState, DmaState, InterruptState, KeypadState, PpuState, SchedulerState, TimerState, WaitState};
+use crate::state::{ApuState, BackupState, DmaState, InterruptState, KeypadState, PpuState, SchedulerState, TimerState, WaitState};
 use crate::profile::{AccessKey, AccessKind, Profile, ProfileCounts};
 use crate::watch::{Watches, Watchpoint};
 use crate::trace::{BackupCommand, CpuStep, DmaStep, IoAccess, IoDirection, Timeline, TimelineCapacity, TimelineEntry};
@@ -423,6 +423,10 @@ impl Hardware {
     /// Device snapshots (see `state`).
     pub fn ppu_state(&self) -> PpuState {
         self.state.ppu.state()
+    }
+
+    pub fn apu_state(&self) -> ApuState {
+        self.state.apu.state()
     }
 
     /// Background `bg`'s visible text tiles, or `None` when it isn't a text background.

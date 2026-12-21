@@ -30,6 +30,7 @@ pub fn disasm(gba: &Gba, addr: u32, count: u32, state: Option<InstructionSet>) -
 pub fn device(gba: &Gba, device: Device) -> Vec<String> {
     match device {
         Device::Ppu => lines(&gba.ppu_state()),
+        Device::Apu => lines(&gba.apu_state()),
         Device::Irq => lines(&gba.interrupt_state()),
         Device::Timers => timers(gba.timer_state()),
         Device::Dma => lines(&gba.dma_state()),
@@ -149,5 +150,15 @@ mod tests {
         assert!(lines.iter().any(|line| line.starts_with("dispstat: 0x")));
         let lines = device(&gba(), Device::Timers);
         assert!(lines.iter().any(|line| line == "timers[0].reload: 0x0000"));
+    }
+
+    #[test]
+    fn device_apu_reports_the_registers_and_channels() {
+        let lines = device(&gba(), Device::Apu);
+        assert!(lines.iter().any(|line| line == "enabled: false"), "{lines:?}");
+        assert!(lines.iter().any(|line| line == "rate: 32768"));
+        assert!(lines.iter().any(|line| line == "bias: 0x0200"));
+        assert!(lines.iter().any(|line| line == "channels[0].playing: false"));
+        assert!(lines.iter().any(|line| line == "fifo[0].queued: 0"));
     }
 }

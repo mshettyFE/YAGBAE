@@ -9,7 +9,7 @@ use std::collections::BTreeSet;
 use crate::audio::Consumer;
 
 use crate::cpu::{disassemble, CPU};
-use crate::state::{BackupState, CpuState, DmaState, InterruptState, KeypadState, Keys, PpuState, SchedulerState, TimerState, WaitState, TIMERS};
+use crate::state::{ApuState, BackupState, CpuState, DmaState, InterruptState, KeypadState, Keys, PpuState, SchedulerState, TimerState, WaitState, TIMERS};
 use crate::profile::Profile;
 use crate::trace::{CpuStep, StepKind, TimelineCapacity, TimelineEntry};
 use crate::hardware::{Hardware, HardwareState};
@@ -435,6 +435,10 @@ impl Gba {
     /// The PPU's timing and `DISPSTAT`.
     pub fn ppu_state(&self) -> PpuState {
         self.hardware.ppu_state()
+    }
+
+    pub fn apu_state(&self) -> ApuState {
+        self.hardware.apu_state()
     }
 
     /// The picture as the beam has drawn it so far

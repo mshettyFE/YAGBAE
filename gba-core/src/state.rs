@@ -266,6 +266,61 @@ pub struct EepromState {
     pub busy: bool,
 }
 
+/// One sound channel: its registers as read, whether it's playing, and the clock and counter the
+/// engine keeps (`apu.rs`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ChannelState {
+    /// `SOUNDxCNT_X` / `SOUND4CNT_H` as written: the frequency (bits 0-10) and the length-flag
+    /// (bit 14). The trigger bit isn't stored.
+    pub frequency: u16,
+    /// `SOUNDxCNT_H` / `SOUNDxCNT_L` / `SOUND3CNT_H` / `SOUND4CNT_L` as a read returns it:
+    /// duty, length data, envelope, or the wave's volume.
+    pub settings: u16,
+    /// The channel's status bit (`SOUNDCNT_X` bits 0-3): on and playing.
+    pub playing: bool,
+    /// The channel's current volume: the envelope's (0-15) for 1, 2 and 4; the wave's volume
+    /// field (0-3) for 3.
+    pub volume: u8,
+    /// The sample clock's reload, in master cycles: how often the channel steps.
+    pub reload: u32,
+    /// The length counter's remaining count.
+    pub length: u16,
+}
+
+/// One Direct Sound FIFO (`apu.rs`): the timer that clocks it, its volume, the byte it replays,
+/// and how many bytes are queued.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct FifoState {
+    /// The timer that clocks it (`SOUNDCNT_H` bits 10/14): 0 or 1.
+    pub timer: u8,
+    /// 100% (`true`) or 50% (`false`) volume (`SOUNDCNT_H` bits 2/3).
+    pub full_volume: bool,
+    /// The byte being replayed (the last one popped); 0 before any.
+    pub replay: u8,
+    /// Bytes queued and not yet replayed.
+    pub queued: usize,
+}
+
+/// The sound chip: the control registers, the master enable, the DAC's rate and bias as the host
+/// sees them, and the four PSG channels and two Direct Sound FIFOs.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ApuState {
+    pub soundcnt_l: u16,
+    pub soundcnt_h: u16,
+    pub soundcnt_x: u16,
+    pub soundbias: u16,
+    /// The master enable (`SOUNDCNT_X` bit 7): while clear, the PSG registers are gated.
+    pub enabled: bool,
+    /// The DAC's sampling rate in Hz (`SOUNDBIAS`'s cycle).
+    pub rate: u32,
+    /// The DAC's bias (`SOUNDBIAS`'s bias), the level silence sits at.
+    pub bias: u16,
+    /// Channels 1-4.
+    pub channels: [ChannelState; 4],
+    /// FIFOs A and B.
+    pub fifos: [FifoState; 2],
+}
+
 // ---------------------------------------------------------------------------------------------
 // Text
 //
@@ -447,6 +502,37 @@ impl fmt::Display for BackupState {
             number("save_changed", self.save_changed),
             format!("chip: {}", chip(&self.chip)),
         ];
+        f.write_str(&lines.join("\n"))
+    }
+}
+
+impl fmt::Display for ApuState {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let mut lines = vec![
+            half("soundcnt_l", self.soundcnt_l),
+            half("soundcnt_h", self.soundcnt_h),
+            half("soundcnt_x", self.soundcnt_x),
+            half("soundbias", self.soundbias),
+            number("enabled", self.enabled),
+            number("rate", self.rate),
+            half("bias", self.bias),
+        ];
+        for (at, channel) in self.channels.iter().enumerate() {
+            let path = |field: &str| format!("channels[{at}].{field}");
+            lines.push(half(&path("frequency"), channel.frequency));
+            lines.push(half(&path("settings"), channel.settings));
+            lines.push(number(&path("playing"), channel.playing));
+            lines.push(number(&path("volume"), channel.volume));
+            lines.push(number(&path("reload"), channel.reload));
+            lines.push(number(&path("length"), channel.length));
+        }
+        for (at, fifo) in self.fifos.iter().enumerate() {
+            let path = |field: &str| format!("fifo[{at}].{field}");
+            lines.push(number(&path("timer"), fifo.timer));
+            lines.push(number(&path("full_volume"), fifo.full_volume));
+            lines.push(half(&path("replay"), fifo.replay as u16));
+            lines.push(number(&path("queued"), fifo.queued));
+        }
         f.write_str(&lines.join("\n"))
     }
 }

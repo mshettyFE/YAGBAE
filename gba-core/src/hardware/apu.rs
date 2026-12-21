@@ -17,6 +17,7 @@ use super::dma::Dma;
 use super::io::ByteMask;
 use super::scheduler::Scheduler;
 use crate::field::Field;
+use crate::state::{ApuState, ChannelState, FifoState};
 
 mod envelope;
 mod frame_sequencer;
@@ -376,6 +377,40 @@ impl Apu {
             right: output(MASTER_VOLUME[0], PSG_ENABLED[0], FIFO_RIGHT),
             left: output(MASTER_VOLUME[1], PSG_ENABLED[1], FIFO_LEFT),
             bias: self.audio_bias() as i32,
+        }
+    }
+
+    /// The sound chip's snapshot, for a debugger's `device apu` (see `state`): the control
+    /// registers, the master enable, the DAC's rate and bias, and each channel and FIFO.
+    pub(crate) fn state(&self) -> ApuState {
+        let h = self.stored[SOUNDCNT_H_AT];
+        let reloads = [self.clocks.square(0).reload(), self.clocks.square(1).reload(), self.clocks.wave().reload(), self.clocks.noise().reload()];
+        let channel = |index: usize, frequency: u16, settings: u16, volume: u8| ChannelState {
+            frequency,
+            settings,
+            playing: self.playing[index],
+            volume,
+            reload: reloads[index],
+            length: self.lengths[index].counter(),
+        };
+        ApuState {
+            soundcnt_l: self.stored[SOUNDCNT_L_AT],
+            soundcnt_h: h,
+            soundcnt_x: self.stored[SOUNDCNT_X_AT],
+            soundbias: self.stored[SOUNDBIAS_AT],
+            enabled: self.enabled(),
+            rate: self.audio_rate(),
+            bias: self.audio_bias(),
+            channels: [
+                channel(0, self.stored[SOUND1CNT_X_AT], self.stored[SOUND1CNT_H_AT], self.ch1.volume()),
+                channel(1, self.stored[SOUND2CNT_H_AT], self.stored[SOUND2CNT_L_AT], self.ch2.volume()),
+                channel(2, self.stored[SOUND3CNT_X_AT], self.stored[SOUND3CNT_H_AT], WAVE_VOLUME.get(self.stored[SOUND3CNT_H_AT]) as u8),
+                channel(3, self.stored[SOUND4CNT_H_AT], self.stored[SOUND4CNT_L_AT], self.ch4.volume()),
+            ],
+            fifos: [
+                FifoState { timer: FIFO_TIMER[0].get(h) as u8, full_volume: FIFO_VOLUME[0].flag(h), replay: self.fifo_samples[0], queued: self.fifo_a.len },
+                FifoState { timer: FIFO_TIMER[1].get(h) as u8, full_volume: FIFO_VOLUME[1].flag(h), replay: self.fifo_samples[1], queued: self.fifo_b.len },
+            ],
         }
     }
 

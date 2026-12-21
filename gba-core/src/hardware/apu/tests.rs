@@ -64,6 +64,26 @@ fn soundbias_bias_reaches_the_mixer() {
     assert_eq!(apu.mixer().bias, 0x100, "a lower bias moves silence down");
 }
 
+/// The snapshot (`device apu`): the control registers, the master enable, the DAC's rate and
+/// bias, a triggered channel, and a queued FIFO byte.
+#[test]
+fn the_snapshot_reports_the_state() {
+    let mut apu = enabled();
+    write(&mut apu, SOUNDCNT_L, 0xFF77, ByteMask::Both);
+    write(&mut apu, SOUND1CNT_X, TRIGGER.mask() | 0x0123, ByteMask::Both);
+    write(&mut apu, FIFO_A_L, 0x0012, ByteMask::Low);
+    let state = apu.state();
+    assert!(state.enabled);
+    assert_eq!(state.soundcnt_l, 0xFF77);
+    assert_eq!(state.rate, 32_768);
+    assert_eq!(state.bias, 0x200);
+    assert!(state.channels[0].playing, "channel 1 was triggered");
+    assert_eq!(state.channels[0].frequency, 0x0123, "the frequency, without the trigger");
+    assert!(state.channels[1].reload > 0, "channel 2's clock");
+    assert_eq!(state.fifos[0].queued, 1);
+    assert_eq!(state.fifos[1].queued, 0);
+}
+
 /// A write of all ones leaves each control register's bits that exist
 #[test]
 fn control_registers_keep_the_bits_that_exist() {
