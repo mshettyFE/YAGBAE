@@ -37,12 +37,22 @@ pub struct Controls {
     pub muted: bool,
 }
 
-/// The hold actions whose chords are down this update. Recomputed each update by `dispatch`,
-/// never kept: only one-shot actions need state between the action and the run loop.
+/// The hold actions whose chords are down this update.
 #[derive(Clone, Copy, Debug, Default)]
 struct Holds {
     /// Fast-forward's chord is held.
     fast_forward: bool,
+}
+
+/// One update's input: the buttons, the hold chords, and the actions to apply.
+#[derive(Default)]
+struct Intent {
+    /// The GBA buttons held this update.
+    held: Keys,
+    /// The hold actions whose chords are down.
+    holds: Holds,
+    /// The actions to apply, in order: the chords' presses, then the queued menu clicks.
+    actions: Vec<Action>,
 }
 
 /// The key-remap window's state: whether it's showing, which binding is waiting for a key, and
@@ -118,9 +128,6 @@ pub struct Emulator {
     pub save_timer: SaveTimer,
     /// The toggled settings, and the hold flags for this update.
     pub controls: Controls,
-    /// A frame advance was asked for this update (`apply`), consumed by `logic` so a menu click
-    /// and its hotkey run a frame the same way.
-    frame_advance: bool,
     /// The last action's confirmation, shown briefly (a "toast").
     pub notice: Option<Notice>,
     /// The key-remap window (Input ▸ Remap keys…).
@@ -172,7 +179,6 @@ impl Emulator {
             config_path,
             save_timer,
             controls: Controls::default(),
-            frame_advance: false,
             notice: None,
             remap: Remap::default(),
             menu_actions: Vec::new(),
@@ -437,13 +443,20 @@ impl Emulator {
         }
     }
 
-    /// Fire the press/toggle actions whose chords were pressed, and report what they ask for.
-    /// Returns the held GBA buttons, where a button is suppressed when the key it is bound to is
-    /// the base of a *held* action chord: the chord does its action, and the game doesn't also
-    /// see the button.
-    fn dispatch(&mut self, ctx: &egui::Context) -> (Keys, Holds) {
+    /// Read this update's input (re: what needs to be done this update).
+    ///  forces the compiler to enforce the data-dependency order (read → apply → run → present)
+    ///  The *semantic* order among otherwise-independent steps
+    ///  (`set_keys` and the remap pause after the actions) is still only visible in `logic`, not enforced.
+    fn read_intent(&mut self, ctx: &egui::Context) -> Intent {
+        // While a remap row is armed, take the next key as its binding: the game sees neither
+        // keys nor hold chords until it's bound (or Escape cancels).
+        if self.remap.target.is_some() {
+            self.capture_key(ctx);
+            let actions = std::mem::take(&mut self.menu_actions);
+            return Intent { held: Keys::default(), holds: Holds::default(), actions };
+        }
         let bound = self.hotkeys.bindings();
-        let (buttons, fired, fast_forward) = ctx.input(|input| {
+        let (held, mut actions, fast_forward) = ctx.input(|input| {
             let (mut suppressed, mut fired, mut fast_forward) = (Vec::new(), Vec::new(), false);
             for &(chord, action) in &bound {
                 let held = chord.held(input);
@@ -462,21 +475,28 @@ impl Emulator {
                     fast_forward = held;
                 }
             }
-            let buttons = keys_held(&self.bindings, |key| input.key_down(key) && !suppressed.contains(&key), self.allow_opposite);
-            (buttons, fired, fast_forward)
+            let held = keys_held(&self.bindings, |key| input.key_down(key) && !suppressed.contains(&key), self.allow_opposite);
+            (held, fired, fast_forward)
         });
+        actions.append(&mut self.menu_actions);
+        Intent { held, holds: Holds { fast_forward }, actions }
+    }
 
-        for action in fired {
-            self.apply(ctx, action);
+    /// Apply this update's actions (the chords' presses, then the menu clicks), returning whether
+    /// the run loop should run a frame while paused. Runs before `set_keys` and the remap pause,
+    /// so those settle the frame whichever actions fired.
+    fn apply_actions(&mut self, ctx: &egui::Context, actions: &[Action]) -> bool {
+        let mut advance = false;
+        for &action in actions {
+            advance |= self.apply(ctx, action);
         }
-        (buttons, Holds { fast_forward })
+        advance
     }
 
     /// Apply one action: the hotkeys and the menu bar both go through here, so a menu item does
     /// exactly what its chord does. Most actions leave a notice (the transient confirmation).
-    /// A frame advance sets `frame_advance`, which `logic` reads after applying this update's
-    /// menu clicks too.
-    fn apply(&mut self, ctx: &egui::Context, action: Action) {
+    /// Returns whether the action asked the run loop to run a frame while paused.
+    fn apply(&mut self, ctx: &egui::Context, action: Action) -> bool {
         match action {
             Action::Pause => {
                 self.controls.paused = !self.controls.paused;
@@ -486,7 +506,7 @@ impl Emulator {
                 self.controls.fast_forward_toggle = !self.controls.fast_forward_toggle;
                 self.notify(if self.controls.fast_forward_toggle { "Fast-forward on" } else { "Fast-forward off" });
             }
-            Action::FrameAdvance => self.frame_advance = true,
+            Action::FrameAdvance => return true,
             Action::Reset => {
                 self.reset();
                 self.notify("Reset");
@@ -545,6 +565,7 @@ impl Emulator {
             }
             Action::FastForward => {}
         }
+        false
     }
 
     /// Show a notice: a brief confirmation at the bottom of the picture.
@@ -651,6 +672,44 @@ impl Emulator {
         }
     }
 
+    /// Run the frames this update is due, at the current speed (fast-forward, or a single frame
+    /// for a frame advance while paused). Returns how many frames ran.
+    fn run_frames(&mut self, holds: Holds, advance: bool) -> u64 {
+        let fast_forward = self.controls.fast_forward_toggle || holds.fast_forward;
+        let run = self.frames_for(fast_forward, advance);
+        for _ in 0..run {
+            self.gba.run_frame();
+        }
+        run
+    }
+
+    /// After the frames ran: hand the audio callback the console's current `SOUNDBIAS` values (a
+    /// frame may have changed them), and put the new picture on the screen.
+    fn present(&mut self, ctx: &egui::Context, ran: u64) {
+        if let Some(audio) = &self.audio {
+            audio.set_dac_rate(self.gba.audio_rate());
+            audio.set_bias(self.gba.audio_bias());
+        }
+        if ran > 0 {
+            let picture = image(self.gba.frame());
+            match &mut self.texture {
+                Some(texture) => texture.set(picture, TextureOptions::NEAREST),
+                None => self.texture = Some(ctx.load_texture("screen", picture, TextureOptions::NEAREST)),
+            }
+        }
+    }
+
+    /// The per-update bookkeeping that isn't a frame: drop an expired notice, and write the save
+    /// (and the clock) once the save has settled.
+    fn tick(&mut self) {
+        let now = self.started.elapsed();
+        self.expire_notice(now);
+        if self.save_timer.update(self.gba.save_changed(), now) {
+            self.write_save();
+            self.write_rtc();
+        }
+    }
+
     /// Hold the game paused while the remap window is open, and put back the player's pause
     /// state when it closes (a game already paused stays paused).
     fn sync_remap_pause(&mut self) {
@@ -741,50 +800,17 @@ impl Emulator {
 
 impl eframe::App for Emulator {
     fn logic(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
-        // While a remap row is armed, the next key is its new binding: the game doesn't run the
-        // actions or see the buttons until it's bound (or Escape cancels).
-        let capturing = self.remap.target.is_some();
-        if capturing {
-            self.capture_key(ctx);
-        }
-        let (held, holds) = if capturing {
-            (Keys::from_bits(0), Holds::default())
-        } else {
-            self.dispatch(ctx)
-        };
-        for action in std::mem::take(&mut self.menu_actions) {
-            self.apply(ctx, action);
-        }
-        self.gba.set_keys(held);
-        // The remap window holds the game paused (after the actions, so a Pause toggle that frame
-        // doesn't win over it).
+        //   read input (no side effects) -> apply the actions it found -> settle the frame's
+        //   keys and pause -> run the frames due -> show the result -> per-update bookkeeping.
+        let intent = self.read_intent(ctx);
+        let advance = self.apply_actions(ctx, &intent.actions);
+        // After the actions: a Reset must get this frame's keys, and a Pause toggle must not
+        // override the remap window's hold.
+        self.gba.set_keys(intent.held);
         self.sync_remap_pause();
-
-        let fast_forward = self.controls.fast_forward_toggle || holds.fast_forward;
-        let advance = std::mem::take(&mut self.frame_advance);
-        let run = self.frames_for(fast_forward, advance);
-        for _ in 0..run {
-            self.gba.run_frame();
-        }
-        // `SOUNDBIAS` may have changed while frames ran; the audio callback reads these.
-        if let Some(audio) = &self.audio {
-            audio.set_dac_rate(self.gba.audio_rate());
-            audio.set_bias(self.gba.audio_bias());
-        }
-        if run > 0 {
-            let picture = image(self.gba.frame());
-            match &mut self.texture {
-                Some(texture) => texture.set(picture, TextureOptions::NEAREST),
-                None => self.texture = Some(ctx.load_texture("screen", picture, TextureOptions::NEAREST)),
-            }
-        }
-
-        let now = self.started.elapsed();
-        self.expire_notice(now);
-        if self.save_timer.update(self.gba.save_changed(), now) {
-            self.write_save();
-            self.write_rtc();
-        }
+        let ran = self.run_frames(intent.holds, advance);
+        self.present(ctx, ran);
+        self.tick();
         ctx.request_repaint();
     }
 
@@ -903,357 +929,4 @@ pub fn save_timer(write_after_ms: u64) -> SaveTimer {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::store::Files;
-    use gba_core::crc32;
-    use gba_core::state::Layer;
-
-    const B_SELF: u32 = 0xEAFF_FFFE; // b .
-
-    fn emulator(dir: &std::path::Path) -> Emulator {
-        let build = Build {
-            rom: B_SELF.to_le_bytes().to_vec(),
-            bios: Vec::new(),
-            skip_boot: true,
-            backup_type: None,
-            rtc: false,
-        };
-        let gba = Gba::new(B_SELF.to_le_bytes().to_vec());
-        Emulator::new(Setup {
-            gba,
-            audio: None,
-            config: Config::default(),
-            config_path: dir.join("config.toml"),
-            store: Box::new(Files),
-            paths: Paths::new(&dir.join("game.gba"), None, false),
-            build,
-            rom_crc32: 0x1234_5678,
-            game_code: Some("TEST".into()),
-        })
-    }
-
-    /// "Turn on replay", then off: the state is captured and both files are written, and the
-    /// header's `state crc32=` matches the state beside it.
-    #[test]
-    fn toggling_replay_writes_a_pair() {
-        let dir = std::env::temp_dir().join(format!("gba-frontend-replay-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        let mut emulator = emulator(&dir);
-
-        let cycle = emulator.gba.cycles();
-        let _ = emulator.toggle_replay();
-        assert!(emulator.recording.is_some(), "the start state was captured and the log opened");
-        let _ = emulator.toggle_replay();
-        assert!(emulator.recording.is_none(), "turning it off clears the recording");
-
-        let replay = std::fs::read_to_string(&emulator.paths.replay).unwrap();
-        let state = std::fs::read(&emulator.paths.state).unwrap();
-        assert!(replay.starts_with("rom crc32=12345678 code=TEST\n"), "{replay}");
-        assert!(replay.contains(&format!("state crc32={:08x}", crc32(&state))), "the header names the state beside it: {replay}");
-        assert!(replay.ends_with(&format!("---\n{cycle} -")), "the log starts at the captured cycle: {replay}");
-        std::fs::remove_dir_all(&dir).ok();
-    }
-
-    /// The timeline toggle turns tracing on with the configured rings and off again; the dump
-    /// writes the timeline, and an active recording's pair.
-    #[test]
-    fn timeline_toggle_and_dump() {
-        let dir = std::env::temp_dir().join(format!("gba-frontend-timeline-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        let mut emulator = emulator(&dir);
-
-        let _ = emulator.toggle_timeline();
-        assert!(emulator.gba.timeline_enabled(), "the toggle turned it on");
-        emulator.gba.run(1);
-        let _ = emulator.dump();
-        let timeline = std::fs::read_to_string(&emulator.paths.timeline).unwrap();
-        assert!(timeline.starts_with("# timeline:"), "{timeline}");
-
-        let _ = emulator.toggle_timeline();
-        assert!(!emulator.gba.timeline_enabled(), "the toggle turned it off");
-
-        let _ = emulator.toggle_replay();
-        emulator.gba.run(1);
-        let _ = emulator.dump();
-        assert!(emulator.paths.replay.exists() && emulator.paths.state.exists(), "the pair is written");
-        std::fs::remove_dir_all(&dir).ok();
-    }
-
-    /// Pausing stops frames; a frame advance runs exactly one; fast-forward multiplies.
-    #[test]
-    fn run_control() {
-        let dir = std::env::temp_dir().join(format!("gba-frontend-run-{}", std::process::id()));
-        let mut emulator = emulator(&dir);
-
-        emulator.controls.paused = true;
-        assert_eq!(emulator.frames_for(false, false), 0, "paused: no frames");
-        assert_eq!(emulator.frames_for(false, true), 1, "a frame advance while paused");
-        emulator.controls.paused = false;
-        let normally = emulator.frames_for(false, false);
-        assert_eq!(emulator.frames_for(true, false), normally * 4, "fast-forward is a multiple");
-    }
-
-    /// Fullscreen fits the screen at the largest integer scale, whatever `video.scale` says;
-    /// windowed keeps the fixed scale.
-    #[test]
-    fn fullscreen_fits_the_screen() {
-        let dir = std::env::temp_dir().join(format!("gba-frontend-scale-{}", std::process::id()));
-        let mut emulator = emulator(&dir);
-        let monitor = egui::vec2(1920.0, 1080.0);
-        emulator.scale = 5;
-        assert_eq!(emulator.scale_px(false, monitor, 1.0), 5.0, "windowed keeps the setting");
-        assert_eq!(emulator.scale_px(true, monitor, 1.0), 6.0, "fullscreen fits the screen");
-        emulator.scale = 0;
-        assert_eq!(emulator.scale_px(false, egui::vec2(1000.0, 800.0), 1.0), 4.0, "scale 0 fits the window");
-        assert_eq!(emulator.scale_px(true, egui::vec2(960.0, 540.0), 2.0), 6.0, "the fit is in physical pixels");
-        std::fs::remove_dir_all(&dir).ok();
-    }
-
-    /// The fullscreen action flips the setting, sends the viewport command, and writes the
-    /// setting back (`video.fullscreen`), so the next start opens fullscreen.
-    #[test]
-    fn fullscreen_writes_the_config() {
-        let dir = std::env::temp_dir().join(format!("gba-frontend-fullscreen-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        let mut emulator = emulator(&dir);
-        let ctx = egui::Context::default();
-        assert!(!emulator.fullscreen && !emulator.config.video.fullscreen, "off by default");
-        emulator.toggle_fullscreen(&ctx);
-        assert!(emulator.fullscreen && emulator.config.video.fullscreen, "the toggle turned it on and kept it");
-        let text = std::fs::read_to_string(&emulator.config_path).unwrap();
-        assert!(text.contains("fullscreen = true"), "{text}");
-        emulator.toggle_fullscreen(&ctx);
-        assert!(!emulator.fullscreen && !emulator.config.video.fullscreen, "and back off");
-        std::fs::remove_dir_all(&dir).ok();
-    }
-
-    /// A menu item is just an action: applying one does what its hotkey does, and `checked`
-    /// reports the toggles the bar's check marks show.
-    #[test]
-    fn menu_actions_match_the_hotkeys() {
-        let dir = std::env::temp_dir().join(format!("gba-frontend-menu-{}", std::process::id()));
-        let mut emulator = emulator(&dir);
-        let ctx = egui::Context::default();
-        assert!(!emulator.checked(Action::Pause) && !emulator.checked(Action::Mute), "nothing toggled yet");
-        assert!(emulator.checked(Action::ToggleLayer(Layer::Bg0)), "layers start visible");
-
-        emulator.apply(&ctx, Action::Pause);
-        emulator.apply(&ctx, Action::Mute);
-        emulator.apply(&ctx, Action::FrameAdvance);
-        assert!(emulator.frame_advance, "a frame advance was asked for");
-        assert!(emulator.checked(Action::Pause) && emulator.checked(Action::Mute), "the toggles show");
-
-        emulator.apply(&ctx, Action::Pause);
-        assert!(!emulator.checked(Action::Pause), "and off again");
-    }
-
-    /// `checked` reads each toggle from whoever owns it: the frontend (`Controls`), the console
-    /// (the timeline), the recording, and the viewport. A non-toggle is never checked.
-    #[test]
-    fn checked_reports_each_owner() {
-        let dir = std::env::temp_dir().join(format!("gba-frontend-checked-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        let mut emulator = emulator(&dir);
-        let ctx = egui::Context::default();
-        assert!(!emulator.checked(Action::Fullscreen) && !emulator.checked(Action::TimelineToggle) && !emulator.checked(Action::ReplayRecord));
-
-        emulator.apply(&ctx, Action::Fullscreen);
-        emulator.apply(&ctx, Action::TimelineToggle);
-        emulator.apply(&ctx, Action::ReplayRecord);
-        assert!(emulator.checked(Action::Fullscreen), "the frontend's fullscreen");
-        assert!(emulator.checked(Action::TimelineToggle), "the console's timeline");
-        assert!(emulator.checked(Action::ReplayRecord), "the recording");
-        assert!(!emulator.checked(Action::Screenshot), "a non-toggle is never checked");
-        std::fs::remove_dir_all(&dir).ok();
-    }
-
-    /// An action leaves a notice describing what it did: the state a toggle ended in, a file it
-    /// wrote, or why it was refused.
-    #[test]
-    fn actions_leave_a_notice() {
-        let dir = std::env::temp_dir().join(format!("gba-frontend-notice-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        let mut emulator = emulator(&dir);
-        let ctx = egui::Context::default();
-        assert!(emulator.notice.is_none(), "nothing yet");
-
-        emulator.apply(&ctx, Action::Pause);
-        let notice = emulator.notice.as_ref().unwrap();
-        assert_eq!((notice.text.as_str(), notice.error), ("Paused", false));
-
-        emulator.volume = 50;
-        emulator.apply(&ctx, Action::VolumeUp);
-        assert_eq!(emulator.notice.as_ref().unwrap().text, "Volume 60%", "the new value");
-
-        emulator.apply(&ctx, Action::SaveState(1));
-        assert_eq!(emulator.notice.as_ref().unwrap().text, "Saved state 1");
-        assert!(dir.join("game.ss1").exists(), "and the slot was written");
-
-        emulator.apply(&ctx, Action::LoadState(5));
-        let notice = emulator.notice.as_ref().unwrap();
-        assert_eq!((notice.text.as_str(), notice.error), ("No state in slot 5", true), "a refusal is an error notice");
-        std::fs::remove_dir_all(&dir).ok();
-    }
-
-    /// A notice is dropped once it's been up for its time.
-    #[test]
-    fn a_notice_expires() {
-        let dir = std::env::temp_dir().join(format!("gba-frontend-notice-expiry-{}", std::process::id()));
-        let mut emulator = emulator(&dir);
-        emulator.notify("hello");
-        let at = emulator.notice.as_ref().unwrap().shown_at;
-        emulator.expire_notice(at);
-        assert!(emulator.notice.is_some(), "still up the moment it appeared");
-        emulator.expire_notice(at + NOTICE_DURATION);
-        assert!(emulator.notice.is_none(), "gone after its time");
-    }
-
-    /// A layer toggle hides the layer (and shows it again), the notice says which way, and the
-    /// menu's check marks follow.
-    #[test]
-    fn layer_toggles_hide_a_layer() {
-        let dir = std::env::temp_dir().join(format!("gba-frontend-layer-{}", std::process::id()));
-        let mut emulator = emulator(&dir);
-        let ctx = egui::Context::default();
-        assert!(!emulator.gba.layer_hidden(Layer::Bg0), "shown at the start");
-        assert!(emulator.checked(Action::ToggleLayer(Layer::Bg0)), "so the menu checks it");
-
-        emulator.apply(&ctx, Action::ToggleLayer(Layer::Bg0));
-        assert!(emulator.gba.layer_hidden(Layer::Bg0), "hidden");
-        assert!(!emulator.checked(Action::ToggleLayer(Layer::Bg0)), "the menu shows it hidden");
-        assert_eq!(emulator.notice.as_ref().unwrap().text, "BG0 hidden");
-
-        emulator.apply(&ctx, Action::ToggleLayer(Layer::Bg0));
-        assert!(!emulator.gba.layer_hidden(Layer::Bg0), "shown again");
-        assert!(emulator.checked(Action::ToggleLayer(Layer::Bg0)));
-        assert_eq!(emulator.notice.as_ref().unwrap().text, "BG0 shown");
-    }
-
-    /// Reset builds a fresh console from the same ROM, carrying over the session's tracing (and
-    /// dropping an input recording, whose run is over).
-    #[test]
-    fn reset_starts_a_fresh_console() {
-        let dir = std::env::temp_dir().join(format!("gba-frontend-reset-{}", std::process::id()));
-        let mut emulator = emulator(&dir);
-        let fresh = emulator.gba.cycles();
-        emulator.gba.run(1000);
-        assert!(emulator.gba.cycles() > fresh, "the console has run");
-        emulator.gba.enable_timeline(emulator.timeline_capacity);
-        let _ = emulator.toggle_replay();
-        assert!(emulator.recording.is_some());
-
-        emulator.reset();
-        assert_eq!(emulator.gba.cycles(), fresh, "a fresh console's time is back");
-        assert!(emulator.gba.timeline_enabled(), "tracing is re-attached");
-        assert!(emulator.recording.is_none(), "the recording is dropped");
-    }
-
-    /// A button's key, from the live bindings.
-    fn key_of(bindings: &[(egui::Key, Button)], button: Button) -> egui::Key {
-        bindings.iter().find(|&&(_, each)| each == button).unwrap().0
-    }
-
-    /// A rebind goes through `Input`'s checks (a taken key is refused), updates the live
-    /// bindings, and writes the configuration back.
-    #[test]
-    fn rebinding_updates_the_bindings_and_the_file() {
-        let dir = std::env::temp_dir().join(format!("gba-frontend-remap-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        let mut emulator = emulator(&dir);
-
-        assert_eq!(emulator.rebind_button(Button::A, egui::Key::K), Ok(()));
-        assert_eq!(key_of(&emulator.bindings, Button::A), egui::Key::K);
-        assert!(emulator.rebind_button(Button::A, egui::Key::Z).is_err(), "Z is B's key");
-        assert_eq!(key_of(&emulator.bindings, Button::A), egui::Key::K, "a refusal changes nothing");
-
-        let chord = Chord { ctrl: true, shift: false, alt: false, key: egui::Key::F };
-        assert_eq!(emulator.rebind_action(Action::Pause, Some(chord)), Ok(()));
-        assert_eq!(emulator.hotkeys.get(Action::Pause), Some(chord));
-        assert!(emulator.rebind_action(Action::Pause, Some(Chord::key(egui::Key::Tab))).is_err(), "Tab is fast_forward's");
-        assert_eq!(emulator.hotkeys.get(Action::Pause), Some(chord), "the refusal left it alone");
-
-        let text = std::fs::read_to_string(&emulator.config_path).unwrap();
-        assert!(text.contains("a = \"K\""), "{text}");
-        assert!(text.contains("pause = \"Ctrl+F\""), "{text}");
-        std::fs::remove_dir_all(&dir).ok();
-    }
-
-    /// Arming a row and pressing a key binds it (the capture reads the frame's key event);
-    /// Escape cancels without binding.
-    #[test]
-    fn capturing_a_key_rebinds_or_cancels() {
-        let dir = std::env::temp_dir().join(format!("gba-frontend-capture-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        let mut emulator = emulator(&dir);
-        let ctx = egui::Context::default();
-
-        let press = |key: egui::Key| egui::RawInput {
-            events: vec![egui::Event::Key { key, physical_key: None, pressed: true, repeat: false, modifiers: egui::Modifiers::default() }],
-            ..Default::default()
-        };
-
-        emulator.remap.target = Some(RemapTarget::Button(Button::A));
-        let _ = ctx.run_ui(press(egui::Key::K), |ui| emulator.capture_key(ui.ctx()));
-        assert_eq!(key_of(&emulator.bindings, Button::A), egui::Key::K);
-        assert!(emulator.remap.target.is_none(), "the row is disarmed after binding");
-
-        emulator.remap.target = Some(RemapTarget::Button(Button::B));
-        let _ = ctx.run_ui(press(egui::Key::Escape), |ui| emulator.capture_key(ui.ctx()));
-        assert!(emulator.remap.target.is_none(), "Escape cancels");
-        assert_eq!(key_of(&emulator.bindings, Button::B), egui::Key::Z, "B is unchanged");
-        std::fs::remove_dir_all(&dir).ok();
-    }
-
-    /// The remap window pauses the game while it's open, and closing it puts back whatever the
-    /// player had: running stays running, already-paused stays paused.
-    #[test]
-    fn the_remap_window_pauses_and_restores() {
-        let dir = std::env::temp_dir().join(format!("gba-frontend-remap-pause-{}", std::process::id()));
-        let mut emulator = emulator(&dir);
-
-        emulator.remap.open = true;
-        emulator.sync_remap_pause();
-        assert!(emulator.controls.paused, "opening the window pauses");
-        emulator.remap.open = false;
-        emulator.sync_remap_pause();
-        assert!(!emulator.controls.paused, "closing resumes a game that was running");
-
-        emulator.controls.paused = true;
-        emulator.remap.open = true;
-        emulator.sync_remap_pause();
-        assert!(emulator.controls.paused, "still paused while open");
-        emulator.remap.open = false;
-        emulator.sync_remap_pause();
-        assert!(emulator.controls.paused, "a game paused by the player stays paused on close");
-    }
-
-    /// A run-time setting change is written back to the configuration file.
-    #[test]
-    fn set_volume_writes_the_config() {
-        let dir = std::env::temp_dir().join(format!("gba-frontend-config-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        let mut emulator = emulator(&dir);
-        emulator.set_volume(40);
-        let text = std::fs::read_to_string(&emulator.config_path).unwrap();
-        assert!(text.contains("volume = 40"), "{text}");
-        std::fs::remove_dir_all(&dir).ok();
-    }
-
-    /// A save state round-trips through a slot file beside the save.
-    #[test]
-    fn save_and_load_state_slots() {
-        let dir = std::env::temp_dir().join(format!("gba-frontend-state-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        let mut emulator = emulator(&dir);
-        emulator.gba.run(1000);
-        let cycle = emulator.gba.cycles();
-        let _ = emulator.save_state(2);
-        assert!(dir.join("game.ss2").exists(), "the slot was written");
-        emulator.gba.run(1000);
-        assert_ne!(emulator.gba.cycles(), cycle, "the machine moved on");
-        let _ = emulator.load_state(2);
-        assert_eq!(emulator.gba.cycles(), cycle, "the slot is back");
-        std::fs::remove_dir_all(&dir).ok();
-    }
-}
+mod tests;

@@ -118,7 +118,11 @@ absolute ones; no `~`), and there are no comments to keep.
   all), and `Files`, the native store (the atomic write; missing directories created). The ROM
   and the BIOS aren't stored data, so `main.rs` reads them directly.
 - `app.rs`: the thin eframe layer: per update, keys in, frames run, the picture updated, the
-  save written when due; drawing. `Emulator::new(Setup)` derives the live bindings, pacing,
+  save written when due; drawing. `logic` runs one update as **named phases whose order is
+  explicit** (`read_intent` → `apply_actions` → `set_keys` / `sync_remap_pause` → `run_frames` →
+  `present` → `tick`), passing the input between them as values (`Intent`, the advance flag)
+  rather than state on the emulator, so a phase can't be silently skipped or reordered.
+  `Emulator::new(Setup)` derives the live bindings, pacing,
   volume and timeline rings from the configuration, so a caller (or the tests) can't drift from
   it. `reset` rebuilds the console from `Build`, seeding the backup chip with its current
   contents and the clock with its current time, and re-attaching tracing and sound. The menu bar
