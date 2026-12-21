@@ -181,7 +181,7 @@ fn run(rom_path: &Path, config: Option<PathBuf>) -> Result<(), String> {
     // Sound: the core queues mixed samples, the sink resamples and plays them.
     let audio = {
         let consumer = gba.enable_audio(audio::QUEUE);
-        match audio::Audio::start(consumer, gba.audio_rate(), gba.audio_bias()) {
+        match audio::Audio::start(consumer, gba.audio_rate(), gba.audio_bias(), config.audio.volume) {
             Ok(audio) => {
                 println!("audio: on");
                 Some(audio)
@@ -196,6 +196,7 @@ fn run(rom_path: &Path, config: Option<PathBuf>) -> Result<(), String> {
     let emulator = Emulator {
         gba,
         audio,
+        volume: config.audio.volume,
         bindings: config.input.buttons.bindings(),
         hotkeys: config.input.hotkeys.clone(),
         allow_opposite: config.input.allow_opposite_directions,

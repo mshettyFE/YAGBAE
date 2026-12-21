@@ -103,6 +103,10 @@ impl Chord {
         Chord { ctrl: false, shift: true, alt: false, key }
     }
 
+    pub const fn ctrl(key: egui::Key) -> Chord {
+        Chord { ctrl: true, shift: false, alt: false, key }
+    }
+
     /// Whether the chord has a modifier (a modified chord, rather than a bare key).
     pub const fn has_modifiers(self) -> bool {
         self.ctrl || self.shift || self.alt
@@ -189,6 +193,9 @@ pub enum Action {
     TimelineToggle,
     Dump,
     Overlay,
+    Mute,
+    VolumeUp,
+    VolumeDown,
 }
 
 /// How an action reacts to its chord.
@@ -223,6 +230,9 @@ const ACTION_INFO: &[ActionInfo] = &[
     ActionInfo { action: Action::TimelineToggle, name: "timeline", kind: ActionKind::Toggle, default: Some(Chord::shift(egui::Key::T)) },
     ActionInfo { action: Action::Dump, name: "dump", kind: ActionKind::Press, default: Some(Chord::shift(egui::Key::D)) },
     ActionInfo { action: Action::Overlay, name: "overlay", kind: ActionKind::Toggle, default: Some(Chord::key(egui::Key::F10)) },
+    ActionInfo { action: Action::Mute, name: "mute", kind: ActionKind::Toggle, default: Some(Chord::key(egui::Key::M)) },
+    ActionInfo { action: Action::VolumeUp, name: "volume_up", kind: ActionKind::Repeat, default: Some(Chord::ctrl(egui::Key::ArrowUp)) },
+    ActionInfo { action: Action::VolumeDown, name: "volume_down", kind: ActionKind::Repeat, default: Some(Chord::ctrl(egui::Key::ArrowDown)) },
 ];
 
 impl Action {

@@ -15,6 +15,8 @@ fn the_default_file() {
     for line in [
         "[system]",
         "skip_boot = true",
+        "[audio]",
+        "volume = 100",
         "[video]",
         "scale = 0",
         "pacing = \"timer\"",
@@ -78,6 +80,9 @@ fn every_setting() {
         scale = 4
         pacing = "vsync"
 
+        [audio]
+        volume = 50
+
         [input]
         allow_opposite_directions = true
 
@@ -91,6 +96,7 @@ fn every_setting() {
     let config = Config::parse(text).unwrap();
     assert_eq!(config.system, System { bios: Some("~/gba/bios.bin".into()), skip_boot: false });
     assert_eq!(config.video, Video { scale: 4, pacing: Pacing::Vsync, fast_forward: Video::default().fast_forward });
+    assert_eq!(config.audio, Audio { volume: 50 });
     assert!(config.input.allow_opposite_directions);
     assert_eq!(config.input.buttons.start, egui::Key::Space);
     assert_eq!(config.saves, Saves { directory: Some("/saves".into()), write_after_ms: 250 });
@@ -157,6 +163,7 @@ fn mistakes() {
         ("[input.hotkeys]\npause = \"S\"", "input.hotkeys.pause"), // S is button R's
         ("[video]\npacing = \"fast\"", "fast"),
         ("[video]\nscale = 17", "video.scale is 17"),
+        ("[audio]\nvolume = 200", "audio.volume is 200"),
         ("[games.BPEE]\nbackup_type = \"sram\"", "games"), // per-game overrides are in games.toml
         ("[video\n", "line 1"),
     ];

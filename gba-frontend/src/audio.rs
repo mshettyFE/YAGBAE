@@ -8,7 +8,7 @@
 //! The driver (`Output::fill`) is shared with the headless `wav` dump; only the sink differs.
 
 use std::sync::Arc;
-use std::sync::atomic::{AtomicU16, AtomicU32, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicU16, AtomicU32, AtomicU8, AtomicUsize, Ordering};
 
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
 use gba_core::audio::{Consumer, Output, Sample};
@@ -28,12 +28,14 @@ pub struct Audio {
     /// Frames the device asked for but the queue couldn't supply, since start: the crackle
     /// signal, read by the overlay.
     underruns: Arc<AtomicUsize>,
+    /// The output volume, 0-100 (%), read by the callback.
+    volume: Arc<AtomicU8>,
 }
 
 impl Audio {
     /// Start playing `consumer` on the default output device, resampling from `dac_rate` and
     /// centering on `bias`. `Err` is why there is no sound; the caller logs it and runs silent.
-    pub fn start(consumer: Consumer, dac_rate: u32, bias: u16) -> Result<Audio, String> {
+    pub fn start(consumer: Consumer, dac_rate: u32, bias: u16, volume: u8) -> Result<Audio, String> {
         let device = cpal::default_host().default_output_device().ok_or_else(|| "no output device".to_string())?;
         let supported = device.default_output_config().map_err(|error| format!("no output config: {error}"))?;
         let sample_format = supported.sample_format();
@@ -42,13 +44,14 @@ impl Audio {
         let device_rate = config.sample_rate;
         let rate = Arc::new(AtomicU32::new(dac_rate));
         let bias = Arc::new(AtomicU16::new(bias));
+        let volume = Arc::new(AtomicU8::new(volume.min(100)));
         let underruns = Arc::new(AtomicUsize::new(0));
         let output = Output::new(consumer, dac_rate, device_rate);
 
         // F32 and I16 cover the common outputs; anything else runs silent rather than guessing.
         let stream = match sample_format {
             cpal::SampleFormat::F32 => {
-                let (mut output, rate, bias, underruns, mut scratch) = (output, Arc::clone(&rate), Arc::clone(&bias), Arc::clone(&underruns), Vec::new());
+                let (mut output, rate, bias, underruns, volume, mut scratch) = (output, Arc::clone(&rate), Arc::clone(&bias), Arc::clone(&underruns), Arc::clone(&volume), Vec::new());
                 device.build_output_stream(config, move |data: &mut [f32], _| {
                     let frames = data.len() / channels;
                     let produced = resample(&mut output, &rate, &mut scratch, frames);
@@ -56,9 +59,10 @@ impl Audio {
                         underruns.fetch_add(frames - produced, Ordering::Relaxed);
                     }
                     let bias = bias.load(Ordering::Relaxed);
+                    let gain = volume.load(Ordering::Relaxed) as f32 / 100.0;
                     for (frame, chunk) in data.chunks_mut(channels).enumerate().take(produced) {
                         let [left, right] = scratch[frame].to_f32(bias);
-                        interleave(chunk, left, right);
+                        interleave(chunk, left * gain, right * gain);
                     }
                     for out in &mut data[produced * channels..] {
                         *out = 0.0; // underrun: silence
@@ -66,7 +70,7 @@ impl Audio {
                 }, |error| eprintln!("audio: {error}"), None)
             }
             cpal::SampleFormat::I16 => {
-                let (mut output, rate, bias, underruns, mut scratch) = (output, Arc::clone(&rate), Arc::clone(&bias), Arc::clone(&underruns), Vec::new());
+                let (mut output, rate, bias, underruns, volume, mut scratch) = (output, Arc::clone(&rate), Arc::clone(&bias), Arc::clone(&underruns), Arc::clone(&volume), Vec::new());
                 device.build_output_stream(config, move |data: &mut [i16], _| {
                     let frames = data.len() / channels;
                     let produced = resample(&mut output, &rate, &mut scratch, frames);
@@ -74,9 +78,10 @@ impl Audio {
                         underruns.fetch_add(frames - produced, Ordering::Relaxed);
                     }
                     let bias = bias.load(Ordering::Relaxed);
+                    let gain = volume.load(Ordering::Relaxed) as i32;
                     for (frame, chunk) in data.chunks_mut(channels).enumerate().take(produced) {
                         let [left, right] = scratch[frame].to_i16(bias);
-                        interleave(chunk, left, right);
+                        interleave(chunk, (left as i32 * gain / 100) as i16, (right as i32 * gain / 100) as i16);
                     }
                     for out in &mut data[produced * channels..] {
                         *out = 0; // underrun: silence
@@ -87,7 +92,7 @@ impl Audio {
         }
         .map_err(|error| format!("couldn't build the output stream: {error}"))?;
         stream.play().map_err(|error| format!("couldn't start the stream: {error}"))?;
-        Ok(Audio { _stream: stream, dac_rate: rate, bias, underruns })
+        Ok(Audio { _stream: stream, dac_rate: rate, bias, underruns, volume })
     }
 
     /// The DAC rate changed (`SOUNDBIAS`); the callback picks it up on the next buffer.
@@ -98,6 +103,11 @@ impl Audio {
     /// The DAC bias changed (`SOUNDBIAS`); likewise.
     pub fn set_bias(&self, bias: u16) {
         self.bias.store(bias, Ordering::Relaxed);
+    }
+
+    /// The output volume changed (0-100%); the callback applies it on the next buffer.
+    pub fn set_volume(&self, volume: u8) {
+        self.volume.store(volume.min(100), Ordering::Relaxed);
     }
 
     /// Frames the device asked for but the queue couldn't supply, since start (crackle).

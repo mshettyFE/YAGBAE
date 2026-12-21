@@ -20,6 +20,8 @@ use crate::store::Store;
 /// The window's size when the config asks for "the largest that fits" (scale 0).
 pub const DEFAULT_WINDOW_SCALE: u32 = 3;
 const SCREEN: [f32; 2] = [SCREEN_WIDTH as f32, SCREEN_HEIGHT as f32];
+/// One step of volume up/down (percent).
+const VOLUME_STEP: u8 = 10;
 
 /// The flags the toggle actions flip, and the pause.
 /// Hold flags are per-update, not kept here.
@@ -29,6 +31,8 @@ pub struct Controls {
     pub fast_forward_toggle: bool,
     /// The FPS / audio-health overlay (F10).
     pub overlay: bool,
+    /// Muted (`mute`); the volume itself is kept, so unmuting restores it.
+    pub muted: bool,
 }
 
 /// What this update's actions ask for, besides their own side effects.
@@ -57,6 +61,8 @@ pub struct Emulator {
     pub store: Box<dyn Store>,
     /// The playing audio stream, if one started (`None` without an output device).
     pub audio: Option<Audio>,
+    /// The output volume, 0-100 (%), while not muted (`config.audio.volume` at start).
+    pub volume: u8,
     pub save_timer: SaveTimer,
     /// Where a screenshot goes: `<rom name>.png`.
     pub screenshot_path: PathBuf,
@@ -82,6 +88,13 @@ pub struct Emulator {
 }
 
 impl Emulator {
+    /// The effective output volume (mute included) to the sink, if there is one.
+    fn apply_volume(&self) {
+        if let Some(audio) = &self.audio {
+            audio.set_volume(if self.controls.muted { 0 } else { self.volume });
+        }
+    }
+
     /// Write the save file, if the console has a backup. Errors are reported, not fatal: the
     /// game goes on, and the next change tries again.
     fn write_save(&self) {
@@ -227,6 +240,19 @@ impl Emulator {
                 Action::TimelineToggle => self.toggle_timeline(),
                 Action::Dump => self.dump(),
                 Action::Overlay => self.controls.overlay = !self.controls.overlay,
+                Action::Mute => {
+                    self.controls.muted = !self.controls.muted;
+                    self.apply_volume();
+                }
+                Action::VolumeUp => {
+                    self.volume = (self.volume + VOLUME_STEP).min(100);
+                    self.controls.muted = false;
+                    self.apply_volume();
+                }
+                Action::VolumeDown => {
+                    self.volume = self.volume.saturating_sub(VOLUME_STEP);
+                    self.apply_volume();
+                }
                 Action::FastForward => {}
             }
         }
@@ -301,7 +327,8 @@ impl eframe::App for Emulator {
             let fps = self.frames as f64 / self.started.elapsed().as_secs_f64().max(1e-9);
             let underruns = self.audio.as_ref().map_or(0, Audio::underruns);
             let dropped = self.gba.audio_dropped().unwrap_or(0);
-            let text = format!("{fps:.1} fps\nunderruns {underruns}\ndropped {dropped}");
+            let volume = if self.controls.muted { "muted".to_string() } else { format!("{}%", self.volume) };
+            let text = format!("{fps:.1} fps\nvolume {volume}\nunderruns {underruns}\ndropped {dropped}");
             ui.painter().text(
                 area.left_top() + vec2(8.0, 8.0),
                 egui::Align2::LEFT_TOP,
@@ -352,6 +379,7 @@ mod tests {
             rtc_path: None,
             store: Box::new(Files),
             audio: None,
+            volume: 100,
             save_timer: save_timer(1000),
             screenshot_path: dir.join("game.png"),
             controls: Controls::default(),

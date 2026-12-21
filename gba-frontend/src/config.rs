@@ -21,6 +21,7 @@ const MAX_SCALE: u32 = 16;
 #[serde(deny_unknown_fields)]
 pub struct Config {
     pub system: System,
+    pub audio: Audio,
     pub video: Video,
     pub input: Input,
     pub saves: Saves,
@@ -40,6 +41,20 @@ pub struct System {
 impl Default for System {
     fn default() -> System {
         System { bios: None, skip_boot: true }
+    }
+}
+
+/// Sound output: the host's, not the machine's.
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct Audio {
+    /// Output volume, 0-100 (%). The `mute` action is separate.
+    pub volume: u8,
+}
+
+impl Default for Audio {
+    fn default() -> Audio {
+        Audio { volume: 100 }
     }
 }
 
@@ -254,6 +269,9 @@ impl Config {
         let config: Config = Value::Table(table).try_into().map_err(|error: toml::de::Error| error.to_string())?;
         if config.video.scale > MAX_SCALE {
             return Err(format!("video.scale is {}; at most {MAX_SCALE} (0 = the largest that fits)", config.video.scale));
+        }
+        if config.audio.volume > 100 {
+            return Err(format!("audio.volume is {}; at most 100", config.audio.volume));
         }
         for (name, size) in config.debug.timeline.sizes() {
             if size == 0 {
