@@ -128,6 +128,38 @@ fn timer_pacing() {
     assert_eq!(emulator.frames_for(Duration::from_secs(1), false, false), 0, "the given-up time isn't retried");
 }
 
+/// Slow motion runs a fraction of the paced frames (the remainder carries) and fast-forward
+/// multiplies. Vsync pacing, so the result doesn't depend on wall-clock time.
+#[test]
+fn slow_motion_and_fast_forward_scale_the_frames() {
+    let dir = std::env::temp_dir().join(format!("gba-frontend-speed-{}", std::process::id()));
+    let mut emulator = emulator(&dir);
+    emulator.pacing = Pacing::Vsync;
+    emulator.fast_forward = 4;
+    emulator.config.video.slow_motion = 2;
+
+    assert_eq!(emulator.frames_for(Duration::ZERO, false, false), 1, "full speed runs a frame an update");
+    emulator.controls.slow_motion = true;
+    assert_eq!(emulator.frames_for(Duration::ZERO, false, false), 0, "half speed owes a frame on the first update");
+    assert_eq!(emulator.frames_for(Duration::ZERO, false, false), 1, "and runs it on the second");
+    emulator.controls.slow_motion = false;
+    assert_eq!(emulator.frames_for(Duration::ZERO, true, false), 4, "fast-forward multiplies");
+}
+
+/// The slow-motion action flips its toggle, and the menu's check mark follows.
+#[test]
+fn slow_motion_toggles() {
+    let dir = std::env::temp_dir().join(format!("gba-frontend-slow-{}", std::process::id()));
+    let mut emulator = emulator(&dir);
+    let ctx = egui::Context::default();
+
+    emulator.apply(&ctx, Action::SlowMotion);
+    assert!(emulator.controls.slow_motion && emulator.checked(Action::SlowMotion));
+    assert_eq!(emulator.notice.as_ref().unwrap().text, "Slow motion on");
+    emulator.apply(&ctx, Action::SlowMotion);
+    assert!(!emulator.controls.slow_motion);
+}
+
 /// Fullscreen fits the screen at the largest integer scale, whatever `video.scale` says;
 /// windowed keeps the fixed scale.
 #[test]

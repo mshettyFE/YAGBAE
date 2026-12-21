@@ -31,6 +31,8 @@ const NOTICE_DURATION: Duration = Duration::from_secs(2);
 pub struct Controls {
     pub paused: bool,
     pub fast_forward_toggle: bool,
+    /// Run below the GBA's rate (`video.slow_motion`).
+    pub slow_motion: bool,
     /// The FPS / audio-health overlay (F10).
     pub overlay: bool,
     /// Muted (`mute`); the volume itself is kept, so unmuting restores it.
@@ -128,6 +130,8 @@ pub struct Emulator {
     pub save_timer: SaveTimer,
     /// The toggled settings, and the hold flags for this update.
     pub controls: Controls,
+    /// The fractional part of a slow-motion frame not yet run (see `frames_for`).
+    pub speed_carry: u64,
     /// The last action's confirmation, shown briefly (a "toast").
     pub notice: Option<Notice>,
     /// The key-remap window (Input ▸ Remap keys…).
@@ -184,6 +188,7 @@ impl Emulator {
             config_path,
             save_timer,
             controls: Controls::default(),
+            speed_carry: 0,
             notice: None,
             remap: Remap::default(),
             menu_actions: Vec::new(),
@@ -517,6 +522,10 @@ impl Emulator {
                 self.reset();
                 self.notify("Reset");
             }
+            Action::SlowMotion => {
+                self.controls.slow_motion = !self.controls.slow_motion;
+                self.notify(if self.controls.slow_motion { "Slow motion on" } else { "Slow motion off" });
+            }
             Action::ToggleLayer(layer) => {
                 let hidden = self.gba.layer_hidden(layer);
                 self.gba.set_layer_hidden(layer, !hidden);
@@ -607,6 +616,7 @@ impl Emulator {
         match action {
             Action::Pause => self.controls.paused,
             Action::FastForwardToggle => self.controls.fast_forward_toggle,
+            Action::SlowMotion => self.controls.slow_motion,
             Action::Fullscreen => self.fullscreen,
             Action::Mute => self.controls.muted,
             Action::Overlay => self.controls.overlay,
@@ -658,20 +668,33 @@ impl Emulator {
         }
     }
 
-    /// How many frames to run this update, `elapsed` into real time.
+    /// How many frames to run this update, `elapsed` into real time: none while paused (unless a
+    /// frame advance fired), otherwise the frames the clock owes times the speed. Fast-forward is
+    /// a multiple, slow motion a divisor whose remainder is carried, so it runs a frame every few
+    /// updates rather than none. The clock (`paced`) counts real frames, so a multiple never
+    /// disturbs what `frames_due` targets and subtracts.
     fn frames_for(&mut self, elapsed: Duration, fast_forward: bool, advance: bool) -> u64 {
         if self.controls.paused {
             return u64::from(advance);
         }
-        let speed = if fast_forward { u64::from(self.fast_forward.max(1)) } else { 1 };
-        match self.pacing {
+        let (num, den) = if fast_forward {
+            (u64::from(self.fast_forward.max(1)), 1)
+        } else if self.controls.slow_motion {
+            (1, u64::from(self.config.video.slow_motion.max(1)))
+        } else {
+            (1, 1)
+        };
+        let base = match self.pacing {
             Pacing::Timer => {
                 let (due, skipped) = frames_due(elapsed, self.paced);
                 self.paced += due + skipped;
-                due * speed
+                due
             }
-            Pacing::Vsync => speed,
-        }
+            Pacing::Vsync => 1,
+        };
+        let scaled = u128::from(base) * u128::from(num) + u128::from(self.speed_carry);
+        self.speed_carry = (scaled % u128::from(den)) as u64;
+        (scaled / u128::from(den)) as u64
     }
 
     /// Run the frames this update is due, at the current speed (fast-forward, or a single frame
@@ -875,6 +898,7 @@ fn menubar(ui: &mut egui::Ui, hotkeys: &Hotkeys, checked: &dyn Fn(Action) -> boo
                 item(ui, &mut clicked, Action::FrameAdvance, false, hotkeys);
                 item(ui, &mut clicked, Action::Reset, false, hotkeys);
                 item(ui, &mut clicked, Action::FastForwardToggle, checked(Action::FastForwardToggle), hotkeys);
+                item(ui, &mut clicked, Action::SlowMotion, checked(Action::SlowMotion), hotkeys);
                 item(ui, &mut clicked, Action::Fullscreen, checked(Action::Fullscreen), hotkeys);
             });
             ui.menu_button("Input", |ui| {

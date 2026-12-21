@@ -137,11 +137,11 @@ fn mistakes() {
         ("[input.keyboard]\na = \"X\"", "keyboard"), // the buttons are [input.buttons]
         ("[input.buttons]\nb = \"X\"", "input.buttons: X is both A's and B's"),
         ("[input.buttons]\na = \"Kay\"", "unknown variant `Kay`"),
-        ("[input.hotkeys]\nslow_motion = \"Shift+S\"", "slow_motion"), // not built yet
         ("[input.hotkeys]\npause = \"Tab\"", "input.hotkeys.pause"), // Tab is fast_forward's
         ("[input.hotkeys]\npause = \"S\"", "input.hotkeys.pause"), // S is button R's
         ("[video]\npacing = \"fast\"", "fast"),
         ("[video]\nscale = 17", "video.scale is 17"),
+        ("[video]\nslow_motion = 0", "video.slow_motion"),
         ("[audio]\nvolume = 200", "audio.volume is 200"),
         ("[games.BPEE]\nbackup_type = \"sram\"", "games"), // per-game overrides are in games.toml
         ("[video\n", "line 1"),
@@ -207,10 +207,10 @@ mod rebinding {
     #[test]
     fn a_modified_chord_on_a_button_key_is_fine() {
         let mut input = Input::default();
-        let shifted = Chord { ctrl: false, shift: true, alt: false, key: egui::Key::S };
-        assert_eq!(input.rebind_action(Action::Pause, Some(shifted)), Ok(()));
+        let modified = Chord { ctrl: true, shift: false, alt: false, key: egui::Key::S };
+        assert_eq!(input.rebind_action(Action::Pause, Some(modified)), Ok(()));
         assert_eq!(input.rebind_action(Action::FastForward, None), Ok(()));
-        assert_eq!((input.hotkeys.get(Action::Pause), input.hotkeys.get(Action::FastForward)), (Some(shifted), None));
+        assert_eq!((input.hotkeys.get(Action::Pause), input.hotkeys.get(Action::FastForward)), (Some(modified), None));
         assert_eq!(input.check(), Ok(()));
     }
 

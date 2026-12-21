@@ -68,11 +68,13 @@ pub struct Video {
     pub pacing: Pacing,
     /// Frames per paced frame while fast-forwarding (4 is about 4×).
     pub fast_forward: u32,
+    /// Run one frame every this many paced frames while slow motion is on (2 is half speed).
+    pub slow_motion: u32,
 }
 
 impl Default for Video {
     fn default() -> Video {
-        Video { scale: 0, fullscreen: false, pacing: Pacing::Timer, fast_forward: 4 }
+        Video { scale: 0, fullscreen: false, pacing: Pacing::Timer, fast_forward: 4, slow_motion: 2 }
     }
 }
 
@@ -281,6 +283,9 @@ impl Config {
         }
         if config.audio.volume > 100 {
             return Err(format!("audio.volume is {}; at most 100", config.audio.volume));
+        }
+        if config.video.slow_motion == 0 {
+            return Err("video.slow_motion must be at least 1 (2 is half speed)".to_string());
         }
         for (name, size) in config.debug.timeline.sizes() {
             if size == 0 {

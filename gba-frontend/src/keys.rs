@@ -190,6 +190,8 @@ pub enum Action {
     Pause,
     FrameAdvance,
     Reset,
+    /// Run below the GBA's rate (`video.slow_motion`).
+    SlowMotion,
     Fullscreen,
     Screenshot,
     ReplayRecord,
@@ -258,6 +260,7 @@ const FIXED: &[Fixed] = &[
     Fixed { action: Action::Pause, name: "pause", label: "Pause", kind: ActionKind::Toggle, default: Some(Chord::key(egui::Key::P)) },
     Fixed { action: Action::FrameAdvance, name: "frame_advance", label: "Frame advance", kind: ActionKind::Repeat, default: Some(Chord::key(egui::Key::N)) },
     Fixed { action: Action::Reset, name: "reset", label: "Reset", kind: ActionKind::Press, default: Some(Chord::ctrl(egui::Key::R)) },
+    Fixed { action: Action::SlowMotion, name: "slow_motion", label: "Slow motion", kind: ActionKind::Toggle, default: Some(Chord::shift(egui::Key::S)) },
     Fixed { action: Action::Fullscreen, name: "fullscreen", label: "Fullscreen", kind: ActionKind::Toggle, default: Some(Chord::key(egui::Key::F11)) },
     Fixed { action: Action::Screenshot, name: "screenshot", label: "Screenshot", kind: ActionKind::Press, default: Some(Chord::key(egui::Key::F12)) },
     Fixed { action: Action::ReplayRecord, name: "replay", label: "Replay", kind: ActionKind::Toggle, default: Some(Chord::shift(egui::Key::R)) },
