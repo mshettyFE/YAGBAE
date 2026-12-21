@@ -58,7 +58,12 @@ instruction + 8 ARM, + 4 THUMB) *before* executing, so by the time a load's data
 lines already carry that fetch. That is GBATEK's "reading unused memory returns the last
 opcode," and it falls out of the pipeline. A data access with no fetch after it — the second
 and later registers of an `LDM`, or anything while the CPU is halted for DMA — carries that data
-instead. We model fetches and DMA; CPU data accesses aren't modelled (*verify*).
+instead. GBATEK's "Reading from Unused Memory" says the same: the THUMB latch's other half is
+usually `[$+2]`, "unless the previous opcode's prefetch was overwritten; that can happen if the
+previous opcode was itself an LDR opcode, ie. if it was itself reading data (`OldLO=LSW(data),
+OldHI=MSW(data)`). Theoretically, this might also change if a DMA transfer occurs." So reads and
+DMA moves do drive the lines; we model fetches and DMA, and leave CPU data accesses out for now
+(*verify*).
 
 Writes drive the lines with the stored value as a read does, then a following fetch overwrites
 them; whether a fetch-free window exposes one is unconfirmed, so writes aren't modelled.
@@ -67,23 +72,36 @@ Zero at power-on.
 
 ### IO is a decoder, not a float
 
-The IO block answers per **32-bit word**, not per line:
+GBATEK ("Reading from Unused or Write-Only I/O Ports") says:
+
+> Works like above Unused Memory when the entire 32bit memory fragment is Unused (eg. 0E0h)
+> and/or Write-Only (eg. DMA0SAD). And otherwise, returns zero if the lower 16bit fragment is
+> readable (eg. 04Ch=MOSAIC, 04Eh=NOTUSED/ZERO).
+
+Read as a per-word rule, the IO block doesn't float per line; it answers per **32-bit word**:
 
 - a word holding at least one readable register: the block drives the readable half and drives
   the unreadable half to **0** (the register file's default output);
 - a word holding no readable register: the block doesn't answer, and the read is ordinary open
   bus.
 
-So a wholly write-only word (`DMA0SAD`) floats, while `DMA0CNT_LO` (with readable `CNT_H` beside
-it) reads 0. `0x04C` (`MOSAIC`, write-only, beside unused `0x04E`) is the one ambiguous word —
-whether a *defined* register makes the decoder answer with 0s, or only a *readable* one makes it
-answer, decides it and the other all-write-only words; GBATEK's prose and its word rule disagree
-(*verify*). `0x0400_0400` and up is unmapped, so already open bus.
+But the quoted rule is both self-contradictory and too narrow, which is why `0x04C` stays
+`*verify*`:
+
+- **The example contradicts the rule.** `0x04C` is `MOSAIC` (write-only) beside unused `0x04E`,
+  so the whole word is write-only/unused and the rule says open bus — yet the example labels
+  `0x04E` **zero**.
+- **"returns zero if the *lower* 16bit fragment is readable"** doesn't cover the DMA-count word
+  (`0x0B8`: lower `CNT_L` write-only, upper `CNT_H` readable); emulators treat any readable half
+  as making the other read 0.
+
+**Chosen policy**: a word answers iff it has a *readable* half, so a wholly write-only word
+(`DMA0SAD`, and `0x04C`) floats and `DMA0CNT_LO` reads 0. `hardware/io.rs` implements it: each
+device reports a halfword's readability (`readable`), and `io_read` returns the latch for a word
+no half of which drives. `0x0400_0400` and up is unmapped, so already open bus.
 
 Not yet:
 
-- The IO decoder rule: unused halfwords are still `io_fallback` storage echoing writes, and
-  write-only registers in implemented devices read 0.
 - CPU data accesses driving the lines.
 
 ## BIOS read protection
@@ -102,4 +120,5 @@ fetch path.
   leaves latched when it jumps to the cartridge; GBATEK lists the other values a game may see
   later (after an IRQ, after a SWI), which come for free once the BIOS runs.
 - **`peek` is unprotected**: protection is against programs, and a debugger wants the BIOS.
-- Not yet: DMA reads of the BIOS, which get the same latch (`dma.md`).
+- A **DMA read** of the BIOS goes through the same read path, so it gets the latch too (and
+  doesn't drive the lines: the ROM isn't enabled).

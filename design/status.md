@@ -12,14 +12,13 @@ mostly verification, deliberate stubs, and platform work. Each item names the do
 - **Serial / link port** (`serial.rs`): a stub. The registers follow GBATEK, but a transfer
   completes at once and nothing is attached. Link cable is a non-goal (`goals.md`), so this
   only bites games that poll SIO (and `JOYCNT`, also plain storage) and wait for a peer.
-- **Open bus** (`bus.md`): the latch and DMA moves are done; the IO decoder rule is left.
-  Unused and write-only IO in `0x000`–`0x3FF` should read as open bus when the whole word is
-  unused or write-only (they're plain fallback storage echoing writes for now).
+- **Open bus** (`bus.md`): done — the latch, DMA moves, and the IO decoder (a word with no
+  readable half is open bus; an unreadable half inside a word that answers reads 0). What's
+  left is CPU data accesses driving the lines.
 - **PPU fine detail** (`ppu.md`): it draws everything GBATEK describes. What's left is the
   *verify* list — the pixel pipeline's offset, tile-fetch timing, the sprite budget's edge
   cases, the sprite line buffer's timing, window and mosaic edge cases, affine and effect
-  rounding, forced blank's two lines — plus reading the write-only registers as open bus. Test
-  ROMs settle them.
+  rounding, forced blank's two lines. Test ROMs settle them.
 - **APU**: complete (PSG, Direct Sound, mixer, host output); two stale "stub" comments to
   delete (`apu.rs`).
 - **BIOS** (`bios.md`): a real dump or the built-in Cult-of-GBA image. **HLE is not planned.**

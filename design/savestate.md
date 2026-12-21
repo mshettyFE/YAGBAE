@@ -66,8 +66,8 @@ of `Gba` — is what keeps the boundary honest: the ROM and BIOS bytes live *ins
 (`Hardware::bios`, `Cartridge::rom`), in the same structs as state that must be saved, so a
 derive-and-swap would overwrite them with empty slices.
 
-`MachineState` is the `Cpu` plus the hardware's mutable half, `HardwareState`: `ewram`, `iwram`
-and the unmapped-IO fallback; every device (`interrupts`, `wait_states`, `ppu` with its palette
+`MachineState` is the `Cpu` plus the hardware's mutable half, `HardwareState`: `ewram`, `iwram`,
+every device (`interrupts`, `wait_states`, `ppu` with its palette
 RAM / VRAM / OAM, `dma`, `timers`, `system_control`, `keypad`, `serial`); the cartridge's
 mutable half, `Save` (`kind`, `backup` — the chip's contents and command state, `gpio` — the RTC
 behind it); the `scheduler` (`now` and its pending queue); the timing mode and the rendering

@@ -14,7 +14,6 @@ struct Hardware {
     interrupts: Interrupts,
     ppu: Ppu,
     wait_states: WaitStates,
-    io_fallback: Box<[u8]>,   // registers nobody owns yet
     scheduler: Scheduler,
 }
 ```
@@ -56,14 +55,14 @@ fn io_write16(&mut self, offset: u32, value: u16, mask: ByteMask) {
         DISPCNT | DISPSTAT | VCOUNT => self.ppu.write(offset, value, mask),
         IE | IF | IME => self.interrupts.write(offset, value, mask),
         WAITCNT => self.wait_states.write(value, mask),
-        _ => /* io_fallback */,
+        _ => {} // unused: no device owns it, so writes go nowhere
     }
 }
 ```
 
-- **Fallback**: offsets nobody owns yet go to `io_fallback` (the existing 1 KB array), so
-  games reading back an unimplemented register see what they wrote. Shrinks as devices are
-  added.
+- **Unused offsets**: no device owns them, so writes go nowhere and reads fall to the IO
+  decoder (`bus.md`): a 32-bit word with no readable half is open bus, and inside a word that
+  has one, the unused half reads 0.
 
 ## `WAITCNT`
 

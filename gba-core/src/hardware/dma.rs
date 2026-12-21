@@ -235,6 +235,12 @@ fn locate(offset: u32) -> (usize, Register) {
     ((relative / CHANNEL_BYTES) as usize, register)
 }
 
+/// Whether the halfword at IO `offset` drives a read: only `CNT_H`; `SAD`, `DAD` and `CNT_L`
+/// are write-only (`bus.md`, the IO decoder).
+pub(super) fn readable(offset: u32) -> bool {
+    matches!(locate(offset).1, Register::Control)
+}
+
 impl Half {
     /// This half of a 32-bit register.
     const fn field(self) -> Field {

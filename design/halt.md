@@ -29,8 +29,8 @@ Two undocumented bytes sharing the halfword at `0x0400_0300`:
   writing to this register directly", but names no restriction (the DS's BIOS-only `POSTFLG`
   rule is DS only). So writes from anywhere work.
 - **Reads**: `HALTCNT` is write-only. GBATEK: write-only ports read like unused memory (open
-  bus). Until the IO open-bus table exists (`bus.md`), it reads 0, like DMA's write-only
-  registers.
+  bus). Its word (`0x300`) also holds `POSTFLG`, which is readable, so the word answers and the
+  `HALTCNT` half reads 0 (`bus.md`, the IO decoder).
 
 ## The device: `SystemControl`
 

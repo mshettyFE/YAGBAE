@@ -65,7 +65,7 @@ and the equivalence test: `scheduler.md`. Implemented in `hardware/scheduler.rs`
 
 `Target::Io` accesses go to `Hardware::io_read16` / `io_write16`, a `match` on the offset
 calling the owning device; devices are direct fields of `Hardware`. Halfword granularity,
-byte masks, the fallback array, `WAITCNT`, and the initial register owners: `io_dispatch.md`.
+byte masks, `WAITCNT`, and the initial register owners: `io_dispatch.md`.
 
 ## 4. Interrupts
 

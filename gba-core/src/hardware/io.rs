@@ -4,17 +4,21 @@
 //! two halfword accesses (low, then high). A byte write is a halfword write with a byte mask
 //! rather than a read-modify-write, because some registers react to the write itself (`IF`
 //! acknowledges the bits written as 1), so writing back the untouched byte would be wrong.
-//! Offsets no device owns yet go to `io_fallback`as plain storage. See `design/io_dispatch.md`.
+//! Offsets no device owns are unused. See `design/io_dispatch.md`.
+//!
+//! A read answers per 32-bit word: if no half of the word is readable the block doesn't respond
+//! and the read is open bus; within a word that responds, an unreadable half reads 0
+//! (`design/bus.md`, "IO is a decoder, not a float").
 //!
 //! Reading is pure (`&self`): every device's `read` is, so the same path serves the bus and a
 //! debugger's `peek`. Running due events first (the IO sync point) is the bus path's job, in
 //! `Hardware::read` / `write`.
 
-use super::apu::{APU_FIRST, APU_LAST};
-use super::dma::{DMA_FIRST, DMA_LAST};
+use super::apu::{self, APU_FIRST, APU_LAST};
+use super::dma::{self, DMA_FIRST, DMA_LAST};
 use super::interrupts::{IE, IF, IME};
 use super::keypad::{KEYCNT, KEYINPUT};
-use super::ppu::{LCD_FIRST, LCD_LAST};
+use super::ppu::{self, LCD_FIRST, LCD_LAST};
 use super::serial::{JOY_FIRST, JOY_LAST, JOYCNT, RCNT, SIO_FIRST, SIO_LAST};
 use super::system_control::SYSTEM_CONTROL;
 use super::timers::{TIMERS_FIRST, TIMERS_LAST};
@@ -68,7 +72,7 @@ enum Owner {
 }
 
 /// The device owning the halfword register at `offset`, or `None` if no device implements it
-/// yet (it's then plain storage in `io_fallback`).
+/// (it's then unused).
 fn owner(offset: u32) -> Option<Owner> {
     match offset {
         LCD_FIRST..=LCD_LAST => Some(Owner::Ppu),
@@ -89,9 +93,29 @@ pub(super) fn implemented(offset: u32) -> bool {
     owner(align(offset, Size::Half)).is_some()
 }
 
+/// Whether the halfword register at `offset` drives a read. A device answers with the registers
+/// it has; write-only and unused halfwords don't drive, and neither does an offset no device
+/// owns. `io_read` turns a word none of whose halves drive into open bus.
+fn readable(offset: u32) -> bool {
+    match owner(offset) {
+        Some(Owner::Ppu) => ppu::readable(offset),
+        Some(Owner::Dma) => dma::readable(offset),
+        Some(Owner::Apu) => apu::readable(offset),
+        Some(Owner::Timers | Owner::SystemControl | Owner::Keypad | Owner::Serial | Owner::Interrupts | Owner::WaitStates) => true,
+        None => false,
+    }
+}
+
 impl Hardware {
     /// Read the IO block at `offset`, which is aligned to `T`'s size. No side effects.
+    ///
+    /// A 32-bit word with no readable half doesn't answer: the read is open bus, as if unmapped
+    /// (`design/bus.md`). Within a word that does answer, an unreadable half reads 0.
     pub(super) fn io_read<T: Width>(&self, offset: u32) -> T {
+        let word = align(offset, Size::Word);
+        if !readable(word) && !readable(word + 2) {
+            return self.state.latches.open_bus(offset);
+        }
         T::from_u32(match T::SIZE {
             Size::Byte => lane::<u8, _>(self.io_read16(align(offset, Size::Half)), offset) as u32,
             Size::Half => self.io_read16(offset) as u32,
@@ -127,10 +151,9 @@ impl Hardware {
             Some(Owner::Serial) => self.state.serial.read(offset),
             Some(Owner::Interrupts) => self.state.interrupts.read(offset),
             Some(Owner::WaitStates) => self.state.wait_states.read(),
-            None => {
-                let at = offset as usize;
-                u16::from_le_bytes([self.state.io_fallback[at], self.state.io_fallback[at + 1]])
-            }
+            // Unused: reads 0 inside a word that responds; `io_read` makes a wholly unreadable
+            // word open bus.
+            None => 0,
         }
     }
 
@@ -145,11 +168,8 @@ impl Hardware {
             Some(Owner::Serial) => self.state.serial.write(offset, value, mask, &mut self.state.interrupts),
             Some(Owner::Interrupts) => self.state.interrupts.write(offset, value, mask),
             Some(Owner::WaitStates) => self.state.wait_states.write(value, mask),
-            None => {
-                let at = offset as usize;
-                let old = u16::from_le_bytes([self.state.io_fallback[at], self.state.io_fallback[at + 1]]);
-                self.state.io_fallback[at..at + 2].copy_from_slice(&mask.merge(old, value).to_le_bytes());
-            }
+            // Unused: the write goes nowhere.
+            None => {}
         }
     }
 }

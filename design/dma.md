@@ -80,10 +80,9 @@ Behaviour:
 - **The CPU is stopped** while any channel runs. Time passes, events run; an IRQ requested
   meanwhile is taken after the DMA ends.
 - **Reads**: `CNT_H` reads back (bits 5–15; bit 11 only on DMA3), with enable reflecting
-  whether the channel is still on. The write-only registers read 0 for now. GBATEK: a word
-  that's wholly write-only (`SAD`, `DAD`) reads as open bus, and `CNT_L` reads 0 since the
-  word's other half (`CNT_H`) is readable; the open-bus part comes with the IO readability
-  table (`bus.md`).
+  whether the channel is still on. `SAD`, `DAD` and `CNT_L` are write-only: a wholly
+  write-only word (`SAD`, `DAD`) is open bus, and `CNT_L` reads 0 because the word's other half
+  (`CNT_H`) is readable (`bus.md`, the IO decoder).
 
 ### GBATEK, quoted
 
@@ -225,9 +224,8 @@ The debugging interfaces each need a rule for DMA steps:
   disabling within those cycles just cancels; hardware may misbehave or hang. Only code
   ignoring GBATEK's rule can hit it, and back-to-back `strh`s from ROM are already further
   apart.
-- DMA-specific quirks: DMA reads of BIOS returning the last BIOS-fetched value; DMA to/from
-  `0x0000_0000`–`0x01FF_FFFF` (DMA0 SAD restrictions); EEPROM access through DMA3 (with save
-  types).
+- DMA-specific quirks: DMA to/from `0x0000_0000`–`0x01FF_FFFF` (DMA0 SAD restrictions);
+  EEPROM access through DMA3 (with save types).
 
 ## Tests (all text: registers, memory, time, the timeline)
 

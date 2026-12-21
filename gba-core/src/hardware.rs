@@ -48,7 +48,6 @@ const MB: u32 = 1024 * KB;
 const BIOS_SIZE: u32 = 16 * KB;
 const EWRAM_SIZE: u32 = 256 * KB;
 const IWRAM_SIZE: u32 = 32 * KB;
-const IO_SIZE: u32 = KB;
 
 /// The IO registers the BIOS's boot leaves non-zero when it jumps to the cartridge, as
 /// `(offset, value)`: `DISPCNT` forced blank; backgrounds 2 and 3's affine `PA` / `PD` at 1.0;
@@ -98,9 +97,6 @@ pub(crate) struct HardwareState {
     ewram: Box<[u8]>,
     #[serde(with = "crate::save::byte_slice")]
     iwram: Box<[u8]>,
-    /// IO registers no device owns yet (see `io.rs`). Shrinks as devices are added.
-    #[serde(with = "crate::save::byte_slice")]
-    io_fallback: Box<[u8]>,
     /// The cartridge's mutable half (its ROM and `save_changed` are outside; see `Hardware`).
     save: Save,
     /// Consumer: `IE`, `IF`, `IME`.
@@ -152,7 +148,6 @@ impl Hardware {
             state: HardwareState {
                 ewram: zeroed(EWRAM_SIZE),
                 iwram: zeroed(IWRAM_SIZE),
-                io_fallback: zeroed(IO_SIZE),
                 save: Save::default(),
                 interrupts: Interrupts::default(),
                 wait_states: WaitStates::default(),

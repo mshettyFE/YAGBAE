@@ -198,6 +198,17 @@ fn register(offset: u32) -> (usize, Register) {
     (index, LAYOUT[index])
 }
 
+/// Whether the halfword at IO `offset` drives a read: Wave RAM, and the control halfwords that
+/// exist; the FIFOs are write-only and the gaps are unused (`bus.md`, the IO decoder).
+pub(super) fn readable(offset: u32) -> bool {
+    match offset {
+        WAVE_FIRST..=WAVE_LAST => true,
+        FIFO_FIRST..=FIFO_LAST => false,
+        CONTROL_FIRST..=CONTROL_LAST => register(offset).1.readable != 0,
+        _ => false,
+    }
+}
+
 /// One Direct Sound FIFO: bytes queued, oldest replayed first. A stub: nothing drains it yet,
 /// so it fills to `FIFO_BYTES` and then drops writes.
 #[derive(serde::Serialize, serde::Deserialize, Clone, Debug, PartialEq, Eq)]

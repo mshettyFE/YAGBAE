@@ -394,8 +394,8 @@ decoupled.
 
 - **Registers** (`apu.rs`, `tests.rs`): store/read masks, byte writes, Wave RAM round-trip, the
   FIFO byte order and resets, the `SOUNDCNT_X` clear and its gate (writes ignored, reads 0 while
-  off), the `SOUNDBIAS` bias and depth reaching the mixer, unused/IO-gap fallback, and that the
-  sound block stops being missing hardware.
+  off), the `SOUNDBIAS` bias and depth reaching the mixer, the unused gaps reading 0, and that
+  the sound block stops being missing hardware.
 - **Square**: the duty fractions (1/2/4/6 of 8) and the 8-step period, the duty field wrapping,
   and `restart` returning to step 0.
 - **Wave RAM**: which bank the window reaches (and bank 1 while off), halfword/byte lanes, a
@@ -433,8 +433,7 @@ decoupled.
 
 ## Order of work
 
-1. **Registers and dispatch** (`Owner::Apu`, `0x060`–`0x0A6`), read/write behaviour, fallback.
-   **Done.**
+1. **Registers and dispatch** (`Owner::Apu`, `0x060`–`0x0A6`), read/write behaviour. **Done.**
 2. **Wave RAM** — two banks, the bank the window reaches, and the physical rotation.
    **Done.**
 3. **Waveform generators** — square duty, noise LFSR (the y axis, decoupled from timing).

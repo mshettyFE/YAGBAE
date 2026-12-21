@@ -10,7 +10,7 @@ Line numbers are as of writing; they drift.
 `value` over `old` in the selected bits, `old` elsewhere.
 
 - `io.rs`: `ByteMask::merge` / `merge_writable`, used by every IO register write (`IE`,
-  `DISPSTAT`, `WAITCNT`, DMA `CNT_L` / `CNT_H`, the fallback storage).
+  `DISPSTAT`, `WAITCNT`, DMA `CNT_L` / `CNT_H`).
 - `dma.rs`: `merge_half`, a byte mask moved to one half of a 32-bit register.
 - `psr_transfer.rs`: `msr`'s field mask over the PSR.
 

@@ -46,6 +46,11 @@ mod video_memory;
 mod window;
 pub use registers::{LCD_FIRST, LCD_LAST};
 
+/// Whether the LCD halfword register at IO `offset` drives a read (`bus.md`, the IO decoder).
+pub(super) fn readable(offset: u32) -> bool {
+    registers::readable(offset)
+}
+
 /// IO offsets of the PPU's registers.
 pub const DISPSTAT: u32 = 0x004;
 pub const VCOUNT: u32 = 0x006;

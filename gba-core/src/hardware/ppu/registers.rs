@@ -169,6 +169,12 @@ fn register(offset: u32) -> (usize, Register) {
     (index, LAYOUT[index])
 }
 
+/// Whether the halfword at IO `offset` drives a read: everything but the write-only and unused
+/// halfwords (`bus.md`, the IO decoder).
+pub(super) fn readable(offset: u32) -> bool {
+    matches!(register(offset).1, ReadWrite(_) | Computed)
+}
+
 #[derive(serde::Serialize, serde::Deserialize, Clone, Debug, PartialEq, Eq)]
 pub struct LcdRegisters {
     /// Each halfword as written (only its writable bits), readable or not. `VCOUNT`'s stays 0.

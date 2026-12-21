@@ -23,8 +23,8 @@ Unpredictable Things"), read from the mGBA-hosted mirror, `mgba-emu.github.io/gb
 VCount interrupts, the HBlank and VBlank DMA triggers. `hardware/ppu/registers.rs`
 (`LcdRegisters`) stores every LCD register as written, `DISPSTAT`'s enables and LYC included:
 the mechanics below, **done**. `ppu.rs` adds only what comes from the timing, on reads:
-`DISPSTAT`'s flags and `VCOUNT`. The PPU owns the whole range `0x000..=0x056`, so nothing there falls through to
-`io_fallback`. The PPU also holds **palette RAM, VRAM and OAM** (`ppu/video_memory.rs`,
+`DISPSTAT`'s flags and `VCOUNT`. The PPU owns the whole range `0x000..=0x056`, so nothing there
+is unused. The PPU also holds **palette RAM, VRAM and OAM** (`ppu/video_memory.rs`,
 "Video memory lives in the PPU", below).
 
 **It draws the whole picture**, by two drivers that must agree (per pixel, the reference;
@@ -97,9 +97,9 @@ halfwords and gives each a `ByteMask`, and `merge_writable(old, value, writable)
 byte lanes and the writable bits. A byte write changes one byte, a word write to `BG2X` sets
 `_L` and `_H`. Nothing PPU-specific.
 
-**Reads of write-only registers return 0** for now, as DMA's do. Later, the IO open-bus table
-replaces the 0 per GBATEK's per-word rule ("Reading the write-only registers", below): open bus
-for words with no readable half. The stored value is never what a read returns.
+**Reads of write-only registers** follow the IO decoder (`bus.md`): a word with no readable half
+is open bus, and a write-only half inside a word that answers reads 0. The stored value is never
+what a read returns.
 
 ### The three exceptions
 
@@ -143,7 +143,7 @@ internal_reference: [i32; 4],
 - The interpreting pass reads fields from `registers` with `Field` constants (`BG_MODE`,
   `FORCED_BLANK`, ...), and can move a register into its own typed field if that reads better.
 - `Owner::Ppu` grows from `DISPSTAT | VCOUNT` to the whole range `0x000..0x058`, so nothing in
-  it falls through to `io_fallback` any more.
+  it is unused any more.
 
 **Done** as sketched: `LAYOUT` is one `Register` per halfword (`ReadWrite(bits)`,
 `WriteOnly(bits)`, `Unused`, or `Computed` for `VCOUNT`; `DISPSTAT` is `ReadWrite`), the masks derived from
@@ -336,11 +336,26 @@ The most unusual registers here:
 
 ## Reading the write-only registers
 
-GBATEK's rule ("Reading from Unused or Write-Only I/O Ports") works per **32-bit word**:
+GBATEK's rule ("Reading from Unused or Write-Only I/O Ports"), quoted verbatim:
+
+> Works like above Unused Memory when the entire 32bit memory fragment is Unused (eg. 0E0h)
+> and/or Write-Only (eg. DMA0SAD). And otherwise, returns zero if the lower 16bit fragment is
+> readable (eg. 04Ch=MOSAIC, 04Eh=NOTUSED/ZERO).
+
+Read as a per-**32-bit word** rule:
 
 - **The whole word unused or write-only** (e.g. `DMA0SAD`): reads like unused memory, which is
   **open bus** (`bus.md`).
-- **Otherwise, the lower halfword readable**: the unused or write-only half "returns zero".
+- **Otherwise**: the unused or write-only half "returns zero".
+
+Two defects in the source, kept here so the `*verify*` below has its reason:
+
+- **The example contradicts the rule.** The `0x04C` word (write-only `MOSAIC` beside unused
+  `0x04E`) is wholly write-only/unused, so the rule says open bus, yet the example labels `0x04E`
+  zero.
+- **"the lower 16bit fragment is readable" is too narrow.** It doesn't cover `0x0B8` (lower
+  `CNT_L` write-only, upper `CNT_H` readable); emulators treat any readable half as making the
+  other read 0.
 
 Applied to the LCD block:
 
@@ -357,12 +372,13 @@ Applied to the LCD block:
 | `0x050` | `BLDCNT`, `BLDALPHA` | readable |
 | `0x054` | `BLDY`, unused | **open bus** |
 
-What this means for the emulator: the write-only registers become **write-only for real**.
-Their values are kept for drawing, but a read doesn't return them. Until the IO open-bus table
-exists (`bus.md`), they read 0, as DMA's write-only registers do now.
+What this means for the emulator: the write-only registers are **write-only for real**. Their
+values are kept for drawing, but a read doesn't return them: the whole word is open bus
+(`bus.md`, "IO is a decoder, not a float"), which `hardware/io.rs` implements.
 
-The part of GBATEK's section before this rule (what "unused memory" returns in full) wasn't
-read: re-read it when doing the open-bus table.
+The rest of GBATEK's section (what "unused memory" returns, and that the whole thing is databus
+traces) is now in `bus.md`, "Open bus"; it also notes there that an `LDR` — or a DMA move — can
+overwrite the prefetched value, so reads other than fetches do drive the lines.
 
 ## Byte writes
 

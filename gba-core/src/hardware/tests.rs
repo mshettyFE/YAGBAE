@@ -498,6 +498,19 @@ mod dma {
         assert_eq!(hw.read16(0x0800_0012, Seq).cycles, 3, "then as asked");
     }
 
+    /// A DMA read of the BIOS from outside it gets the BIOS latch, like the CPU's, and doesn't
+    /// drive the lines (`bus.md`, "BIOS read protection").
+    #[test]
+    fn a_dma_read_of_the_bios_gets_the_latch() {
+        let mut hw = Hardware::default();
+        hw.load_bios(&[0x11, 0x22, 0x33, 0x44]);
+        hw.fetch32(0x0000_0000, NonSeq); // in the BIOS: latch 0x4433_2211
+        hw.fetch32(0x0800_0000, NonSeq); // elsewhere now
+        start_dma3(&mut hw, 0x0000_0000, 0x0300_0000, 1, WORDS);
+        run_dma(&mut hw);
+        assert_eq!(hw.peek::<u32>(0x0300_0000), 0x4433_2211, "the last BIOS word fetched");
+    }
+
     /// What a unit moved is what the bus carries until something drives it again, so a later
     /// unit reading open bus sees it (`bus.md`, "Open bus").
     #[test]

@@ -1,5 +1,5 @@
 //! IO dispatch through the real bus path: routing to `Interrupts`, `WaitStates`, `Dma` and `Timers`, byte /
-//! halfword / word conversion, and the fallback storage.
+//! halfword / word conversion, and the open-bus decoder.
 
 use crate::bus::Access::{NonSeq, Seq};
 use crate::bus::Bus;
@@ -125,26 +125,76 @@ fn byte_masks_merge_writes() {
     assert_eq!(ByteMask::High.merge_writable(0x1234, 0xABCD, 0x0FF0), 0x1B34);
 }
 
-/// Registers nobody owns yet keep what's written, at every width.
+/// A 32-bit word no device drives reads open bus: before any fetch that's zero, and writes to
+/// it change nothing (`design/bus.md`, "IO is a decoder, not a float").
 #[test]
-fn unowned_registers_fall_back_to_storage() {
+fn an_unowned_word_reads_open_bus() {
     let mut hw = Hardware::default();
     let unowned = IO + 0x058; // the gap between the PPU's registers and the APU's
     hw.write32(unowned, 0xAABB_CCDD, NonSeq);
-    assert_eq!(hw.read32(unowned, NonSeq).value, 0xAABB_CCDD);
-    hw.write8(unowned + 1, 0x11, NonSeq);
-    assert_eq!(read16(&mut hw, unowned), 0x11DD);
-    assert_eq!(hw.read8(unowned + 3, NonSeq).value, 0xAA);
+    assert_eq!(hw.read32(unowned, NonSeq).value, 0, "nothing drives it; the lines are zero");
+    // A fetch drives the lines; the unowned word now reads them, lane by lane.
+    hw.insert(vec![0x11, 0x22, 0x33, 0x44]);
+    hw.fetch32(0x0800_0000, NonSeq);
+    assert_eq!(read16(&mut hw, unowned), 0x2211);
+    assert_eq!(hw.read8(unowned + 3, NonSeq).value, 0x44);
 }
 
-/// IME's register is bit 0 only; the halfword after it (0x20A) is fallback storage, so a word
-/// write to IME reaches both without one affecting the other.
+/// IME's register is bit 0 only and the halfword after it (0x20A) is unused: the word answers
+/// (IME is readable), so the unused half reads 0 whatever was written.
 #[test]
-fn word_write_to_ime_splits_into_ime_and_the_next_halfword() {
+fn a_word_with_one_readable_half_answers_and_zeros_the_other() {
     let mut hw = Hardware::default();
     hw.write32(IME, 0x1234_FFFF, NonSeq);
-    assert_eq!(read16(&mut hw, IME), 1);
-    assert_eq!(read16(&mut hw, IME + 2), 0x1234);
+    assert_eq!(read16(&mut hw, IME), 1, "bit 0 only");
+    assert_eq!(read16(&mut hw, IME + 2), 0, "the unused half reads 0");
+}
+
+/// The IO decoder, per 32-bit word.
+mod decoder {
+    use super::*;
+
+    /// A wholly write-only word (the PPU's scroll, 0x010) doesn't answer.
+    #[test]
+    fn a_wholly_write_only_word_is_open_bus() {
+        let mut hw = Hardware::default();
+        hw.write32(IO + 0x010, 0x1234_5678, NonSeq);
+        hw.insert(vec![0xAA, 0xBB, 0xCC, 0xDD]);
+        hw.fetch32(0x0800_0000, NonSeq);
+        assert_eq!(hw.read32(IO + 0x010, NonSeq).value, 0xDDCC_BBAA, "the fetched opcode");
+    }
+
+    /// The DMA count word (0x0B8): `CNT_L` is write-only but `CNT_H` is readable, so the word
+    /// answers and `CNT_L` reads 0 rather than the lines.
+    #[test]
+    fn a_readable_half_makes_the_word_answer_and_the_other_read_zero() {
+        let mut hw = Hardware::default();
+        hw.insert(vec![0x11, 0x22, 0x33, 0x44]);
+        hw.fetch32(0x0800_0000, NonSeq); // the lines carry 0x44332211
+        assert_eq!(read16(&mut hw, IO + 0x0B8), 0, "CNT_L is write-only");
+        assert_eq!(read16(&mut hw, IO + 0x0BA), 0, "CNT_H's reset value");
+    }
+
+    /// `MOSAIC` (0x04C) beside unused (0x04E): the word has no readable half, so it reads open
+    /// bus (`bus.md`; GBATEK contradicts itself here, so this is the chosen policy).
+    #[test]
+    fn the_mosaic_word_is_open_bus() {
+        let mut hw = Hardware::default();
+        hw.insert(vec![0x11, 0x22, 0x33, 0x44]);
+        hw.fetch32(0x0800_0000, NonSeq);
+        assert_eq!(read16(&mut hw, IO + 0x04C), 0x2211);
+        assert_eq!(read16(&mut hw, IO + 0x04E), 0x4433);
+    }
+
+    /// `peek` (the debugger) follows the same rule.
+    #[test]
+    fn peek_sees_the_same_decoder() {
+        let mut hw = Hardware::default();
+        hw.insert(vec![0x11, 0x22, 0x33, 0x44]);
+        hw.fetch32(0x0800_0000, NonSeq);
+        assert_eq!(hw.peek::<u32>(IO + 0x010), 0x4433_2211, "write-only word: open bus");
+        assert_eq!(hw.peek::<u16>(IO + 0x0B8), 0, "write-only half of a readable word");
+    }
 }
 
 /// IO registers are on a 32-bit bus with no wait states, including through the dispatch.
