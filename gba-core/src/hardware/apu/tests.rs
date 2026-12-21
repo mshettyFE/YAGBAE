@@ -84,6 +84,15 @@ fn the_snapshot_reports_the_state() {
     assert_eq!(state.fifos[1].queued, 0);
 }
 
+/// `SOUNDBIAS`'s amplitude resolution sets the DAC depth: 9, 8, 7 or 6 bits.
+#[test]
+fn soundbias_resolution_sets_the_dac_depth() {
+    let mut apu = Apu::default();
+    assert_eq!(apu.mixer().bits, 9, "the reset is 9-bit");
+    write(&mut apu, SOUNDBIAS, 3 << 14, ByteMask::Both);
+    assert_eq!(apu.mixer().bits, 6);
+}
+
 /// A write of all ones leaves each control register's bits that exist
 #[test]
 fn control_registers_keep_the_bits_that_exist() {

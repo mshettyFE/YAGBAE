@@ -15,10 +15,12 @@ fn full_gain() -> Gain {
     master_gain(7).then(psg_volume_gain(2))
 }
 
-/// A control with the same settings on both sides, at the reset bias.
+/// A control with the same settings on both sides, at the reset bias and at 10 bits — i.e. no
+/// quantization, so these tests cover the mix arithmetic apart from the DAC depth (which has its
+/// own tests below).
 fn both(psg: Gain, psg_enabled: u8, fifo_enabled: u8) -> Control {
     let output = OutputMix { psg, psg_enabled, fifo_enabled };
-    Control { left: output, right: output, bias: BIAS }
+    Control { left: output, right: output, bias: BIAS, bits: 10 }
 }
 
 /// Silence is the bias, whatever is enabled.
@@ -34,6 +36,29 @@ fn a_custom_bias_lifts_silence() {
     let mut control = both(full_gain(), 0, 0);
     control.bias = 0x100;
     assert_eq!(control.mix(Sources::default()), Sample { left: 0x100, right: 0x100 });
+}
+
+/// The DAC depth keeps the top bits: a lower resolution is a coarser grid over the same range.
+#[test]
+fn the_dac_depth_keeps_the_top_bits() {
+    assert_eq!(quantize(0x3FF, 9), 0x3FE);
+    assert_eq!(quantize(0x3FF, 8), 0x3FC);
+    assert_eq!(quantize(0x3FF, 7), 0x3F8);
+    assert_eq!(quantize(0x3FF, 6), 0x3F0);
+    assert_eq!(quantize(0x200, 6), 0x200, "silence is on every grid");
+    assert_eq!(quantize(0x20F, 9), 0x20E, "the lowest bit goes");
+}
+
+/// At a 6-bit depth the mix lands on a 16-wide grid, whatever is enabled.
+#[test]
+fn the_dac_depth_outputs_a_grid() {
+    let mut control = both(master_gain(3), 0xF, 0x3);
+    control.bits = 6;
+    for level in [-FULL_LEVEL, -FULL_LEVEL / 2, 0, FULL_LEVEL / 2, FULL_LEVEL] {
+        let sources = Sources { psg: [level, level, 0, 0], fifo: [FULL_LEVEL, 0] };
+        let out = control.mix(sources).left;
+        assert_eq!(out % 16, 0, "6-bit output {out:#x} is on the 16 grid");
+    }
 }
 
 /// A PSG channel spans a quarter of the range (±0x80) at maximum volume.
@@ -56,7 +81,7 @@ fn enables_gate_a_source() {
     // Only the left: the right stays silent.
     let left = OutputMix { psg: full_gain(), psg_enabled: 1, fifo_enabled: 0 };
     let right = OutputMix { psg: full_gain(), psg_enabled: 0, fifo_enabled: 0 };
-    assert_eq!(Control { left, right, bias: BIAS }.mix(sources), Sample { left: SILENCE + 0x80, right: SILENCE });
+    assert_eq!(Control { left, right, bias: BIAS, bits: 10 }.mix(sources), Sample { left: SILENCE + 0x80, right: SILENCE });
 }
 
 /// A FIFO's share is four PSG shares: GBATEK, ±0x200 against ±0x80.

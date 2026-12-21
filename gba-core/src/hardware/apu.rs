@@ -383,6 +383,7 @@ impl Apu {
             right: output(MASTER_VOLUME[0], PSG_ENABLED[0], FIFO_RIGHT),
             left: output(MASTER_VOLUME[1], PSG_ENABLED[1], FIFO_LEFT),
             bias: self.audio_bias() as i32,
+            bits: 9 - SOUNDBIAS_RESOLUTION.get(self.stored[SOUNDBIAS_AT]) as u8,
         }
     }
 
@@ -412,6 +413,7 @@ impl Apu {
             enabled: self.enabled(),
             rate: self.audio_rate(),
             bias: self.audio_bias(),
+            bits: 9 - SOUNDBIAS_RESOLUTION.get(self.stored[SOUNDBIAS_AT]) as u8,
             channels: [
                 channel(0, self.stored[SOUND1CNT_X_AT], self.stored[SOUND1CNT_H_AT], self.ch1.volume()),
                 channel(1, self.stored[SOUND2CNT_H_AT], self.stored[SOUND2CNT_L_AT], self.ch2.volume()),

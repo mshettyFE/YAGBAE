@@ -315,6 +315,8 @@ pub struct ApuState {
     pub rate: u32,
     /// The DAC's bias (`SOUNDBIAS`'s bias), the level silence sits at.
     pub bias: u16,
+    /// The DAC's depth in bits (`SOUNDBIAS`'s amplitude resolution): 9, 8, 7 or 6.
+    pub bits: u8,
     /// Channels 1-4.
     pub channels: [ChannelState; 4],
     /// FIFOs A and B.
@@ -516,6 +518,7 @@ impl fmt::Display for ApuState {
             number("enabled", self.enabled),
             number("rate", self.rate),
             half("bias", self.bias),
+            number("bits", self.bits),
         ];
         for (at, channel) in self.channels.iter().enumerate() {
             let path = |field: &str| format!("channels[{at}].{field}");

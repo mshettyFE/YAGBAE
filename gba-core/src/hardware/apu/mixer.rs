@@ -3,7 +3,8 @@
 //!
 //! This is the y axis's last stage. Each source already comes in at one amplitude scale
 //! (`level.rs`). The enabled sources are summed, the DAC's bias (`SOUNDBIAS`'s, `0x200` by
-//! default) lifts the signed sum into the DAC's unsigned 10-bit range, and values outside
+//! default) lifts the signed sum into the DAC's unsigned 10-bit range, the sum is quantized to
+//! the DAC's depth (`SOUNDBIAS`'s amplitude resolution: 9, 8, 7 or 6 bits), and values outside
 //! `0..=0x3FF` are clipped.
 //!
 //! Volumes are split by when they apply. A channel's own volume (the square/noise envelope, the
@@ -11,7 +12,7 @@
 //! only the *global* ones.
 //!
 //! The register bits live in `apu.rs`, which builds `Control`; this module knows only volumes,
-//! enables, the bias and shares.
+//! enables, the bias, the depth and shares.
 
 use super::level::{Gain, Level};
 
@@ -52,6 +53,9 @@ pub struct Control {
     /// The DAC's bias, from `SOUNDBIAS`: added to the signed mix, the midpoint of the output at
     /// the reset value (`0x200`).
     pub bias: i32,
+    /// The DAC's depth in bits, from `SOUNDBIAS`'s amplitude resolution: 9, 8, 7 or 6. The
+    /// output is quantized to this many levels.
+    pub bits: u8,
 }
 
 impl Control {
@@ -76,8 +80,15 @@ impl Control {
                 sum += level * FIFO_SHARE;
             }
         }
-        (sum + self.bias).clamp(MIN, MAX) as u16
+        quantize((sum + self.bias).clamp(MIN, MAX), self.bits) as u16
     }
+}
+
+/// The DAC's resolution: the PWM represents `2^bits` levels across the 10-bit range, so the low
+/// `10 - bits` bits are dropped (a coarser grid over the same range, not a smaller one).
+fn quantize(value: i32, bits: u8) -> i32 {
+    let shift = 10 - u32::from(bits);
+    (value >> shift) << shift
 }
 
 #[cfg(test)]
