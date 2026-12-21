@@ -1,0 +1,242 @@
+//! The audio queue: FIFO order, wraparound, the full/empty policies, that it crosses threads,
+//! and that it matches a `VecDeque` reference over a randomized trace.
+
+use std::collections::VecDeque;
+
+use super::*;
+use crate::test_rng::{RngExt, seeded};
+
+fn sample(left: u16, right: u16) -> Sample {
+    Sample { left, right }
+}
+
+/// The obviously-correct oracle: a `VecDeque` with the same capacity and the same full policy
+/// (drop the newest). The queue must agree with it on every observable step.
+struct Reference {
+    entries: VecDeque<Sample>,
+    capacity: usize,
+    dropped: usize,
+}
+
+impl Reference {
+    fn new(capacity: usize) -> Reference {
+        Reference { entries: VecDeque::new(), capacity, dropped: 0 }
+    }
+
+    fn push(&mut self, sample: Sample) -> bool {
+        if self.entries.len() >= self.capacity {
+            self.dropped += 1;
+            return false;
+        }
+        self.entries.push_back(sample);
+        true
+    }
+
+    fn read_into(&mut self, out: &mut [Sample]) -> usize {
+        let mut n = 0;
+        while n < out.len() {
+            match self.entries.pop_front() {
+                Some(sample) => {
+                    out[n] = sample;
+                    n += 1;
+                }
+                None => break,
+            }
+        }
+        n
+    }
+
+    fn len(&self) -> usize {
+        self.entries.len()
+    }
+}
+
+/// Samples come out in the order they went in, across a wrap of the indexing.
+#[test]
+fn fifo_order_across_a_wrap() {
+    let (producer, consumer) = Queue::new(4).split();
+    assert!(producer.push(sample(1, 10)));
+    assert!(producer.push(sample(2, 20)));
+    assert!(producer.push(sample(3, 30)));
+    let mut out = [Sample::default(); 1];
+    assert_eq!(consumer.read_into(&mut out), 1);
+    assert_eq!(out[0], sample(1, 10), "oldest first");
+    // The next two wrap the queue back to slot 0 and 1.
+    assert!(producer.push(sample(4, 40)));
+    assert!(producer.push(sample(5, 50)));
+    let mut out = [Sample::default(); 4];
+    assert_eq!(consumer.read_into(&mut out), 4);
+    assert_eq!(out, [sample(2, 20), sample(3, 30), sample(4, 40), sample(5, 50)], "the wrapped slots kept their order");
+    assert_eq!(consumer.read_into(&mut out), 0);
+}
+
+/// A full queue drops the newest sample and counts it; it doesn't overwrite queued ones.
+#[test]
+fn full_drops_the_newest() {
+    let (producer, consumer) = Queue::new(2).split();
+    assert_eq!(producer.capacity(), 2);
+    assert!(producer.push(sample(1, 1)));
+    assert!(producer.push(sample(2, 2)));
+    assert!(!producer.push(sample(3, 3)), "the third doesn't fit");
+    assert_eq!(producer.len(), 2);
+    assert_eq!(producer.dropped(), 1);
+    // The two that fit are intact and in order, and the dropped sample is gone, not queued.
+    let mut out = [Sample::default(); 4];
+    assert_eq!(consumer.read_into(&mut out), 2);
+    assert_eq!(out[..2], [sample(1, 1), sample(2, 2)]);
+    assert!(producer.push(sample(4, 4)));
+    assert_eq!(consumer.read_into(&mut out), 1);
+    assert_eq!(out[0], sample(4, 4));
+}
+
+/// An empty queue reads zero, and a zero-length read is a no-op that doesn't consume.
+#[test]
+fn empty_reads_zero() {
+    let (producer, consumer) = Queue::new(8).split();
+    let mut out = [Sample::default(); 4];
+    assert!(consumer.is_empty());
+    assert_eq!(consumer.read_into(&mut out), 0);
+    assert_eq!(consumer.read_into(&mut []), 0);
+    producer.push(sample(7, 7));
+    assert_eq!(consumer.read_into(&mut []), 0, "a zero-length read consumes nothing");
+    assert_eq!(producer.len(), 1);
+    assert_eq!(consumer.read_into(&mut out), 1);
+    assert_eq!(out[0], sample(7, 7));
+}
+
+/// The capacity is rounded up to a power of two, so the index can be a mask.
+#[test]
+fn capacity_is_power_of_two() {
+    assert_eq!(Queue::new(1).split().0.capacity(), 1);
+    assert_eq!(Queue::new(3).split().0.capacity(), 4);
+    assert_eq!(Queue::new(5).split().0.capacity(), 8);
+    assert_eq!(Queue::new(0).split().0.capacity(), 1, "at least one slot");
+}
+
+/// Both halves report the same length from their own side.
+#[test]
+fn length_is_shared() {
+    let (producer, consumer) = Queue::new(4).split();
+    assert_eq!(producer.len(), consumer.len());
+    producer.push(sample(1, 1));
+    producer.push(sample(2, 2));
+    assert_eq!(producer.len(), 2);
+    assert_eq!(consumer.len(), 2);
+    consumer.read_into(&mut [Sample::default(); 1]);
+    assert_eq!(producer.len(), 1);
+    assert_eq!(consumer.len(), 1);
+}
+
+/// The differential test: the same randomized op trace into the queue and the `VecDeque`
+/// reference, agreeing on every observable result at every step.
+#[test]
+fn matches_the_vecdeque_reference() {
+    let mut rng = seeded(0x0A0D_1000);
+    let (producer, consumer) = Queue::new(16).split();
+    let mut reference = Reference::new(producer.capacity());
+    let mut out = [Sample::default(); 9];
+    let mut expected = [Sample::default(); 9];
+
+    for step in 0..20_000 {
+        match rng.random_range(0..3) {
+            // Two pushes to every read, so the full and partial-read cases are both hit often.
+            0 | 1 => {
+                let sample = sample(rng.random(), rng.random());
+                assert_eq!(producer.push(sample), reference.push(sample), "push at step {step}");
+            }
+            _ => {
+                let n = rng.random_range(0..=out.len());
+                let got = consumer.read_into(&mut out[..n]);
+                let want = reference.read_into(&mut expected[..n]);
+                assert_eq!(got, want, "read count at step {step}");
+                assert_eq!(out[..got], expected[..want], "read contents at step {step}");
+            }
+        }
+        assert_eq!(producer.len(), reference.len(), "producer len at step {step}");
+        assert_eq!(consumer.len(), reference.len(), "consumer len at step {step}");
+        assert_eq!(producer.is_empty(), reference.len() == 0, "empty at step {step}");
+        assert_eq!(producer.dropped(), reference.dropped, "dropped at step {step}");
+    }
+    assert!(reference.dropped > 0, "the trace exercised the full case");
+}
+
+/// The point of the whole type: the producer and consumer are on different threads, in order,
+/// with no lock.
+#[test]
+fn crosses_threads_in_order() {
+    use std::thread;
+
+    const COUNT: u32 = 50_000;
+    let (producer, consumer) = Queue::new(256).split();
+
+    // A spin rather than a blocking wait: the consumer may run ahead of the producer, which is
+    // the underrun case in miniature.
+    let writer = thread::spawn(move || {
+        for i in 0..COUNT {
+            let sample = sample(i as u16, !(i as u16));
+            while !producer.push(sample) {
+                std::hint::spin_loop();
+            }
+        }
+    });
+
+    let mut next = 0;
+    let mut out = [Sample::default(); 37];
+    while next < COUNT {
+        let n = consumer.read_into(&mut out);
+        if n == 0 {
+            std::hint::spin_loop();
+            continue;
+        }
+        for &got in &out[..n] {
+            assert_eq!(got, sample(next as u16, !(next as u16)), "sample {next}");
+            next += 1;
+        }
+    }
+    writer.join().unwrap();
+    assert_eq!(consumer.read_into(&mut out), 0);
+}
+
+/// The cursor arithmetic wraps rather than panicking. The counts are seeded near the top of the
+/// range so a few pushes and reads cross the wrap; with plain `-`/`+` this panics in a debug
+/// build.
+#[test]
+fn cursors_wrap_without_panicking() {
+    use std::sync::atomic::Ordering;
+
+    let queue = Queue::new(4);
+    let inner = queue.inner.clone();
+    // Two samples queued: `written` is two ahead of `read`.
+    inner.written.store(usize::MAX - 1, Ordering::Relaxed);
+    inner.read.store(usize::MAX - 3, Ordering::Relaxed);
+    let (producer, consumer) = queue.split();
+    assert_eq!(producer.len(), 2);
+    assert_eq!(consumer.len(), 2);
+
+    // Reading those two doesn't cross anything (their slots were never filled, so they're
+    // default), and brings `read` up to `usize::MAX - 1`.
+    let mut out = [Sample::default(); 4];
+    assert_eq!(consumer.read_into(&mut out), 2);
+    assert_eq!(consumer.len(), 0);
+
+    // Push past the top: `written` wraps from `usize::MAX` to 0.
+    assert!(producer.push(sample(3, 3)));
+    assert!(producer.push(sample(4, 4)));
+    assert_eq!(producer.len(), 2, "length across the wrap");
+    assert_eq!(consumer.read_into(&mut out), 2);
+    assert_eq!(out[..2], [sample(3, 3), sample(4, 4)]);
+
+    // And `read` wraps too, from `usize::MAX - 1` through `usize::MAX` to 0.
+    assert!(producer.push(sample(5, 5)));
+    assert!(producer.push(sample(6, 6)));
+    assert_eq!(consumer.read_into(&mut out), 2);
+    assert_eq!(out[..2], [sample(5, 5), sample(6, 6)]);
+}
+
+/// Both halves are `Send` (the split is the whole point); a compile-time check.
+#[test]
+fn halves_are_send() {
+    fn assert_send<T: Send>() {}
+    assert_send::<Producer>();
+    assert_send::<Consumer>();
+}

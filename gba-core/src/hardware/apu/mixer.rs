@@ -15,6 +15,9 @@
 
 use super::level::{Gain, Level};
 
+/// The mixer's output type lives with the rest of the host-output path (`audio.rs`).
+pub use crate::audio::Sample;
+
 /// The DAC's bias (GBATEK): added to the signed mix; the midpoint of the unsigned output.
 const BIAS: i32 = 0x200;
 /// The DAC's output (GBATEK): 10 bits, unsigned.
@@ -22,14 +25,6 @@ const MIN: i32 = 0;
 const MAX: i32 = 0x3FF;
 /// A FIFO's share of the mix against a PSG channel's: GBATEK, ±0x200 vs ±0x80.
 const FIFO_SHARE: i32 = 4;
-
-/// One mixed stereo sample: an unsigned 10-bit DAC code per side, `0..=0x3FF`, the bias at
-/// silence.
-#[derive(serde::Serialize, serde::Deserialize, Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct Sample {
-    pub left: u16,
-    pub right: u16,
-}
 
 /// The six channels' levels at the instant being mixed, as `level.rs` normalizes them (±`FULL`).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]

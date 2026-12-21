@@ -25,6 +25,7 @@ macro_rules! strict_violation {
     };
 }
 
+pub mod audio;
 mod bits;
 mod bitset;
 mod bus;
