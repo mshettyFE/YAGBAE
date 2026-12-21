@@ -25,7 +25,11 @@ so the frontend has none. (Debugging a *live* session, if ever wanted, is the fr
   BIOS (MIT: its licence must travel with the program, so `--licenses` prints it). Most games
   call the BIOS, so running without one isn't offered. Start-up says which BIOS is in use.
 - **The picture**: BGR555 widened to 8 bits a channel (`c << 3 | c >> 2`: 0 stays 0, 31 becomes
-  255), integer scaling in physical pixels, nearest-neighbour, centred on black.
+  255), integer scaling in physical pixels, nearest-neighbour, centred on black. **Fullscreen**
+  (`F11`, the `fullscreen` action) always fits the screen at the largest integer scale,
+  ignoring `video.scale`, so a fixed window scale doesn't leave the picture small on a monitor.
+  It is kept as `video.fullscreen`, written back like the volume, so the next start opens
+  fullscreen (`main.rs` sets the viewport from it).
 - **Where the buttons come from**: each frame the held GBA buttons are the union of every
   input source: the keyboard (the bindings), the touch controls on mobile (step 7), and a
   browser gamepad if ever wanted. `keys_held` combines the sources; the opposite-directions
@@ -46,7 +50,7 @@ so the frontend has none. (Debugging a *live* session, if ever wanted, is the fr
 
 Every setting in one TOML file (`config.rs`), **owned by the application**: it reads the file
 at start and writes it whole (`Config::file`) when a setting changes — a rebind, or a setting an
-action changes at run time (`audio.volume`, and later `video.scale`), re-checked first
+action changes at run time (`audio.volume`, `video.fullscreen`, and later `video.scale`), re-checked first
 (`Config::checked`) and written through the `Store`. It stays valid TOML a person can edit, but
 nothing is designed around hand-editing: paths are used as written (the application writes
 absolute ones; no `~`), and there are no comments to keep.
@@ -142,7 +146,7 @@ absolute ones; no `~`), and there are no comments to keep.
    | Save state n / load state n | Shift+F1-F9 / F1-F9 | press | **done**: `save_state` / `load_state` to `<rom>.ss<n>` via the `Store` (`savestate.md`) |
    | Rewind | ` | hold | a ring of `machine()` snapshots (ROM-free) every few frames, sized by a setting |
    | Screenshot | F12 | press | a PNG encoder (shared with the debugger's `dump screen`) |
-   | Fullscreen | F11 | toggle | eframe's |
+   | Fullscreen | F11 | toggle | **done**: `video.fullscreen`, written back, and eframe's viewport command |
    | Scale up / down | Ctrl+= / Ctrl+- | press | `video.scale`, written back |
    | FPS / speed overlay | F10 | toggle | an egui overlay |
    | Layer toggles (BG0-3, OBJ) | Ctrl+1-5 | toggle | a PPU debug switch to skip a layer |
@@ -164,9 +168,9 @@ absolute ones; no `~`), and there are no comments to keep.
      While such a chord is held, that button's input is suppressed, so `Shift+S` (slow motion)
      doesn't also press the `S` button. No two actions share a chord. Rebinding refuses a taken
      binding, naming it (`KeyTaken`).
-   - **Order**: **done**, fast-forward (both), pause, frame advance, screenshot, replay, the
-     timeline toggle and dump, the overlay, mute/volume, and save/load state slots; next, reset,
-     scale, fullscreen; then rewind; then layer toggles; then open ROM with its bigger feature.
+   - **Order**: **done**, fast-forward (both), pause, frame advance, fullscreen, screenshot, replay, the
+     timeline toggle and dump, the overlay, mute/volume, and save/load state slots; next, reset
+     and scale; then rewind; then layer toggles; then open ROM with its bigger feature.
 4. **LCD colour correction.**
 5. **Sound** — **done** except pacing: the core queues DAC samples (`audio::Queue`), the
    frontend resamples and plays them (`cpal`, `gba-frontend/src/audio.rs`), with mute/volume

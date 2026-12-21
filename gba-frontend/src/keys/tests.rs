@@ -53,6 +53,14 @@ fn the_default_hotkeys_are_distinct() {
     assert_eq!(Hotkeys::default().bindings().len(), Action::all().count(), "all bound by default");
 }
 
+/// Fullscreen is a toggle on `F11` by default: the chord doesn't clash with the state slots
+/// (F1-F9) or the buttons.
+#[test]
+fn fullscreen_is_a_toggle_on_f11() {
+    assert_eq!(Action::Fullscreen.kind(), ActionKind::Toggle);
+    assert_eq!(Hotkeys::default().get(Action::Fullscreen), Some(Chord::key(egui::Key::F11)));
+}
+
 /// Every action's name is unique, and reads back to its action (`from_name`): two rows can't
 /// share a name, and a name can't point at the wrong action.
 #[test]

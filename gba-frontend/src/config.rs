@@ -63,6 +63,8 @@ impl Default for Audio {
 pub struct Video {
     /// Integer scaling of the 240 × 160 picture; 0: the largest that fits the window.
     pub scale: u32,
+    /// Start fullscreen; the `fullscreen` action flips it and writes it back.
+    pub fullscreen: bool,
     pub pacing: Pacing,
     /// Frames per paced frame while fast-forwarding (4 is about 4×).
     pub fast_forward: u32,
@@ -70,7 +72,7 @@ pub struct Video {
 
 impl Default for Video {
     fn default() -> Video {
-        Video { scale: 0, pacing: Pacing::Timer, fast_forward: 4 }
+        Video { scale: 0, fullscreen: false, pacing: Pacing::Timer, fast_forward: 4 }
     }
 }
 

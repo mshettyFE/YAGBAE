@@ -19,6 +19,7 @@ fn the_default_file() {
         "volume = 100",
         "[video]",
         "scale = 0",
+        "fullscreen = false",
         "pacing = \"timer\"",
         "fast_forward = 4",
         "[input]",
@@ -64,7 +65,7 @@ fn a_zero_ring_is_refused() {
 #[test]
 fn a_file_overrides_only_what_it_names() {
     let config = Config::parse("[video]\nscale = 4\n\n[input.buttons]\na = \"K\"").unwrap();
-    assert_eq!(config.video, Video { scale: 4, pacing: Pacing::Timer, fast_forward: Video::default().fast_forward });
+    assert_eq!(config.video, Video { scale: 4, fullscreen: false, pacing: Pacing::Timer, fast_forward: Video::default().fast_forward });
     assert_eq!((config.input.buttons.a, config.input.buttons.b), (egui::Key::K, egui::Key::Z));
     assert_eq!(config.system, System::default());
 }
@@ -95,7 +96,7 @@ fn every_setting() {
     "#;
     let config = Config::parse(text).unwrap();
     assert_eq!(config.system, System { bios: Some("~/gba/bios.bin".into()), skip_boot: false });
-    assert_eq!(config.video, Video { scale: 4, pacing: Pacing::Vsync, fast_forward: Video::default().fast_forward });
+    assert_eq!(config.video, Video { scale: 4, fullscreen: false, pacing: Pacing::Vsync, fast_forward: Video::default().fast_forward });
     assert_eq!(config.audio, Audio { volume: 50 });
     assert!(config.input.allow_opposite_directions);
     assert_eq!(config.input.buttons.start, egui::Key::Space);

@@ -205,6 +205,7 @@ fn run(rom_path: &Path, config: Option<PathBuf>) -> Result<(), String> {
         pacing: config.video.pacing,
         fast_forward: config.video.fast_forward,
         scale: config.video.scale,
+        fullscreen: config.video.fullscreen,
         save_path,
         rtc_path,
         store: Box::new(store),
@@ -224,7 +225,7 @@ fn run(rom_path: &Path, config: Option<PathBuf>) -> Result<(), String> {
     };
     let title = rom_path.file_name().map_or("gba-redux".into(), |name| name.to_string_lossy().into_owned());
     let options = eframe::NativeOptions {
-        viewport: egui::ViewportBuilder::default().with_title(title).with_inner_size(app::window_size(config.video.scale)),
+        viewport: egui::ViewportBuilder::default().with_title(title).with_inner_size(app::window_size(config.video.scale)).with_fullscreen(config.video.fullscreen),
         ..Default::default()
     };
     eframe::run_native("gba-redux", options, Box::new(|_| Ok(Box::new(emulator)))).map_err(|error| format!("window: {error}"))

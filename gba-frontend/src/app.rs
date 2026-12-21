@@ -54,6 +54,8 @@ pub struct Emulator {
     pub fast_forward: u32,
     /// 0: the largest that fits.
     pub scale: u32,
+    /// Fullscreen now; the `fullscreen` action flips it. The picture fits the screen while set.
+    pub fullscreen: bool,
     pub save_path: PathBuf,
     /// The RTC file, if this game has a clock; `None` otherwise.
     pub rtc_path: Option<PathBuf>,
@@ -141,12 +143,24 @@ impl Emulator {
     }
 
     /// The scale to draw at in physical pixels, for `available` points at `pixels_per_point`.
-    fn scale_px(&self, available: egui::Vec2, pixels_per_point: f32) -> f32 {
-        if self.scale > 0 {
-            return self.scale as f32;
+    /// Fullscreen always fits the screen at the largest integer scale, so a fixed `scale` chosen
+    /// for the window doesn't leave the picture small on a monitor.
+    fn scale_px(&self, fullscreen: bool, available: egui::Vec2, pixels_per_point: f32) -> f32 {
+        let scale = if fullscreen { 0 } else { self.scale };
+        if scale > 0 {
+            return scale as f32;
         }
         let fit = (available.x * pixels_per_point / SCREEN[0]).min(available.y * pixels_per_point / SCREEN[1]);
         fit.floor().max(1.0)
+    }
+
+    /// Turn fullscreen on or off (`eframe`'s viewport command), and keep the setting
+    /// (`video.fullscreen`), written back like the volume.
+    fn toggle_fullscreen(&mut self, ctx: &egui::Context) {
+        self.fullscreen = !self.fullscreen;
+        ctx.send_viewport_cmd(egui::ViewportCommand::Fullscreen(self.fullscreen));
+        self.config.video.fullscreen = self.fullscreen;
+        self.save_config();
     }
 
     /// Save slot `slot` (1-9) to `<save>.ss<slot>` (`Gba::save_state`). Errors are reported, not
@@ -284,6 +298,7 @@ impl Emulator {
                 Action::Pause => self.controls.paused = !self.controls.paused,
                 Action::FastForwardToggle => self.controls.fast_forward_toggle = !self.controls.fast_forward_toggle,
                 Action::FrameAdvance => demands.advance = true,
+                Action::Fullscreen => self.toggle_fullscreen(ctx),
                 Action::Screenshot => self.screenshot(),
                 Action::ReplayRecord => self.toggle_replay(),
                 Action::TimelineToggle => self.toggle_timeline(),
@@ -363,7 +378,7 @@ impl eframe::App for Emulator {
         ui.painter().rect_filled(area, 0.0, Color32::BLACK);
         let Some(texture) = &self.texture else { return };
         let pixels_per_point = ui.ctx().pixels_per_point();
-        let scale = self.scale_px(area.size(), pixels_per_point);
+        let scale = self.scale_px(self.fullscreen, area.size(), pixels_per_point);
         let size = vec2(SCREEN[0], SCREEN[1]) * scale / pixels_per_point;
         let screen = Rect::from_center_size(area.center(), size);
         let whole = Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0));
@@ -422,6 +437,7 @@ mod tests {
             pacing: Pacing::Timer,
             fast_forward: 4,
             scale: 1,
+            fullscreen: false,
             save_path: dir.join("game.sav"),
             rtc_path: None,
             store: Box::new(Files),
@@ -504,6 +520,40 @@ mod tests {
         emulator.controls.paused = false;
         let normally = emulator.frames_for(false, false);
         assert_eq!(emulator.frames_for(true, false), normally * 4, "fast-forward is a multiple");
+    }
+
+    /// Fullscreen fits the screen at the largest integer scale, whatever `video.scale` says;
+    /// windowed keeps the fixed scale.
+    #[test]
+    fn fullscreen_fits_the_screen() {
+        let dir = std::env::temp_dir().join(format!("gba-frontend-scale-{}", std::process::id()));
+        let mut emulator = emulator(&dir);
+        let monitor = egui::vec2(1920.0, 1080.0);
+        emulator.scale = 5;
+        assert_eq!(emulator.scale_px(false, monitor, 1.0), 5.0, "windowed keeps the setting");
+        assert_eq!(emulator.scale_px(true, monitor, 1.0), 6.0, "fullscreen fits the screen");
+        emulator.scale = 0;
+        assert_eq!(emulator.scale_px(false, egui::vec2(1000.0, 800.0), 1.0), 4.0, "scale 0 fits the window");
+        assert_eq!(emulator.scale_px(true, egui::vec2(960.0, 540.0), 2.0), 6.0, "the fit is in physical pixels");
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    /// The fullscreen action flips the setting, sends the viewport command, and writes the
+    /// setting back (`video.fullscreen`), so the next start opens fullscreen.
+    #[test]
+    fn fullscreen_writes_the_config() {
+        let dir = std::env::temp_dir().join(format!("gba-frontend-fullscreen-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let mut emulator = emulator(&dir);
+        let ctx = egui::Context::default();
+        assert!(!emulator.fullscreen && !emulator.config.video.fullscreen, "off by default");
+        emulator.toggle_fullscreen(&ctx);
+        assert!(emulator.fullscreen && emulator.config.video.fullscreen, "the toggle turned it on and kept it");
+        let text = std::fs::read_to_string(&emulator.config_path).unwrap();
+        assert!(text.contains("fullscreen = true"), "{text}");
+        emulator.toggle_fullscreen(&ctx);
+        assert!(!emulator.fullscreen && !emulator.config.video.fullscreen, "and back off");
+        std::fs::remove_dir_all(&dir).ok();
     }
 
     /// A run-time setting change is written back to the configuration file.
