@@ -22,6 +22,8 @@ pub const DEFAULT_WINDOW_SCALE: u32 = 3;
 const SCREEN: [f32; 2] = [SCREEN_WIDTH as f32, SCREEN_HEIGHT as f32];
 /// One step of volume up/down (percent).
 const VOLUME_STEP: u8 = 10;
+/// How long a notice (the last action's confirmation) stays on screen.
+const NOTICE_DURATION: Duration = Duration::from_secs(2);
 
 /// The flags the toggle actions flip, and the pause.
 /// Hold flags are per-update, not kept here.
@@ -62,6 +64,16 @@ pub enum RemapTarget {
     Action(Action),
 }
 
+/// The last action's confirmation, shown briefly at the bottom of the picture (a "toast").
+#[derive(Clone, Debug)]
+pub struct Notice {
+    pub text: String,
+    /// Red for a refusal or a failed write, green for a success.
+    pub error: bool,
+    /// `started.elapsed()` when it appeared; dropped once `NOTICE_DURATION` has passed.
+    pub shown_at: Duration,
+}
+
 pub struct Emulator {
     pub gba: Gba,
     pub bindings: [(egui::Key, Button); 10],
@@ -91,6 +103,8 @@ pub struct Emulator {
     pub screenshot_path: PathBuf,
     /// The toggled settings, and the hold flags for this update.
     pub controls: Controls,
+    /// The last action's confirmation, shown briefly (a "toast").
+    pub notice: Option<Notice>,
     /// The key-remap window (Input ▸ Remap keys…).
     pub remap: Remap,
     /// Menu items clicked in `ui`, applied at the start of the next `logic` (so a frame advance
@@ -251,103 +265,86 @@ impl Emulator {
         self.save_config();
     }
 
-    /// Save slot `slot` (1-9) to `<save>.ss<slot>` (`Gba::save_state`). Errors are reported, not
-    /// fatal, like the save file.
-    fn save_state(&mut self, slot: u8) {
+    /// Save slot `slot` (1-9) to `<save>.ss<slot>` (`Gba::save_state`). `Ok` is the notice to
+    /// show; `Err` is a check or a write failure.
+    fn save_state(&mut self, slot: u8) -> Result<String, String> {
         let path = state_slot_path(&self.save_path, slot);
         let bytes = self.gba.save_state();
-        match self.store.save(&path, &bytes) {
-            Ok(()) => println!("state: saved slot {slot} to {}", path.display()),
-            Err(error) => eprintln!("{error}"),
-        }
+        self.store.save(&path, &bytes).map_err(|error| error.to_string())?;
+        Ok(format!("Saved state {slot}"))
     }
 
     /// Load slot `slot` (1-9) from `<save>.ss<slot>` (`Gba::load_state`), which checks it against
     /// this ROM and BIOS.
-    fn load_state(&mut self, slot: u8) {
+    fn load_state(&mut self, slot: u8) -> Result<String, String> {
         let path = state_slot_path(&self.save_path, slot);
-        match self.store.load(&path) {
-            Ok(Some(bytes)) => match self.gba.load_state(&bytes) {
-                Ok(()) => println!("state: loaded slot {slot} from {}", path.display()),
-                Err(error) => eprintln!("{error}"),
-            },
-            Ok(None) => eprintln!("state: no slot {slot} at {}", path.display()),
-            Err(error) => eprintln!("{error}"),
+        match self.store.load(&path).map_err(|error| error.to_string())? {
+            Some(bytes) => {
+                self.gba.load_state(&bytes).map_err(|error| error.to_string())?;
+                Ok(format!("Loaded state {slot}"))
+            }
+            None => Err(format!("No state in slot {slot}")),
         }
     }
 
     /// The current frame as a PNG beside the save (`screenshot`).
-    fn screenshot(&mut self) {
-        let bytes = match png(self.gba.frame()) {
-            Ok(bytes) => bytes,
-            Err(error) => {
-                eprintln!("screenshot: {error}");
-                return;
-            }
-        };
-        match self.store.save(&self.screenshot_path, &bytes) {
-            Ok(()) => println!("screenshot: {}", self.screenshot_path.display()),
-            Err(error) => eprintln!("{error}"),
-        }
+    fn screenshot(&mut self) -> Result<String, String> {
+        let bytes = png(self.gba.frame()).map_err(|error| error.to_string())?;
+        self.store.save(&self.screenshot_path, &bytes).map_err(|error| error.to_string())?;
+        Ok("Screenshot saved".to_string())
     }
 
     /// "Turn on replay": capture the start state and open the log at the current cycle. Pressed
     /// again, write the pair (`<rom>.replay` and `<rom>.state`).
-    fn toggle_replay(&mut self) {
+    fn toggle_replay(&mut self) -> Result<String, String> {
         match self.recording.take() {
             Some(mut recording) => {
                 let end = self.gba.cycles();
                 recording.stop(end);
                 let log = self.gba.stop_recording().unwrap_or_default();
-                if let Err(error) = self.store.save(&self.replay_path, recording.file(&log).as_bytes()) {
-                    eprintln!("{error}");
-                }
-                if let Err(error) = self.store.save(&self.state_path, recording.state()) {
-                    eprintln!("{error}");
-                }
-                println!("replay: wrote {} and {} (to cycle {end})", self.replay_path.display(), self.state_path.display());
+                self.store.save(&self.replay_path, recording.file(&log).as_bytes()).map_err(|error| error.to_string())?;
+                self.store.save(&self.state_path, recording.state()).map_err(|error| error.to_string())?;
+                Ok(format!("Replay written (to cycle {end})"))
             }
             None => {
                 let cycle = self.gba.cycles();
                 let state = self.gba.save_state();
                 self.gba.start_recording();
-                let key = self.hotkeys.get(Action::ReplayRecord).map_or_else(|| "the replay action".to_string(), |chord| chord.to_string());
                 self.recording = Some(Recording::start(self.rom_crc32, self.game_code.clone(), state));
-                println!("replay: recording from cycle {cycle}; {key} again writes {}", self.replay_path.display());
+                Ok(format!("Recording replay from cycle {cycle}"))
             }
         }
     }
 
     /// Turn the timeline on (with the configured ring sizes) or off, while running.
-    fn toggle_timeline(&mut self) {
+    fn toggle_timeline(&mut self) -> Result<String, String> {
         if self.gba.timeline_enabled() {
             self.gba.disable_timeline();
-            println!("timeline: off");
+            Ok("Timeline off".to_string())
         } else {
             self.gba.enable_timeline(self.timeline_capacity);
-            println!("timeline: on");
+            Ok("Timeline on".to_string())
         }
     }
 
     /// Write the timeline (if on) and the active input recording to files: `<name>.timeline`, and
     /// the `<name>.replay`/`<name>.state` pair when a replay is being recorded.
-    fn dump(&self) {
-        match self.gba.timeline_dump() {
-            Some(timeline) => match self.store.save(&self.timeline_path, timeline.as_bytes()) {
-                Ok(()) => println!("timeline: wrote {}", self.timeline_path.display()),
-                Err(error) => eprintln!("{error}"),
-            },
-            None => println!("timeline: off; bind `timeline` and turn it on to record"),
+    fn dump(&self) -> Result<String, String> {
+        let mut wrote = Vec::new();
+        if let Some(timeline) = self.gba.timeline_dump() {
+            self.store.save(&self.timeline_path, timeline.as_bytes()).map_err(|error| error.to_string())?;
+            wrote.push("timeline");
         }
         if let Some(recording) = &self.recording {
             let log = self.gba.recording().cloned().unwrap_or_default();
-            if let Err(error) = self.store.save(&self.replay_path, recording.file(&log).as_bytes()) {
-                eprintln!("{error}");
-            }
-            if let Err(error) = self.store.save(&self.state_path, recording.state()) {
-                eprintln!("{error}");
-            }
-            println!("dump: wrote {} and {}", self.replay_path.display(), self.state_path.display());
+            self.store.save(&self.replay_path, recording.file(&log).as_bytes()).map_err(|error| error.to_string())?;
+            self.store.save(&self.state_path, recording.state()).map_err(|error| error.to_string())?;
+            wrote.push("replay");
+        }
+        if wrote.is_empty() {
+            Ok("Timeline off; nothing to dump".to_string())
+        } else {
+            Ok(format!("Wrote {}", wrote.join(" and ")))
         }
     }
 
@@ -388,31 +385,91 @@ impl Emulator {
     }
 
     /// Apply one action: the hotkeys and the menu bar both go through here, so a menu item does
-    /// exactly what its chord does.
+    /// exactly what its chord does. Most actions leave a notice (the transient confirmation).
     fn apply(&mut self, ctx: &egui::Context, action: Action, demands: &mut Demands) {
         match action {
-            Action::Pause => self.controls.paused = !self.controls.paused,
-            Action::FastForwardToggle => self.controls.fast_forward_toggle = !self.controls.fast_forward_toggle,
+            Action::Pause => {
+                self.controls.paused = !self.controls.paused;
+                self.notify(if self.controls.paused { "Paused" } else { "Running" });
+            }
+            Action::FastForwardToggle => {
+                self.controls.fast_forward_toggle = !self.controls.fast_forward_toggle;
+                self.notify(if self.controls.fast_forward_toggle { "Fast-forward on" } else { "Fast-forward off" });
+            }
             Action::FrameAdvance => demands.advance = true,
-            Action::Fullscreen => self.toggle_fullscreen(ctx),
-            Action::Screenshot => self.screenshot(),
-            Action::ReplayRecord => self.toggle_replay(),
-            Action::TimelineToggle => self.toggle_timeline(),
-            Action::Dump => self.dump(),
-            Action::Overlay => self.controls.overlay = !self.controls.overlay,
+            Action::Fullscreen => {
+                self.toggle_fullscreen(ctx);
+                self.notify(if self.fullscreen { "Fullscreen on" } else { "Fullscreen off" });
+            }
+            Action::Screenshot => {
+                let result = self.screenshot();
+                self.report(result);
+            }
+            Action::ReplayRecord => {
+                let result = self.toggle_replay();
+                self.report(result);
+            }
+            Action::TimelineToggle => {
+                let result = self.toggle_timeline();
+                self.report(result);
+            }
+            Action::Dump => {
+                let result = self.dump();
+                self.report(result);
+            }
+            Action::Overlay => {
+                self.controls.overlay = !self.controls.overlay;
+                self.notify(if self.controls.overlay { "Overlay on" } else { "Overlay off" });
+            }
             Action::Mute => {
                 self.controls.muted = !self.controls.muted;
                 self.apply_volume();
+                self.notify(if self.controls.muted { "Muted" } else { "Unmuted" });
             }
             Action::VolumeUp => {
                 self.controls.muted = false;
                 self.set_volume((self.volume + VOLUME_STEP).min(100));
+                self.notify(format!("Volume {}%", self.volume));
             }
-            Action::VolumeDown => self.set_volume(self.volume.saturating_sub(VOLUME_STEP)),
+            Action::VolumeDown => {
+                self.set_volume(self.volume.saturating_sub(VOLUME_STEP));
+                self.notify(format!("Volume {}%", self.volume));
+            }
             Action::Quit => ctx.send_viewport_cmd(egui::ViewportCommand::Close),
-            Action::SaveState(slot) => self.save_state(slot),
-            Action::LoadState(slot) => self.load_state(slot),
+            Action::SaveState(slot) => {
+                let result = self.save_state(slot);
+                self.report(result);
+            }
+            Action::LoadState(slot) => {
+                let result = self.load_state(slot);
+                self.report(result);
+            }
             Action::FastForward => {}
+        }
+    }
+
+    /// Show a notice: a brief confirmation at the bottom of the picture.
+    fn notify(&mut self, text: impl Into<String>) {
+        self.notice = Some(Notice { text: text.into(), error: false, shown_at: self.started.elapsed() });
+    }
+
+    /// Show a notice for a refusal or a failed write (in red).
+    fn notify_error(&mut self, text: impl Into<String>) {
+        self.notice = Some(Notice { text: text.into(), error: true, shown_at: self.started.elapsed() });
+    }
+
+    /// Show an action's outcome: its text, or its error.
+    fn report(&mut self, result: Result<String, String>) {
+        match result {
+            Ok(text) => self.notify(text),
+            Err(text) => self.notify_error(text),
+        }
+    }
+
+    /// Drop the notice once it's been up for `NOTICE_DURATION`.
+    fn expire_notice(&mut self, now: Duration) {
+        if self.notice.as_ref().is_some_and(|notice| now.saturating_sub(notice.shown_at) >= NOTICE_DURATION) {
+            self.notice = None;
         }
     }
 
@@ -430,16 +487,17 @@ impl Emulator {
     }
 
     /// The picture, drawn in the central area below the menu bar: the frame scaled and centred
-    /// on black, and the health overlay when it's on.
+    /// on black, the health overlay when it's on, and the last action's notice.
     fn picture(&mut self, ui: &mut egui::Ui) {
         let area = ui.max_rect();
-        let Some(texture) = &self.texture else { return };
-        let pixels_per_point = ui.ctx().pixels_per_point();
-        let scale = self.scale_px(self.fullscreen, area.size(), pixels_per_point);
-        let size = vec2(SCREEN[0], SCREEN[1]) * scale / pixels_per_point;
-        let screen = Rect::from_center_size(area.center(), size);
-        let whole = Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0));
-        ui.painter().image(texture.id(), screen, whole, Color32::WHITE);
+        if let Some(texture) = &self.texture {
+            let pixels_per_point = ui.ctx().pixels_per_point();
+            let scale = self.scale_px(self.fullscreen, area.size(), pixels_per_point);
+            let size = vec2(SCREEN[0], SCREEN[1]) * scale / pixels_per_point;
+            let screen = Rect::from_center_size(area.center(), size);
+            let whole = Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0));
+            ui.painter().image(texture.id(), screen, whole, Color32::WHITE);
+        }
 
         // The FPS / audio-health overlay (`F10`): the rate, and the transport's crackle signals.
         if self.controls.overlay {
@@ -455,6 +513,17 @@ impl Emulator {
                 egui::FontId::monospace(14.0),
                 Color32::LIGHT_GREEN,
             );
+        }
+
+        // The last action's notice (a transient toast): bottom-left, on its own dark plate.
+        if let Some(notice) = &self.notice {
+            let color = if notice.error { Color32::LIGHT_RED } else { Color32::LIGHT_GREEN };
+            let pad = vec2(6.0, 3.0);
+            let galley = ui.painter().layout_no_wrap(notice.text.clone(), egui::FontId::monospace(14.0), color);
+            let size = galley.size() + pad * 2.0;
+            let min = pos2(area.left() + 8.0, area.bottom() - 8.0 - size.y);
+            ui.painter().rect_filled(Rect::from_min_size(min, size), 4.0, Color32::from_black_alpha(160));
+            ui.painter().galley(min + pad, galley, color);
         }
     }
 
@@ -606,6 +675,7 @@ impl eframe::App for Emulator {
         }
 
         let now = self.started.elapsed();
+        self.expire_notice(now);
         if self.save_timer.update(self.gba.save_changed(), now) {
             self.write_save();
             self.write_rtc();
@@ -659,26 +729,26 @@ fn menubar(ui: &mut egui::Ui, state: MenuState, hotkeys: &Hotkeys) -> MenuClicks
     egui::Panel::top("menubar").show(ui, |ui| {
         egui::MenuBar::new().ui(ui, |ui| {
             ui.menu_button("File", |ui| {
-                item(ui, &mut clicked, Action::Screenshot, "Screenshot", false, hotkeys);
+                item(ui, &mut clicked, Action::Screenshot, false, hotkeys);
                 ui.separator();
                 ui.menu_button("Save state", |ui| {
                     for slot in 1..=9 {
-                        item(ui, &mut clicked, Action::SaveState(slot), &format!("Slot {slot}"), false, hotkeys);
+                        item(ui, &mut clicked, Action::SaveState(slot), false, hotkeys);
                     }
                 });
                 ui.menu_button("Load state", |ui| {
                     for slot in 1..=9 {
-                        item(ui, &mut clicked, Action::LoadState(slot), &format!("Slot {slot}"), false, hotkeys);
+                        item(ui, &mut clicked, Action::LoadState(slot), false, hotkeys);
                     }
                 });
                 ui.separator();
-                item(ui, &mut clicked, Action::Quit, "Quit", false, hotkeys);
+                item(ui, &mut clicked, Action::Quit, false, hotkeys);
             });
             ui.menu_button("Emulator", |ui| {
-                item(ui, &mut clicked, Action::Pause, "Pause", state.paused, hotkeys);
-                item(ui, &mut clicked, Action::FrameAdvance, "Frame advance", false, hotkeys);
-                item(ui, &mut clicked, Action::FastForwardToggle, "Fast-forward", state.fast_forward, hotkeys);
-                item(ui, &mut clicked, Action::Fullscreen, "Fullscreen", state.fullscreen, hotkeys);
+                item(ui, &mut clicked, Action::Pause, state.paused, hotkeys);
+                item(ui, &mut clicked, Action::FrameAdvance, false, hotkeys);
+                item(ui, &mut clicked, Action::FastForwardToggle, state.fast_forward, hotkeys);
+                item(ui, &mut clicked, Action::Fullscreen, state.fullscreen, hotkeys);
             });
             ui.menu_button("Input", |ui| {
                 if ui.button("Remap keys…").clicked() {
@@ -687,15 +757,15 @@ fn menubar(ui: &mut egui::Ui, state: MenuState, hotkeys: &Hotkeys) -> MenuClicks
                 }
             });
             ui.menu_button("Audio", |ui| {
-                item(ui, &mut clicked, Action::Mute, "Mute", state.muted, hotkeys);
-                item(ui, &mut clicked, Action::VolumeUp, "Volume up", false, hotkeys);
-                item(ui, &mut clicked, Action::VolumeDown, "Volume down", false, hotkeys);
+                item(ui, &mut clicked, Action::Mute, state.muted, hotkeys);
+                item(ui, &mut clicked, Action::VolumeUp, false, hotkeys);
+                item(ui, &mut clicked, Action::VolumeDown, false, hotkeys);
             });
             ui.menu_button("Debug", |ui| {
-                item(ui, &mut clicked, Action::ReplayRecord, "Replay", state.replay, hotkeys);
-                item(ui, &mut clicked, Action::TimelineToggle, "Timeline", state.timeline, hotkeys);
-                item(ui, &mut clicked, Action::Dump, "Dump", false, hotkeys);
-                item(ui, &mut clicked, Action::Overlay, "Overlay", state.overlay, hotkeys);
+                item(ui, &mut clicked, Action::ReplayRecord, state.replay, hotkeys);
+                item(ui, &mut clicked, Action::TimelineToggle, state.timeline, hotkeys);
+                item(ui, &mut clicked, Action::Dump, false, hotkeys);
+                item(ui, &mut clicked, Action::Overlay, state.overlay, hotkeys);
             });
         });
     });
@@ -704,7 +774,8 @@ fn menubar(ui: &mut egui::Ui, state: MenuState, hotkeys: &Hotkeys) -> MenuClicks
 
 /// One menu item: `✓` when `checked`, the action's chord shown on the right. Pushes the action
 /// and closes the menu when clicked.
-fn item(ui: &mut egui::Ui, clicked: &mut Vec<Action>, action: Action, label: &str, checked: bool, hotkeys: &Hotkeys) {
+fn item(ui: &mut egui::Ui, clicked: &mut Vec<Action>, action: Action, checked: bool, hotkeys: &Hotkeys) {
+    let label = action.label();
     let text = if checked { format!("✓ {label}") } else { format!("   {label}") };
     let mut button = egui::Button::new(text);
     if let Some(chord) = hotkeys.get(action) {
@@ -756,6 +827,7 @@ mod tests {
             save_timer: save_timer(1000),
             screenshot_path: dir.join("game.png"),
             controls: Controls::default(),
+            notice: None,
             remap: Remap::default(),
             menu_actions: Vec::new(),
             recording: None,
@@ -780,9 +852,9 @@ mod tests {
         let mut emulator = emulator(&dir);
 
         let cycle = emulator.gba.cycles();
-        emulator.toggle_replay();
+        let _ = emulator.toggle_replay();
         assert!(emulator.recording.is_some(), "the start state was captured and the log opened");
-        emulator.toggle_replay();
+        let _ = emulator.toggle_replay();
         assert!(emulator.recording.is_none(), "turning it off clears the recording");
 
         let replay = std::fs::read_to_string(&emulator.replay_path).unwrap();
@@ -801,19 +873,19 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
         let mut emulator = emulator(&dir);
 
-        emulator.toggle_timeline();
+        let _ = emulator.toggle_timeline();
         assert!(emulator.gba.timeline_enabled(), "the toggle turned it on");
         emulator.gba.run(1);
-        emulator.dump();
+        let _ = emulator.dump();
         let timeline = std::fs::read_to_string(&emulator.timeline_path).unwrap();
         assert!(timeline.starts_with("# timeline:"), "{timeline}");
 
-        emulator.toggle_timeline();
+        let _ = emulator.toggle_timeline();
         assert!(!emulator.gba.timeline_enabled(), "the toggle turned it off");
 
-        emulator.toggle_replay();
+        let _ = emulator.toggle_replay();
         emulator.gba.run(1);
-        emulator.dump();
+        let _ = emulator.dump();
         assert!(emulator.replay_path.exists() && emulator.state_path.exists(), "the pair is written");
         std::fs::remove_dir_all(&dir).ok();
     }
@@ -884,6 +956,48 @@ mod tests {
 
         emulator.apply(&ctx, Action::Pause, &mut demands);
         assert!(!emulator.menu_state().paused, "and off again");
+    }
+
+    /// An action leaves a notice describing what it did: the state a toggle ended in, a file it
+    /// wrote, or why it was refused.
+    #[test]
+    fn actions_leave_a_notice() {
+        let dir = std::env::temp_dir().join(format!("gba-frontend-notice-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let mut emulator = emulator(&dir);
+        let ctx = egui::Context::default();
+        let mut demands = Demands::default();
+        assert!(emulator.notice.is_none(), "nothing yet");
+
+        emulator.apply(&ctx, Action::Pause, &mut demands);
+        let notice = emulator.notice.as_ref().unwrap();
+        assert_eq!((notice.text.as_str(), notice.error), ("Paused", false));
+
+        emulator.volume = 50;
+        emulator.apply(&ctx, Action::VolumeUp, &mut demands);
+        assert_eq!(emulator.notice.as_ref().unwrap().text, "Volume 60%", "the new value");
+
+        emulator.apply(&ctx, Action::SaveState(1), &mut demands);
+        assert_eq!(emulator.notice.as_ref().unwrap().text, "Saved state 1");
+        assert!(dir.join("game.ss1").exists(), "and the slot was written");
+
+        emulator.apply(&ctx, Action::LoadState(5), &mut demands);
+        let notice = emulator.notice.as_ref().unwrap();
+        assert_eq!((notice.text.as_str(), notice.error), ("No state in slot 5", true), "a refusal is an error notice");
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    /// A notice is dropped once it's been up for its time.
+    #[test]
+    fn a_notice_expires() {
+        let dir = std::env::temp_dir().join(format!("gba-frontend-notice-expiry-{}", std::process::id()));
+        let mut emulator = emulator(&dir);
+        emulator.notify("hello");
+        let at = emulator.notice.as_ref().unwrap().shown_at;
+        emulator.expire_notice(at);
+        assert!(emulator.notice.is_some(), "still up the moment it appeared");
+        emulator.expire_notice(at + NOTICE_DURATION);
+        assert!(emulator.notice.is_none(), "gone after its time");
     }
 
     /// A button's key, from the live bindings.
@@ -985,11 +1099,11 @@ mod tests {
         let mut emulator = emulator(&dir);
         emulator.gba.run(1000);
         let cycle = emulator.gba.cycles();
-        emulator.save_state(2);
+        let _ = emulator.save_state(2);
         assert!(dir.join("game.ss2").exists(), "the slot was written");
         emulator.gba.run(1000);
         assert_ne!(emulator.gba.cycles(), cycle, "the machine moved on");
-        emulator.load_state(2);
+        let _ = emulator.load_state(2);
         assert_eq!(emulator.gba.cycles(), cycle, "the slot is back");
         std::fs::remove_dir_all(&dir).ok();
     }

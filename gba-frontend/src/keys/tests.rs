@@ -61,6 +61,16 @@ fn fullscreen_is_a_toggle_on_f11() {
     assert_eq!(Hotkeys::default().get(Action::Fullscreen), Some(Chord::key(egui::Key::F11)));
 }
 
+/// Every action has a human label for the menu, and it isn't the config key.
+#[test]
+fn every_action_has_a_label() {
+    for action in Action::all() {
+        let label = action.label();
+        assert!(!label.is_empty(), "{action:?} has a label");
+        assert_ne!(label, action.name(), "{action:?}'s label isn't its config key");
+    }
+}
+
 /// Every action's name is unique, and reads back to its action (`from_name`): two rows can't
 /// share a name, and a name can't point at the wrong action.
 #[test]

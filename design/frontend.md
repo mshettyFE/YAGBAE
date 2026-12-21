@@ -119,8 +119,9 @@ absolute ones; no `~`), and there are no comments to keep.
 - `app.rs`: the thin eframe layer: per update, keys in, frames run, the picture updated, the
   save written when due; drawing. The menu bar is a free function (`menubar`) over the action
   state, so a click is just an `Action`; the action handling (`apply`) is shared with the
-  hotkeys and unit tested. `remap_window` lists the bindings and arms capture, and `capture_key`
-  reads the frame's key event to rebind (or to cancel on Escape).
+  hotkeys, unit tested, and leaves a `Notice` (the transient confirmation). `remap_window`
+  lists the bindings and arms capture, and `capture_key` reads the frame's key event to rebind
+  (or to cancel on Escape).
 
 ## Order of work
 
@@ -145,8 +146,11 @@ absolute ones; no `~`), and there are no comments to keep.
    Input / Audio / Debug) runs the same actions, so the commands are reachable without a
    keyboard; a clicked item is queued and applied in `logic` next frame, so a menu frame-advance
    runs a frame. Toggle items carry a `✓` and show the action's chord. The **Input** menu opens
-   the remap window (above). The rest are the plan. The suggested defaults (letters preferred
-   where the browser owns the usual key):
+   the remap window (above). Every action that does something leaves a brief **notice** (a
+   transient confirmation at the bottom-left, ~2 s, newest replaces oldest): the state a toggle
+   ended in, a file written, or a refusal in red. It shows whether or not the `F10` overlay is
+   on, so a hotkey-only action (save/load state, screenshot) still has a cue. The rest are the
+   plan. The suggested defaults (letters preferred where the browser owns the usual key):
 
    | Action | Default key | Kind | Needs |
    |---|---|---|---|

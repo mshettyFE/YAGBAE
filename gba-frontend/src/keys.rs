@@ -221,32 +221,35 @@ pub enum ActionKind {
 struct Fixed {
     action: Action,
     name: &'static str,
+    /// The human label, for the menu and messages (the `name` is the config key).
+    label: &'static str,
     kind: ActionKind,
     default: Option<Chord>,
 }
 
 /// The fixed actions, in the file's order; the nine state slots follow (computed).
 const FIXED: &[Fixed] = &[
-    Fixed { action: Action::FastForward, name: "fast_forward", kind: ActionKind::Hold, default: Some(Chord::key(egui::Key::Tab)) },
-    Fixed { action: Action::FastForwardToggle, name: "fast_forward_toggle", kind: ActionKind::Toggle, default: Some(Chord::shift(egui::Key::Tab)) },
-    Fixed { action: Action::Pause, name: "pause", kind: ActionKind::Toggle, default: Some(Chord::key(egui::Key::P)) },
-    Fixed { action: Action::FrameAdvance, name: "frame_advance", kind: ActionKind::Repeat, default: Some(Chord::key(egui::Key::N)) },
-    Fixed { action: Action::Fullscreen, name: "fullscreen", kind: ActionKind::Toggle, default: Some(Chord::key(egui::Key::F11)) },
-    Fixed { action: Action::Screenshot, name: "screenshot", kind: ActionKind::Press, default: Some(Chord::key(egui::Key::F12)) },
-    Fixed { action: Action::ReplayRecord, name: "replay", kind: ActionKind::Toggle, default: Some(Chord::shift(egui::Key::R)) },
-    Fixed { action: Action::TimelineToggle, name: "timeline", kind: ActionKind::Toggle, default: Some(Chord::shift(egui::Key::T)) },
-    Fixed { action: Action::Dump, name: "dump", kind: ActionKind::Press, default: Some(Chord::shift(egui::Key::D)) },
-    Fixed { action: Action::Overlay, name: "overlay", kind: ActionKind::Toggle, default: Some(Chord::key(egui::Key::F10)) },
-    Fixed { action: Action::Mute, name: "mute", kind: ActionKind::Toggle, default: Some(Chord::key(egui::Key::M)) },
-    Fixed { action: Action::VolumeUp, name: "volume_up", kind: ActionKind::Repeat, default: Some(Chord::ctrl(egui::Key::ArrowUp)) },
-    Fixed { action: Action::VolumeDown, name: "volume_down", kind: ActionKind::Repeat, default: Some(Chord::ctrl(egui::Key::ArrowDown)) },
-    Fixed { action: Action::Quit, name: "quit", kind: ActionKind::Press, default: Some(Chord::ctrl(egui::Key::Q)) },
+    Fixed { action: Action::FastForward, name: "fast_forward", label: "Fast-forward", kind: ActionKind::Hold, default: Some(Chord::key(egui::Key::Tab)) },
+    Fixed { action: Action::FastForwardToggle, name: "fast_forward_toggle", label: "Fast-forward", kind: ActionKind::Toggle, default: Some(Chord::shift(egui::Key::Tab)) },
+    Fixed { action: Action::Pause, name: "pause", label: "Pause", kind: ActionKind::Toggle, default: Some(Chord::key(egui::Key::P)) },
+    Fixed { action: Action::FrameAdvance, name: "frame_advance", label: "Frame advance", kind: ActionKind::Repeat, default: Some(Chord::key(egui::Key::N)) },
+    Fixed { action: Action::Fullscreen, name: "fullscreen", label: "Fullscreen", kind: ActionKind::Toggle, default: Some(Chord::key(egui::Key::F11)) },
+    Fixed { action: Action::Screenshot, name: "screenshot", label: "Screenshot", kind: ActionKind::Press, default: Some(Chord::key(egui::Key::F12)) },
+    Fixed { action: Action::ReplayRecord, name: "replay", label: "Replay", kind: ActionKind::Toggle, default: Some(Chord::shift(egui::Key::R)) },
+    Fixed { action: Action::TimelineToggle, name: "timeline", label: "Timeline", kind: ActionKind::Toggle, default: Some(Chord::shift(egui::Key::T)) },
+    Fixed { action: Action::Dump, name: "dump", label: "Dump", kind: ActionKind::Press, default: Some(Chord::shift(egui::Key::D)) },
+    Fixed { action: Action::Overlay, name: "overlay", label: "Overlay", kind: ActionKind::Toggle, default: Some(Chord::key(egui::Key::F10)) },
+    Fixed { action: Action::Mute, name: "mute", label: "Mute", kind: ActionKind::Toggle, default: Some(Chord::key(egui::Key::M)) },
+    Fixed { action: Action::VolumeUp, name: "volume_up", label: "Volume up", kind: ActionKind::Repeat, default: Some(Chord::ctrl(egui::Key::ArrowUp)) },
+    Fixed { action: Action::VolumeDown, name: "volume_down", label: "Volume down", kind: ActionKind::Repeat, default: Some(Chord::ctrl(egui::Key::ArrowDown)) },
+    Fixed { action: Action::Quit, name: "quit", label: "Quit", kind: ActionKind::Press, default: Some(Chord::ctrl(egui::Key::Q)) },
 ];
 
 /// One action's facts, as `info` builds them: a fixed action's row, or a state slot's computed
-/// name and default.
+/// name, label and default.
 pub struct ActionInfo {
     pub name: String,
+    pub label: String,
     pub kind: ActionKind,
     pub default: Option<Chord>,
 }
@@ -260,11 +263,11 @@ impl Action {
     /// This action's facts.
     fn info(self) -> ActionInfo {
         match self {
-            Action::SaveState(slot) => ActionInfo { name: format!("save_state_{slot}"), kind: ActionKind::Press, default: slot_key(slot).map(Chord::shift) },
-            Action::LoadState(slot) => ActionInfo { name: format!("load_state_{slot}"), kind: ActionKind::Press, default: slot_key(slot).map(Chord::key) },
+            Action::SaveState(slot) => ActionInfo { name: format!("save_state_{slot}"), label: format!("Slot {slot}"), kind: ActionKind::Press, default: slot_key(slot).map(Chord::shift) },
+            Action::LoadState(slot) => ActionInfo { name: format!("load_state_{slot}"), label: format!("Slot {slot}"), kind: ActionKind::Press, default: slot_key(slot).map(Chord::key) },
             fixed => {
                 let row = FIXED.iter().find(|row| row.action == fixed).expect("every fixed action has a row");
-                ActionInfo { name: row.name.to_string(), kind: row.kind, default: row.default }
+                ActionInfo { name: row.name.to_string(), label: row.label.to_string(), kind: row.kind, default: row.default }
             }
         }
     }
@@ -272,6 +275,11 @@ impl Action {
     /// The action's name in the file and in messages.
     pub fn name(self) -> String {
         self.info().name
+    }
+
+    /// The action's human label, for the menu.
+    pub fn label(self) -> String {
+        self.info().label
     }
 
     pub fn kind(self) -> ActionKind {
