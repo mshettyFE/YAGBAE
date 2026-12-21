@@ -1,0 +1,80 @@
+//! The browser entry: the same `Emulator` `App`, run in a canvas by `eframe`'s `WebRunner`.
+//! Native-only pieces (the command line, `std::fs`, `cpal`) are elsewhere; this supplies a
+//! browser `Store` and a session to start (a placeholder cartridge, opened for real from a
+//! dropped/picked file through `open_rom`).
+
+use std::cell::RefCell;
+use std::collections::HashMap;
+use std::path::{Path, PathBuf};
+
+use wasm_bindgen::prelude::*;
+use web_sys::HtmlCanvasElement;
+
+use crate::app::{Emulator, Setup};
+use crate::config::Config;
+use crate::games::Games;
+use crate::session::{Build, Paths, game_code};
+use crate::store::Store;
+
+/// The browser's store: in memory for now (the real one is browser storage, `store.rs`'s second
+/// implementation).
+#[derive(Default)]
+struct Memory(RefCell<HashMap<PathBuf, Vec<u8>>>);
+
+impl Store for Memory {
+    fn load(&self, key: &Path) -> Result<Option<Vec<u8>>, String> {
+        Ok(self.0.borrow().get(key).cloned())
+    }
+
+    fn save(&self, key: &Path, bytes: &[u8]) -> Result<(), String> {
+        self.0.borrow_mut().insert(key.to_path_buf(), bytes.to_vec());
+        Ok(())
+    }
+}
+
+/// The handle JavaScript uses to start the app: `new WebHandle().start(canvas)`.
+#[wasm_bindgen]
+pub struct WebHandle {
+    runner: eframe::WebRunner,
+}
+
+#[wasm_bindgen]
+impl WebHandle {
+    #[wasm_bindgen(constructor)]
+    pub fn new() -> Self {
+        // Send `log` to the browser console, and catch panics.
+        eframe::WebLogger::init(log::LevelFilter::Debug).ok();
+        Self { runner: eframe::WebRunner::new() }
+    }
+
+    /// Start the app on `canvas`. Call once, from JavaScript (after a user gesture, for audio).
+    #[wasm_bindgen]
+    pub async fn start(&self, canvas: HtmlCanvasElement) -> Result<(), JsValue> {
+        self.runner.start(canvas, eframe::WebOptions::default(), Box::new(|_cc| Ok(Box::new(emulator())))).await
+    }
+
+    /// Shut the app down and free the canvas.
+    pub fn destroy(&self) {
+        self.runner.destroy();
+    }
+}
+
+/// A session to show before a ROM is opened: the built-in BIOS, a placeholder cartridge, and the
+/// browser store. The real ROM arrives as a dropped/picked file (`open_rom`).
+fn emulator() -> Emulator {
+    let config = Config::default();
+    let rom = vec![0u8; 0xC0];
+    let build = Build { rom: rom.clone(), bios: gba_core::BUILT_IN_BIOS.to_vec(), skip_boot: true, backup_type: None, rtc: false };
+    Emulator::new(Setup {
+        gba: build.console(None, None),
+        audio: None,
+        config,
+        config_path: PathBuf::from("config.toml"),
+        store: Box::<Memory>::default(),
+        paths: Paths::new(Path::new("game.gba"), None, false),
+        build,
+        rom_crc32: gba_core::crc32(&rom),
+        game_code: game_code(&rom),
+        games: Games::default(),
+    })
+}

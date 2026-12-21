@@ -1424,9 +1424,13 @@ dependencies = [
  "eframe",
  "egui",
  "gba-core",
+ "log",
  "png",
  "serde",
  "toml",
+ "wasm-bindgen",
+ "wasm-bindgen-futures",
+ "web-sys",
  "web-time",
 ]
 

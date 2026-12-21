@@ -122,8 +122,11 @@ absolute ones; no `~`), and there are no comments to keep.
 
 ## Layout
 
-- `main.rs`: the command line, loading the ROM, BIOS, configuration and save, building the
-  `Gba`, opening the window.
+- the crate is a **library** (`lib.rs`: `app`, `audio`, `config`, `games`, `keys`, `rtc`,
+  `session`, `store`) with two entry points: `native.rs` (the command line, `std::fs` for the
+  ROM and BIOS, `cpal`, `eframe::run_native`; the `gba-frontend` binary is a thin wrapper over
+  it) and, on wasm, `web.rs` (`eframe::WebRunner` over a canvas, started from JavaScript, with a
+  browser `Store`). The same app runs under both.
 - `config.rs`: the file's structure, parsing and checking, writing it, the default file.
 - `keys.rs`: the key binding types (`ButtonKeys`, `Hotkeys`).
 - `games.rs`: the per-game overrides and their file.
@@ -276,9 +279,11 @@ absolute ones; no `~`), and there are no comments to keep.
        app manifest) for fullscreen play.
    - **Prepared natively** (done): stored data goes through `store.rs`'s `Store` (load / save
      a key's bytes); the web needs a second implementation over browser storage, the same
-     keys as names. Native-only parts (the command line, XDG paths, reading the ROM and BIOS
-     files) stay in `main.rs`, so a web entry point (`eframe::WebRunner`) can stand in for it
-     under `#[cfg(target_arch = "wasm32")]`.
+     keys as names. The crate is a library plus two entries — native `native.rs` (the command
+     line, `std::fs`, `cpal`) behind the `gba-frontend` binary, and a wasm `web.rs`
+     (`eframe::WebRunner` over a canvas, started from JavaScript) — and `gba-frontend` builds
+     for `wasm32-unknown-unknown` in that shape. What's left for the browser is the storage
+     impl, the pickers, touch/layout, and verifying `cpal`'s Web Audio path.
 
 ## Open
 

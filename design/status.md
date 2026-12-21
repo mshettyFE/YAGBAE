@@ -43,10 +43,11 @@ mostly verification, deliberate stubs, and platform work. Each item names the do
 - **LCD colour correction** (step 4): not started.
 - **Audio-buffer pacing** (step 5): deferred; the ring absorbs drift, a fill-trim is the fix.
 - **In-place debugging** (step 6, optional): serve RSP from a running frontend.
-- **Browser (WASM) + mobile** (step 7): the same eframe app in a canvas, storage-backed
-  configuration and saves, touch controls, portrait/landscape layouts, non-integer "fill"
-  scaling, an in-app settings view, the page-lifecycle pause. Groundwork is in `store.rs` and
-  `web-time`.
+- **Browser (WASM) + mobile** (step 7): the crate is already a library with a wasm `web.rs`
+  (`WebRunner`) entry and builds for `wasm32-unknown-unknown`; what's left is the browser
+  `Store` (browser storage), the pickers and mobile UI, storage-backed configuration and saves,
+  touch controls, portrait/landscape layouts, non-integer "fill" scaling, an in-app settings
+  view, the page-lifecycle pause, and verifying `cpal`'s Web Audio path (after a user gesture).
 
 ## Save states / rewind
 
