@@ -87,12 +87,12 @@ fn run_control() {
     emulator.pacing = Pacing::Vsync;
 
     emulator.controls.paused = true;
-    assert_eq!(emulator.frames_for(Duration::ZERO, false, false), 0, "paused: no frames");
-    assert_eq!(emulator.frames_for(Duration::ZERO, false, true), 1, "a frame advance while paused");
+    assert_eq!(emulator.frames_for(Duration::ZERO, None, false), 0, "paused: no frames");
+    assert_eq!(emulator.frames_for(Duration::ZERO, None, true), 1, "a frame advance while paused");
 
     emulator.controls.paused = false;
-    assert_eq!(emulator.frames_for(Duration::ZERO, false, false), 1, "a frame per refresh");
-    assert_eq!(emulator.frames_for(Duration::ZERO, true, false), 4, "fast-forward multiplies");
+    assert_eq!(emulator.frames_for(Duration::ZERO, None, false), 1, "a frame per refresh");
+    assert_eq!(emulator.frames_for(Duration::ZERO, Some(4), false), 4, "fast-forward multiplies");
 }
 
 /// Timer pacing runs the frames the clock owes, at most `MAX_CATCH_UP` at a time. The clock counts
@@ -105,27 +105,27 @@ fn timer_pacing() {
     let frame = Duration::from_nanos(FRAME_NANOS + 1); // just over one frame of real time
 
     emulator.controls.paused = true;
-    assert_eq!(emulator.frames_for(Duration::ZERO, false, false), 0, "paused: no frames");
-    assert_eq!(emulator.frames_for(Duration::ZERO, false, true), 1, "a frame advance while paused");
+    assert_eq!(emulator.frames_for(Duration::ZERO, None, false), 0, "paused: no frames");
+    assert_eq!(emulator.frames_for(Duration::ZERO, None, true), 1, "a frame advance while paused");
 
     emulator.controls.paused = false;
-    assert_eq!(emulator.frames_for(frame, false, false), 1, "one frame of time, one frame");
-    assert_eq!(emulator.frames_for(frame, false, false), 0, "the same instant owes nothing more");
-    assert_eq!(emulator.frames_for(frame * 3, false, false), 2, "two more frames of time");
+    assert_eq!(emulator.frames_for(frame, None, false), 1, "one frame of time, one frame");
+    assert_eq!(emulator.frames_for(frame, None, false), 0, "the same instant owes nothing more");
+    assert_eq!(emulator.frames_for(frame * 3, None, false), 2, "two more frames of time");
 
     // At 4×, four frames of real time is sixteen frames, and the clock still advanced by four.
     emulator.paced = 0;
     let mut total = 0;
     for step in 1..=4u32 {
-        total += emulator.frames_for(frame * step, true, false);
+        total += emulator.frames_for(frame * step, Some(4), false);
     }
     assert_eq!(total, 16, "4× over four frames of time");
     assert_eq!(emulator.paced, 4, "the clock counted real frames, not the 4× ones");
 
     // Far behind: at most the cap runs at once, and the rest is counted as given up on, so the
     // next call at the same instant owes nothing.
-    assert_eq!(emulator.frames_for(Duration::from_secs(1), false, false), MAX_CATCH_UP, "at most the cap at once");
-    assert_eq!(emulator.frames_for(Duration::from_secs(1), false, false), 0, "the given-up time isn't retried");
+    assert_eq!(emulator.frames_for(Duration::from_secs(1), None, false), MAX_CATCH_UP, "at most the cap at once");
+    assert_eq!(emulator.frames_for(Duration::from_secs(1), None, false), 0, "the given-up time isn't retried");
 }
 
 /// Slow motion runs a fraction of the paced frames (the remainder carries) and fast-forward
@@ -138,12 +138,12 @@ fn slow_motion_and_fast_forward_scale_the_frames() {
     emulator.fast_forward = 4;
     emulator.config.video.slow_motion = 2;
 
-    assert_eq!(emulator.frames_for(Duration::ZERO, false, false), 1, "full speed runs a frame an update");
+    assert_eq!(emulator.frames_for(Duration::ZERO, None, false), 1, "full speed runs a frame an update");
     emulator.controls.slow_motion = true;
-    assert_eq!(emulator.frames_for(Duration::ZERO, false, false), 0, "half speed owes a frame on the first update");
-    assert_eq!(emulator.frames_for(Duration::ZERO, false, false), 1, "and runs it on the second");
+    assert_eq!(emulator.frames_for(Duration::ZERO, None, false), 0, "half speed owes a frame on the first update");
+    assert_eq!(emulator.frames_for(Duration::ZERO, None, false), 1, "and runs it on the second");
     emulator.controls.slow_motion = false;
-    assert_eq!(emulator.frames_for(Duration::ZERO, true, false), 4, "fast-forward multiplies");
+    assert_eq!(emulator.frames_for(Duration::ZERO, Some(4), false), 4, "fast-forward multiplies");
 }
 
 /// The slow-motion action flips its toggle, and the menu's check mark follows.

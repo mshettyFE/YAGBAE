@@ -108,8 +108,10 @@ pub struct Emulator {
     pub hotkeys: Hotkeys,
     pub allow_opposite: bool,
     pub pacing: Pacing,
-    /// The fast-forward multiple (`video.fast_forward`).
+    /// The fast-forward multiple while the chord is held (`video.fast_forward`).
     pub fast_forward: u32,
+    /// The fast-forward multiple while the toggle is on (`video.fast_forward_toggle`).
+    pub fast_forward_toggle_speed: u32,
     /// 0: the largest that fits.
     pub scale: u32,
     /// Fullscreen now; the `fullscreen` action flips it. The picture fits the screen while set.
@@ -166,7 +168,7 @@ impl Emulator {
         let bindings = config.input.buttons.bindings();
         let hotkeys = config.input.hotkeys.clone();
         let allow_opposite = config.input.allow_opposite_directions;
-        let (pacing, fast_forward, scale, fullscreen) = (config.video.pacing, config.video.fast_forward, config.video.scale, config.video.fullscreen);
+        let (pacing, fast_forward, fast_forward_toggle_speed, scale, fullscreen) = (config.video.pacing, config.video.fast_forward, config.video.fast_forward_toggle, config.video.scale, config.video.fullscreen);
         let volume = config.audio.volume;
         let save_timer = save_timer(config.saves.write_after_ms);
         let timeline_capacity = config.debug.capacity();
@@ -177,6 +179,7 @@ impl Emulator {
             allow_opposite,
             pacing,
             fast_forward,
+            fast_forward_toggle_speed,
             scale,
             fullscreen,
             paths,
@@ -673,16 +676,14 @@ impl Emulator {
     /// a multiple, slow motion a divisor whose remainder is carried, so it runs a frame every few
     /// updates rather than none. The clock (`paced`) counts real frames, so a multiple never
     /// disturbs what `frames_due` targets and subtracts.
-    fn frames_for(&mut self, elapsed: Duration, fast_forward: bool, advance: bool) -> u64 {
+    fn frames_for(&mut self, elapsed: Duration, fast_forward: Option<u32>, advance: bool) -> u64 {
         if self.controls.paused {
             return u64::from(advance);
         }
-        let (num, den) = if fast_forward {
-            (u64::from(self.fast_forward.max(1)), 1)
-        } else if self.controls.slow_motion {
-            (1, u64::from(self.config.video.slow_motion.max(1)))
-        } else {
-            (1, 1)
+        let (num, den) = match fast_forward {
+            Some(multiple) => (u64::from(multiple.max(1)), 1),
+            None if self.controls.slow_motion => (1, u64::from(self.config.video.slow_motion.max(1))),
+            None => (1, 1),
         };
         let base = match self.pacing {
             Pacing::Timer => {
@@ -700,7 +701,12 @@ impl Emulator {
     /// Run the frames this update is due, at the current speed (fast-forward, or a single frame
     /// for a frame advance while paused). Returns how many ran; the overlay's count adds them.
     fn run_frames(&mut self, holds: Holds, advance: bool) -> u64 {
-        let fast_forward = self.controls.fast_forward_toggle || holds.fast_forward;
+        let fast_forward = match (self.controls.fast_forward_toggle, holds.fast_forward) {
+            (true, true) => Some(self.fast_forward_toggle_speed.max(self.fast_forward)),
+            (true, false) => Some(self.fast_forward_toggle_speed),
+            (false, true) => Some(self.fast_forward),
+            (false, false) => None,
+        };
         let run = self.frames_for(self.started.elapsed(), fast_forward, advance);
         for _ in 0..run {
             self.gba.run_frame();

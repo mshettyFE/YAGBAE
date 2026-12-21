@@ -66,15 +66,17 @@ pub struct Video {
     /// Start fullscreen; the `fullscreen` action flips it and writes it back.
     pub fullscreen: bool,
     pub pacing: Pacing,
-    /// Frames per paced frame while fast-forwarding (4 is about 4×).
+    /// Frames per paced frame while fast-forward is *held* (`Tab`).
     pub fast_forward: u32,
+    /// Frames per paced frame for the fast-forward *toggle* (`Shift+Tab`): its own speed.
+    pub fast_forward_toggle: u32,
     /// Run one frame every this many paced frames while slow motion is on (2 is half speed).
     pub slow_motion: u32,
 }
 
 impl Default for Video {
     fn default() -> Video {
-        Video { scale: 0, fullscreen: false, pacing: Pacing::Timer, fast_forward: 4, slow_motion: 2 }
+        Video { scale: 0, fullscreen: false, pacing: Pacing::Timer, fast_forward: 4, fast_forward_toggle: 4, slow_motion: 2 }
     }
 }
 
