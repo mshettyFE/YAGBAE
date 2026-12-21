@@ -143,6 +143,8 @@ fn mistakes() {
         ("[video]\nscale = 17", "video.scale is 17"),
         ("[video]\nslow_motion = 0", "video.slow_motion"),
         ("[audio]\nvolume = 200", "audio.volume is 200"),
+        ("[rewind]\ninterval = 0", "rewind.interval"),
+        ("[rewind]\nsize = 0", "rewind.size"),
         ("[games.BPEE]\nbackup_type = \"sram\"", "games"), // per-game overrides are in games.toml
         ("[video\n", "line 1"),
     ];

@@ -10,6 +10,11 @@ const B_SELF: u32 = 0xEAFF_FFFE; // b .
 const FRAME_NANOS: u64 = 16_742_706;
 
 fn emulator(dir: &std::path::Path) -> Emulator {
+    emulator_with(dir, Config::default())
+}
+
+/// An emulator built with `config`, for the tests that need a non-default setting (rewind on).
+fn emulator_with(dir: &std::path::Path, config: Config) -> Emulator {
     let build = Build {
         rom: B_SELF.to_le_bytes().to_vec(),
         bios: Vec::new(),
@@ -21,7 +26,7 @@ fn emulator(dir: &std::path::Path) -> Emulator {
     Emulator::new(Setup {
         gba,
         audio: None,
-        config: Config::default(),
+        config,
         config_path: dir.join("config.toml"),
         store: Box::new(Files),
         paths: Paths::new(&dir.join("game.gba"), None, false),
@@ -468,4 +473,59 @@ fn save_and_load_state_slots() {
     let _ = emulator.load_state(2);
     assert_eq!(emulator.gba.cycles(), cycle, "the slot is back");
     std::fs::remove_dir_all(&dir).ok();
+}
+
+/// The rewind ring (when enabled) restores the machine to an earlier frame; a default-config
+/// emulator has it off, so this opts in through the config.
+#[test]
+fn rewinding_restores_an_earlier_frame() {
+    let dir = std::env::temp_dir().join(format!("gba-frontend-rewind-{}", std::process::id()));
+    let mut config = Config::default();
+    config.rewind.enabled = true;
+    let mut emulator = emulator_with(&dir, config);
+    for _ in 0..5 {
+        emulator.rewind.record(&emulator.gba);
+        emulator.gba.run_frame();
+    }
+    assert!(emulator.rewind.len() >= 2, "the ring filled");
+    let now = emulator.gba.frames();
+    assert!(emulator.rewind.back(&mut emulator.gba), "there's a snapshot to step back to");
+    assert!(emulator.gba.frames() < now, "the machine moved back");
+}
+
+/// The rewind on/off action flips the ring (freeing or starting its history), and the menu check
+/// follows.
+#[test]
+fn rewind_toggle_flips_the_ring() {
+    let dir = std::env::temp_dir().join(format!("gba-frontend-rewind-toggle-{}", std::process::id()));
+    let mut emulator = emulator(&dir);
+    let ctx = egui::Context::default();
+    assert!(!emulator.rewind.enabled() && !emulator.checked(Action::RewindToggle), "off by default");
+
+    emulator.apply(&ctx, Action::RewindToggle);
+    assert!(emulator.rewind.enabled() && emulator.checked(Action::RewindToggle));
+    assert_eq!(emulator.notice.as_ref().unwrap().text, "Rewind on");
+
+    emulator.rewind.record(&emulator.gba);
+    emulator.gba.run_frame();
+    assert_eq!(emulator.rewind.len(), 1, "it started keeping snapshots");
+
+    emulator.apply(&ctx, Action::RewindToggle);
+    assert!(!emulator.rewind.enabled() && !emulator.checked(Action::RewindToggle));
+    assert_eq!(emulator.rewind.len(), 0, "and turning it off frees them");
+    assert_eq!(emulator.notice.as_ref().unwrap().text, "Rewind off");
+}
+
+/// Rewind is opt-in, but the first request turns it on, so you don't have to know about the
+/// toggle to use it.
+#[test]
+fn rewind_enables_on_first_use() {
+    let dir = std::env::temp_dir().join(format!("gba-frontend-rewind-lazy-{}", std::process::id()));
+    let mut emulator = emulator(&dir);
+    let ctx = egui::Context::default();
+    assert!(!emulator.rewind.enabled(), "off by default");
+
+    emulator.step_back(&ctx);
+    assert!(emulator.rewind.enabled() && emulator.checked(Action::RewindToggle), "the first request turns it on");
+    assert_eq!(emulator.notice.as_ref().unwrap().text, "Rewind on");
 }

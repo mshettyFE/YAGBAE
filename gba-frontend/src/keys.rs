@@ -196,6 +196,10 @@ pub enum Action {
     /// One integer scale up / down the picture (`video.scale`).
     ScaleUp,
     ScaleDown,
+    /// Step back through the recent-frame snapshots while held.
+    Rewind,
+    /// Turn rewind's snapshot-taking on or off at run time (`[rewind] enabled`).
+    RewindToggle,
     Screenshot,
     ReplayRecord,
     TimelineToggle,
@@ -267,6 +271,8 @@ const FIXED: &[Fixed] = &[
     Fixed { action: Action::Fullscreen, name: "fullscreen", label: "Fullscreen", kind: ActionKind::Toggle, default: Some(Chord::key(egui::Key::F11)) },
     Fixed { action: Action::ScaleUp, name: "scale_up", label: "Scale up", kind: ActionKind::Press, default: Some(Chord::ctrl(egui::Key::Equals)) },
     Fixed { action: Action::ScaleDown, name: "scale_down", label: "Scale down", kind: ActionKind::Press, default: Some(Chord::ctrl(egui::Key::Minus)) },
+    Fixed { action: Action::Rewind, name: "rewind", label: "Rewind", kind: ActionKind::Hold, default: Some(Chord::key(egui::Key::Backtick)) },
+    Fixed { action: Action::RewindToggle, name: "rewind_toggle", label: "Rewind on/off", kind: ActionKind::Toggle, default: Some(Chord::shift(egui::Key::W)) },
     Fixed { action: Action::Screenshot, name: "screenshot", label: "Screenshot", kind: ActionKind::Press, default: Some(Chord::key(egui::Key::F12)) },
     Fixed { action: Action::ReplayRecord, name: "replay", label: "Replay", kind: ActionKind::Toggle, default: Some(Chord::shift(egui::Key::R)) },
     Fixed { action: Action::TimelineToggle, name: "timeline", label: "Timeline", kind: ActionKind::Toggle, default: Some(Chord::shift(egui::Key::T)) },

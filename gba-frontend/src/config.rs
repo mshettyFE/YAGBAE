@@ -26,6 +26,8 @@ pub struct Config {
     pub input: Input,
     pub saves: Saves,
     pub debug: Debug,
+    /// The recent-frame snapshots the `rewind` action walks back through.
+    pub rewind: Rewind,
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq)]
@@ -203,6 +205,27 @@ impl Default for Debug {
     }
 }
 
+/// What the `rewind` action walks back through: in-memory `Gba::machine` snapshots, taken every
+/// few frames, the newest replacing the oldest once `size` are kept (`design/frontend.md`).
+#[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct Rewind {
+    /// Whether to keep snapshots at all. **Off by default**: a snapshot is a full machine (about
+    /// half a megabyte) taken every `interval` frames, so the memory and the clone are paid every
+    /// frame whether or not rewind is ever used.
+    pub enabled: bool,
+    /// Frames between snapshots (1 is every frame; higher is coarser and cheaper).
+    pub interval: u64,
+    /// How many snapshots the ring keeps (each is a full machine, about half a megabyte).
+    pub size: usize,
+}
+
+impl Default for Rewind {
+    fn default() -> Rewind {
+        Rewind { enabled: false, interval: 2, size: 60 }
+    }
+}
+
 /// The timeline's ring sizes (`[debug.timeline]`): the most entries each kind of history keeps.
 #[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
@@ -288,6 +311,12 @@ impl Config {
         }
         if config.video.slow_motion == 0 {
             return Err("video.slow_motion must be at least 1 (2 is half speed)".to_string());
+        }
+        if config.rewind.interval == 0 {
+            return Err("rewind.interval must be at least 1".to_string());
+        }
+        if config.rewind.size == 0 {
+            return Err("rewind.size must be at least 1".to_string());
         }
         for (name, size) in config.debug.timeline.sizes() {
             if size == 0 {

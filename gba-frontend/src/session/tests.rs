@@ -137,6 +137,54 @@ fn scaling_steps() {
     assert_eq!(scale_down(0, 1), 0, "a 1x fit has nowhere to go");
 }
 
+/// The rewind ring keeps the last few snapshots and `back` walks them, newest first, until
+/// there's nothing left.
+#[test]
+fn rewind_steps_back_through_snapshots() {
+    let rom = 0xEAFF_FFFEu32.to_le_bytes().to_vec(); // b .
+    let mut gba = Gba::new(rom);
+    let mut rewind = Rewind::new(1, 4, true);
+    for _ in 0..6 {
+        rewind.record(&gba);
+        gba.run_frame();
+    }
+    let now = gba.frames();
+    assert_eq!(rewind.len(), 4, "the ring keeps only its size");
+    assert!(rewind.back(&mut gba) && gba.frames() < now, "a step back moves the machine");
+    assert_eq!(rewind.len(), 3, "the restored snapshot is dropped");
+    while rewind.back(&mut gba) {}
+    assert!(!rewind.back(&mut gba), "nothing left to rewind");
+    rewind.clear();
+    assert_eq!(rewind.len(), 0);
+}
+
+/// An opted-out ring records nothing (and so clones nothing) and has nothing to step back to.
+#[test]
+fn rewind_is_opt_in() {
+    let rom = 0xEAFF_FFFEu32.to_le_bytes().to_vec();
+    let mut gba = Gba::new(rom);
+    let mut rewind = Rewind::new(1, 4, false);
+    for _ in 0..5 {
+        rewind.record(&gba);
+        gba.run_frame();
+    }
+    assert_eq!(rewind.len(), 0, "disabled: nothing is kept");
+    assert!(!rewind.back(&mut gba), "and nothing to step back to");
+}
+
+/// A coarser interval snapshots less often, and `record` only fires on its marks.
+#[test]
+fn rewind_records_on_its_interval() {
+    let rom = 0xEAFF_FFFEu32.to_le_bytes().to_vec();
+    let mut gba = Gba::new(rom);
+    let mut rewind = Rewind::new(4, 8, true);
+    for _ in 0..10 {
+        rewind.record(&gba);
+        gba.run_frame();
+    }
+    assert_eq!(rewind.len(), 3, "frames 0, 4 and 8");
+}
+
 #[test]
 fn a_recording_captures_a_state_and_writes_a_pair() {
     let state = vec![1u8, 2, 3, 4];

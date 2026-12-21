@@ -61,6 +61,21 @@ fn fullscreen_is_a_toggle_on_f11() {
     assert_eq!(Hotkeys::default().get(Action::Fullscreen), Some(Chord::key(egui::Key::F11)));
 }
 
+/// The run-control defaults: rewind is a hold, slow motion and rewind on/off toggles, scale
+/// presses.
+#[test]
+fn the_run_control_defaults() {
+    let hotkeys = Hotkeys::default();
+    assert_eq!(hotkeys.get(Action::Rewind), Some(Chord::key(egui::Key::Backtick)));
+    assert_eq!(Action::Rewind.kind(), ActionKind::Hold);
+    assert_eq!(hotkeys.get(Action::RewindToggle), Some(Chord::shift(egui::Key::W)));
+    assert_eq!(Action::RewindToggle.kind(), ActionKind::Toggle);
+    assert_eq!(hotkeys.get(Action::SlowMotion), Some(Chord::shift(egui::Key::S)));
+    assert_eq!(Action::SlowMotion.kind(), ActionKind::Toggle);
+    assert_eq!(hotkeys.get(Action::ScaleUp), Some(Chord::ctrl(egui::Key::Equals)));
+    assert_eq!(hotkeys.get(Action::ScaleDown), Some(Chord::ctrl(egui::Key::Minus)));
+}
+
 /// Every action has a human label for the menu, and it isn't the config key.
 #[test]
 fn every_action_has_a_label() {

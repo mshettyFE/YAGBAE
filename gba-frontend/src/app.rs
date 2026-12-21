@@ -14,7 +14,7 @@ use crate::audio::{Audio, QUEUE};
 use crate::config::{Config, Pacing};
 use crate::keys::{Action, ActionKind, Chord, Hotkeys, TOGGLE_LAYERS};
 use crate::rtc;
-use crate::session::{Build, Paths, Recording, SaveTimer, frames_due, image, keys_held, png, scale_down, scale_up, state_slot_path};
+use crate::session::{Build, Paths, Recording, Rewind, SaveTimer, frames_due, image, keys_held, png, scale_down, scale_up, state_slot_path};
 use crate::store::Store;
 
 /// The window's size when the config asks for "the largest that fits" (scale 0).
@@ -44,6 +44,8 @@ pub struct Controls {
 struct Holds {
     /// Fast-forward's chord is held.
     fast_forward: bool,
+    /// Rewind's chord is held.
+    rewind: bool,
 }
 
 /// One update's input: the buttons, the hold chords, and the actions to apply.
@@ -132,6 +134,8 @@ pub struct Emulator {
     pub save_timer: SaveTimer,
     /// The toggled settings, and the hold flags for this update.
     pub controls: Controls,
+    /// The recent-frame snapshots the `rewind` action walks back through.
+    pub rewind: Rewind,
     /// The fractional part of a slow-motion frame not yet run (see `frames_for`).
     pub speed_carry: u64,
     /// The integer scale the picture last fit its window at (what `scale_up`/`down` step from
@@ -175,6 +179,7 @@ impl Emulator {
         let volume = config.audio.volume;
         let save_timer = save_timer(config.saves.write_after_ms);
         let timeline_capacity = config.debug.capacity();
+        let rewind = Rewind::new(config.rewind.interval, config.rewind.size, config.rewind.enabled);
         Emulator {
             gba,
             bindings,
@@ -194,6 +199,7 @@ impl Emulator {
             config_path,
             save_timer,
             controls: Controls::default(),
+            rewind,
             speed_carry: 0,
             fit_scale: DEFAULT_WINDOW_SCALE,
             notice: None,
@@ -355,6 +361,47 @@ impl Emulator {
             }
         }
         self.recording = None;
+        self.rewind.clear();
+        self.reset_pacing();
+    }
+
+    /// Account for the real time since the last update without running it, and drop any half-run
+    /// slow-motion frame: a rewind, a reset or a new ROM moved the machine back in time, so the
+    /// pacer starts from here rather than racing to catch up. `started` and `ran` — the overlay's
+    /// clock and count — are deliberately left alone, so the reported rate doesn't glitch.
+    fn reset_pacing(&mut self) {
+        if self.pacing == Pacing::Timer {
+            let (due, skipped) = frames_due(self.started.elapsed(), 0);
+            self.paced = due + skipped;
+        }
+        self.speed_carry = 0;
+    }
+
+    /// Put `picture` on the screen texture, making it the first time.
+    fn set_texture(&mut self, ctx: &egui::Context, picture: egui::ColorImage) {
+        match &mut self.texture {
+            Some(texture) => texture.set(picture, TextureOptions::NEAREST),
+            None => self.texture = Some(ctx.load_texture("screen", picture, TextureOptions::NEAREST)),
+        }
+    }
+
+    /// Step back one snapshot (`rewind` requested): stop any recording, restore the previous
+    /// machine and show it, and account for the time spent rewinding so the pacer doesn't race to
+    /// catch up. Rewind is **opt-in**, so the first request turns it on: a fresh ring has nothing
+    /// to step back to until frames run again, and the notice says so.
+    fn step_back(&mut self, ctx: &egui::Context) {
+        if !self.rewind.enabled() {
+            self.rewind.set_enabled(true);
+            self.notify("Rewind on");
+        }
+        if self.recording.take().is_some() {
+            self.gba.stop_recording();
+        }
+        if self.rewind.back(&mut self.gba) {
+            let picture = image(self.gba.frame());
+            self.set_texture(ctx, picture);
+        }
+        self.reset_pacing();
     }
 
     /// One integer scale up or down (`scale` action), kept in `video.scale` like the volume.
@@ -489,8 +536,8 @@ impl Emulator {
             return Intent { held: Keys::default(), holds: Holds::default(), actions };
         }
         let bound = self.hotkeys.bindings();
-        let (held, mut actions, fast_forward) = ctx.input(|input| {
-            let (mut suppressed, mut fired, mut fast_forward) = (Vec::new(), Vec::new(), false);
+        let (held, mut actions, fast_forward, rewind) = ctx.input(|input| {
+            let (mut suppressed, mut fired, mut fast_forward, mut rewind) = (Vec::new(), Vec::new(), false, false);
             for &(chord, action) in &bound {
                 let held = chord.held(input);
                 if held {
@@ -507,12 +554,15 @@ impl Emulator {
                 if action == Action::FastForward {
                     fast_forward = held;
                 }
+                if action == Action::Rewind {
+                    rewind = held;
+                }
             }
             let held = keys_held(&self.bindings, |key| input.key_down(key) && !suppressed.contains(&key), self.allow_opposite);
-            (held, fired, fast_forward)
+            (held, fired, fast_forward, rewind)
         });
         actions.append(&mut self.menu_actions);
-        Intent { held, holds: Holds { fast_forward }, actions }
+        Intent { held, holds: Holds { fast_forward, rewind }, actions }
     }
 
     /// Apply this update's actions (the chords' presses, then the menu clicks), returning whether
@@ -550,6 +600,13 @@ impl Emulator {
             }
             Action::ScaleUp => self.rescale(true),
             Action::ScaleDown => self.rescale(false),
+            // A hold, handled from `Intent.holds` in `logic`; nothing to do here.
+            Action::Rewind => {}
+            Action::RewindToggle => {
+                let enabled = !self.rewind.enabled();
+                self.rewind.set_enabled(enabled);
+                self.notify(if enabled { "Rewind on" } else { "Rewind off" });
+            }
             Action::ToggleLayer(layer) => {
                 let hidden = self.gba.layer_hidden(layer);
                 self.gba.set_layer_hidden(layer, !hidden);
@@ -646,6 +703,7 @@ impl Emulator {
             Action::Overlay => self.controls.overlay,
             Action::ReplayRecord => self.recording.is_some(),
             Action::TimelineToggle => self.gba.timeline_enabled(),
+            Action::RewindToggle => self.rewind.enabled(),
             Action::ToggleLayer(layer) => !self.gba.layer_hidden(layer),
             _ => false,
         }
@@ -671,8 +729,9 @@ impl Emulator {
             let fps = self.ran as f64 / self.started.elapsed().as_secs_f64().max(1e-9);
             let underruns = self.audio.as_ref().map_or(0, Audio::underruns);
             let dropped = self.gba.audio_dropped().unwrap_or(0);
+            let rewound = self.rewind.len();
             let volume = if self.controls.muted { "muted".to_string() } else { format!("{}%", self.volume) };
-            let text = format!("{fps:.1} fps\nvolume {volume}\nunderruns {underruns}\ndropped {dropped}");
+            let text = format!("{fps:.1} fps\nvolume {volume}\nunderruns {underruns}\ndropped {dropped}\nrewind {rewound}");
             ui.painter().text(
                 area.left_top() + vec2(8.0, 8.0),
                 egui::Align2::LEFT_TOP,
@@ -732,6 +791,7 @@ impl Emulator {
         };
         let run = self.frames_for(self.started.elapsed(), fast_forward, advance);
         for _ in 0..run {
+            self.rewind.record(&self.gba);
             self.gba.run_frame();
         }
         self.ran += run;
@@ -747,10 +807,7 @@ impl Emulator {
         }
         if ran > 0 {
             let picture = image(self.gba.frame());
-            match &mut self.texture {
-                Some(texture) => texture.set(picture, TextureOptions::NEAREST),
-                None => self.texture = Some(ctx.load_texture("screen", picture, TextureOptions::NEAREST)),
-            }
+            self.set_texture(ctx, picture);
         }
     }
 
@@ -863,7 +920,14 @@ impl eframe::App for Emulator {
         // override the remap window's hold.
         self.gba.set_keys(intent.held);
         self.sync_remap_pause();
-        let ran = self.run_frames(intent.holds, advance);
+
+        // Rewind (its held chord): step back one snapshot, run nothing this update, and restart
+        // the pacing clock (the machine moved back in time).
+        let rewinding = intent.holds.rewind;
+        if rewinding {
+            self.step_back(ctx);
+        }
+        let ran = if rewinding { 0 } else { self.run_frames(intent.holds, advance) };
         self.present(ctx, ran);
         self.tick();
         ctx.request_repaint();
@@ -926,6 +990,8 @@ fn menubar(ui: &mut egui::Ui, hotkeys: &Hotkeys, checked: &dyn Fn(Action) -> boo
                 item(ui, &mut clicked, Action::Pause, checked(Action::Pause), hotkeys);
                 item(ui, &mut clicked, Action::FrameAdvance, false, hotkeys);
                 item(ui, &mut clicked, Action::Reset, false, hotkeys);
+                item(ui, &mut clicked, Action::RewindToggle, checked(Action::RewindToggle), hotkeys);
+                ui.separator();
                 item(ui, &mut clicked, Action::FastForwardToggle, checked(Action::FastForwardToggle), hotkeys);
                 item(ui, &mut clicked, Action::SlowMotion, checked(Action::SlowMotion), hotkeys);
                 item(ui, &mut clicked, Action::ScaleUp, false, hotkeys);

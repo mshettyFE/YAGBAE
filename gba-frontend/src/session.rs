@@ -1,12 +1,13 @@
 //! The frontend's logic, as plain functions: colours, keys, pacing, when to write a save, where
 //! files go. No window, so all of it is tested; `app.rs` is the thin layer on top.
 
+use std::collections::VecDeque;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use eframe::egui::{self, Color32, ColorImage};
 use gba_core::state::{Button, Keys};
-use gba_core::{BackupType, Cartridge, DateTime, Frame, Gba, Header, InputLog, Replay, RtcSettings, crc32, SCREEN_HEIGHT, SCREEN_WIDTH};
+use gba_core::{BackupType, Cartridge, DateTime, Frame, Gba, Header, InputLog, MachineState, Replay, RtcSettings, crc32, SCREEN_HEIGHT, SCREEN_WIDTH};
 
 use crate::config::MAX_SCALE;
 use crate::games::GAME_CODE_LENGTH;
@@ -120,6 +121,74 @@ pub fn scale_up(scale: u32, fit: u32) -> u32 {
 /// One integer step down from `scale` (0 = fit): below 1 it goes back to fit (0).
 pub fn scale_down(scale: u32, fit: u32) -> u32 {
     effective_scale(scale, fit).saturating_sub(1)
+}
+
+/// The recent-frame snapshots the `rewind` action walks back through: `Gba::machine` (ROM-free)
+/// every `interval` frames, the oldest dropped once `size` are kept. `back` restores the newest
+/// and drops it, so holding rewind steps back one snapshot at a time. Opt-in: when `enabled` is
+/// false, `record` keeps nothing and `back` has nothing to restore, so the clone cost is avoided.
+pub struct Rewind {
+    states: VecDeque<MachineState>,
+    enabled: bool,
+    interval: u64,
+    size: usize,
+    /// The frame count at which to take the next snapshot.
+    next: u64,
+}
+
+impl Rewind {
+    pub fn new(interval: u64, size: usize, enabled: bool) -> Rewind {
+        Rewind { states: VecDeque::new(), enabled, interval: interval.max(1), size: size.max(1), next: 0 }
+    }
+
+    /// Before running a frame: snapshot `gba` if its frame count has reached the next mark. A
+    /// snapshot is the state *before* the frame, so `back` lands on a frame boundary. Does
+    /// nothing when the ring is disabled.
+    pub fn record(&mut self, gba: &Gba) {
+        if !self.enabled || gba.frames() < self.next {
+            return;
+        }
+        while self.states.len() >= self.size {
+            self.states.pop_front();
+        }
+        self.states.push_back(gba.machine());
+        self.next = gba.frames().saturating_add(self.interval);
+    }
+
+    /// Restore the newest snapshot into `gba` and drop it. `false` when there's none left.
+    pub fn back(&mut self, gba: &mut Gba) -> bool {
+        match self.states.pop_back() {
+            Some(state) => {
+                gba.restore(state);
+                self.next = gba.frames().saturating_add(self.interval);
+                true
+            }
+            None => false,
+        }
+    }
+
+    /// Forget the history (a reset or a new ROM: its snapshots belong to the old run).
+    pub fn clear(&mut self) {
+        self.states.clear();
+        self.next = 0;
+    }
+
+    /// How many snapshots are held, for the overlay.
+    pub fn len(&self) -> usize {
+        self.states.len()
+    }
+
+    /// Whether snapshots are being kept.
+    pub fn enabled(&self) -> bool {
+        self.enabled
+    }
+
+    /// Turn the ring on or off at run time. Either way it starts fresh: turning it on begins a new
+    /// history, and turning it off frees what it held.
+    pub fn set_enabled(&mut self, enabled: bool) {
+        self.enabled = enabled;
+        self.clear();
+    }
 }
 
 /// The game code in `rom`'s header (four letters and digits), if it has one.
