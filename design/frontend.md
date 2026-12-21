@@ -109,8 +109,10 @@ absolute ones; no `~`), and there are no comments to keep.
   files): the `Store` trait (`load` a key's bytes, or `None`; `save` them whole or not at
   all), and `Files`, the native store (the atomic write; missing directories created). The ROM
   and the BIOS aren't stored data, so `main.rs` reads them directly.
-- `app.rs`: the thin eframe layer (untested): per update, keys in, frames run, the picture
-  updated, the save written when due; drawing.
+- `app.rs`: the thin eframe layer: per update, keys in, frames run, the picture updated, the
+  save written when due; drawing. The menu bar is a free function (`menubar`) over the action
+  state, so a click is just an `Action`; the action handling (`apply`) is shared with the
+  hotkeys and unit tested.
 
 ## Order of work
 
@@ -130,10 +132,12 @@ absolute ones; no `~`), and there are no comments to keep.
    chord per action; touch layouts and menus name the same actions. **Built so far**: the
    `Action` enum (fixed commands, plus `SaveState(n)` / `LoadState(n)` for the nine slots),
    `Chord`, `[input.hotkeys]`, `Input::check` / `rebind_action`, and: fast-forward (hold and
-   toggle), pause, frame advance, screenshot, replay, the timeline toggle and dump, the overlay,
-   mute/volume, and save/load state slots. The rest are the plan. The suggested defaults
-   (letters preferred where the browser owns the
-   usual key):
+   toggle), pause, frame advance, fullscreen, screenshot, replay, the timeline toggle and dump,
+   the overlay, mute/volume, save/load state slots and quit. A **top menu bar** (File / Emulator /
+   Audio / Debug) runs the same actions, so the commands are reachable without a keyboard; a
+   clicked item is queued and applied in `logic` next frame, so a menu frame-advance runs a
+   frame. Toggle items carry a `✓` and show the action's chord. The rest are the plan. The
+   suggested defaults (letters preferred where the browser owns the usual key):
 
    | Action | Default key | Kind | Needs |
    |---|---|---|---|
@@ -151,7 +155,7 @@ absolute ones; no `~`), and there are no comments to keep.
    | FPS / speed overlay | F10 | toggle | an egui overlay |
    | Layer toggles (BG0-3, OBJ) | Ctrl+1-5 | toggle | a PPU debug switch to skip a layer |
    | Open ROM | Ctrl+O | press | a file picker; switching ROMs at run time |
-   | Quit | Ctrl+Q | press | closing cleanly |
+   | Quit | Ctrl+Q | press | **done**: closes the window (`ViewportCommand::Close`) |
    | Replay record on/off | Shift+R | toggle | capture the state + log; write `<rom>.replay` + `<rom>.state` (`debugger.md`); F7 is a state slot |
    | Timeline toggle | Shift+T | toggle | tracing on/off (`debugger.md`) |
    | Dump | Shift+D | press | write `<rom>.timeline` and, if recording, the replay pair |
@@ -169,8 +173,9 @@ absolute ones; no `~`), and there are no comments to keep.
      doesn't also press the `S` button. No two actions share a chord. Rebinding refuses a taken
      binding, naming it (`KeyTaken`).
    - **Order**: **done**, fast-forward (both), pause, frame advance, fullscreen, screenshot, replay, the
-     timeline toggle and dump, the overlay, mute/volume, and save/load state slots; next, reset
-     and scale; then rewind; then layer toggles; then open ROM with its bigger feature.
+     timeline toggle and dump, the overlay, mute/volume, save/load state slots, quit and the menu
+     bar; next, reset and scale; then rewind; then layer toggles; then open ROM with its bigger
+     feature.
 4. **LCD colour correction.**
 5. **Sound** — **done** except pacing: the core queues DAC samples (`audio::Queue`), the
    frontend resamples and plays them (`cpal`, `gba-frontend/src/audio.rs`), with mute/volume

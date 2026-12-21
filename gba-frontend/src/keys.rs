@@ -198,6 +198,7 @@ pub enum Action {
     Mute,
     VolumeUp,
     VolumeDown,
+    Quit,
     /// Save / load a save-state slot (1-9).
     SaveState(u8),
     LoadState(u8),
@@ -239,6 +240,7 @@ const FIXED: &[Fixed] = &[
     Fixed { action: Action::Mute, name: "mute", kind: ActionKind::Toggle, default: Some(Chord::key(egui::Key::M)) },
     Fixed { action: Action::VolumeUp, name: "volume_up", kind: ActionKind::Repeat, default: Some(Chord::ctrl(egui::Key::ArrowUp)) },
     Fixed { action: Action::VolumeDown, name: "volume_down", kind: ActionKind::Repeat, default: Some(Chord::ctrl(egui::Key::ArrowDown)) },
+    Fixed { action: Action::Quit, name: "quit", kind: ActionKind::Press, default: Some(Chord::ctrl(egui::Key::Q)) },
 ];
 
 /// One action's facts, as `info` builds them: a fixed action's row, or a state slot's computed

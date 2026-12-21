@@ -212,6 +212,7 @@ fn run(rom_path: &Path, config: Option<PathBuf>) -> Result<(), String> {
         save_timer: app::save_timer(config.saves.write_after_ms),
         screenshot_path,
         controls: app::Controls::default(),
+        menu_actions: Vec::new(),
         recording: None,
         rom_crc32,
         game_code: code,

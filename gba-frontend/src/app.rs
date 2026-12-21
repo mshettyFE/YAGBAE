@@ -73,6 +73,9 @@ pub struct Emulator {
     pub screenshot_path: PathBuf,
     /// The toggled settings, and the hold flags for this update.
     pub controls: Controls,
+    /// Menu items clicked in `ui`, applied at the start of the next `logic` (so a frame advance
+    /// still runs through the frame loop).
+    pub menu_actions: Vec<Action>,
     /// The replay being recorded, if "turn on replay" was pressed (pressed again, the pair is
     /// written).
     pub recording: Option<Recording>,
@@ -294,31 +297,80 @@ impl Emulator {
 
         let mut demands = Demands { fast_forward_held, ..Demands::default() };
         for action in fired {
-            match action {
-                Action::Pause => self.controls.paused = !self.controls.paused,
-                Action::FastForwardToggle => self.controls.fast_forward_toggle = !self.controls.fast_forward_toggle,
-                Action::FrameAdvance => demands.advance = true,
-                Action::Fullscreen => self.toggle_fullscreen(ctx),
-                Action::Screenshot => self.screenshot(),
-                Action::ReplayRecord => self.toggle_replay(),
-                Action::TimelineToggle => self.toggle_timeline(),
-                Action::Dump => self.dump(),
-                Action::Overlay => self.controls.overlay = !self.controls.overlay,
-                Action::Mute => {
-                    self.controls.muted = !self.controls.muted;
-                    self.apply_volume();
-                }
-                Action::VolumeUp => {
-                    self.controls.muted = false;
-                    self.set_volume((self.volume + VOLUME_STEP).min(100));
-                }
-                Action::VolumeDown => self.set_volume(self.volume.saturating_sub(VOLUME_STEP)),
-                Action::SaveState(slot) => self.save_state(slot),
-                Action::LoadState(slot) => self.load_state(slot),
-                Action::FastForward => {}
-            }
+            self.apply(ctx, action, &mut demands);
         }
         (buttons, demands)
+    }
+
+    /// Apply one action: the hotkeys and the menu bar both go through here, so a menu item does
+    /// exactly what its chord does.
+    fn apply(&mut self, ctx: &egui::Context, action: Action, demands: &mut Demands) {
+        match action {
+            Action::Pause => self.controls.paused = !self.controls.paused,
+            Action::FastForwardToggle => self.controls.fast_forward_toggle = !self.controls.fast_forward_toggle,
+            Action::FrameAdvance => demands.advance = true,
+            Action::Fullscreen => self.toggle_fullscreen(ctx),
+            Action::Screenshot => self.screenshot(),
+            Action::ReplayRecord => self.toggle_replay(),
+            Action::TimelineToggle => self.toggle_timeline(),
+            Action::Dump => self.dump(),
+            Action::Overlay => self.controls.overlay = !self.controls.overlay,
+            Action::Mute => {
+                self.controls.muted = !self.controls.muted;
+                self.apply_volume();
+            }
+            Action::VolumeUp => {
+                self.controls.muted = false;
+                self.set_volume((self.volume + VOLUME_STEP).min(100));
+            }
+            Action::VolumeDown => self.set_volume(self.volume.saturating_sub(VOLUME_STEP)),
+            Action::Quit => ctx.send_viewport_cmd(egui::ViewportCommand::Close),
+            Action::SaveState(slot) => self.save_state(slot),
+            Action::LoadState(slot) => self.load_state(slot),
+            Action::FastForward => {}
+        }
+    }
+
+    /// The toggle states the menu bar shows (its check marks).
+    fn menu_state(&self) -> MenuState {
+        MenuState {
+            paused: self.controls.paused,
+            fast_forward: self.controls.fast_forward_toggle,
+            fullscreen: self.fullscreen,
+            muted: self.controls.muted,
+            overlay: self.controls.overlay,
+            replay: self.recording.is_some(),
+            timeline: self.gba.timeline_enabled(),
+        }
+    }
+
+    /// The picture, drawn in the central area below the menu bar: the frame scaled and centred
+    /// on black, and the health overlay when it's on.
+    fn picture(&mut self, ui: &mut egui::Ui) {
+        let area = ui.max_rect();
+        let Some(texture) = &self.texture else { return };
+        let pixels_per_point = ui.ctx().pixels_per_point();
+        let scale = self.scale_px(self.fullscreen, area.size(), pixels_per_point);
+        let size = vec2(SCREEN[0], SCREEN[1]) * scale / pixels_per_point;
+        let screen = Rect::from_center_size(area.center(), size);
+        let whole = Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0));
+        ui.painter().image(texture.id(), screen, whole, Color32::WHITE);
+
+        // The FPS / audio-health overlay (`F10`): the rate, and the transport's crackle signals.
+        if self.controls.overlay {
+            let fps = self.frames as f64 / self.started.elapsed().as_secs_f64().max(1e-9);
+            let underruns = self.audio.as_ref().map_or(0, Audio::underruns);
+            let dropped = self.gba.audio_dropped().unwrap_or(0);
+            let volume = if self.controls.muted { "muted".to_string() } else { format!("{}%", self.volume) };
+            let text = format!("{fps:.1} fps\nvolume {volume}\nunderruns {underruns}\ndropped {dropped}");
+            ui.painter().text(
+                area.left_top() + vec2(8.0, 8.0),
+                egui::Align2::LEFT_TOP,
+                text,
+                egui::FontId::monospace(14.0),
+                Color32::LIGHT_GREEN,
+            );
+        }
     }
 
     /// How many frames to run this update: none while paused (unless a frame advance fired),
@@ -344,7 +396,10 @@ impl Emulator {
 
 impl eframe::App for Emulator {
     fn logic(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
-        let (held, demands) = self.dispatch(ctx);
+        let (held, mut demands) = self.dispatch(ctx);
+        for action in std::mem::take(&mut self.menu_actions) {
+            self.apply(ctx, action, &mut demands);
+        }
         self.gba.set_keys(held);
 
         let fast_forward = self.controls.fast_forward_toggle || demands.fast_forward_held;
@@ -374,37 +429,86 @@ impl eframe::App for Emulator {
     }
 
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
-        let area = ui.max_rect();
-        ui.painter().rect_filled(area, 0.0, Color32::BLACK);
-        let Some(texture) = &self.texture else { return };
-        let pixels_per_point = ui.ctx().pixels_per_point();
-        let scale = self.scale_px(self.fullscreen, area.size(), pixels_per_point);
-        let size = vec2(SCREEN[0], SCREEN[1]) * scale / pixels_per_point;
-        let screen = Rect::from_center_size(area.center(), size);
-        let whole = Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0));
-        ui.painter().image(texture.id(), screen, whole, Color32::WHITE);
-
-        // The FPS / audio-health overlay (`F10`): the rate, and the transport's crackle signals.
-        if self.controls.overlay {
-            let fps = self.frames as f64 / self.started.elapsed().as_secs_f64().max(1e-9);
-            let underruns = self.audio.as_ref().map_or(0, Audio::underruns);
-            let dropped = self.gba.audio_dropped().unwrap_or(0);
-            let volume = if self.controls.muted { "muted".to_string() } else { format!("{}%", self.volume) };
-            let text = format!("{fps:.1} fps\nvolume {volume}\nunderruns {underruns}\ndropped {dropped}");
-            ui.painter().text(
-                area.left_top() + vec2(8.0, 8.0),
-                egui::Align2::LEFT_TOP,
-                text,
-                egui::FontId::monospace(14.0),
-                Color32::LIGHT_GREEN,
-            );
-        }
+        let clicked = menubar(ui, self.menu_state(), &self.hotkeys);
+        self.menu_actions.extend(clicked);
+        egui::CentralPanel::default().frame(egui::Frame::NONE.fill(Color32::BLACK)).show(ui, |ui| self.picture(ui));
     }
 
     /// On shutdown: keep the clock's time, so the RTC resumes where it left off (the save is
     /// deliberately not written on exit).
     fn on_exit(&mut self) {
         self.write_rtc();
+    }
+}
+
+/// The toggled settings the menu bar's check marks reflect.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+struct MenuState {
+    paused: bool,
+    fast_forward: bool,
+    fullscreen: bool,
+    muted: bool,
+    overlay: bool,
+    replay: bool,
+    timeline: bool,
+}
+
+/// The top menu bar: the implemented actions as menu items, grouped the way a person looks for
+/// them. Returns the items clicked this frame, for `logic` to apply, so a menu item and its
+/// hotkey run the same code (and menus work on a phone with no keyboard).
+fn menubar(ui: &mut egui::Ui, state: MenuState, hotkeys: &Hotkeys) -> Vec<Action> {
+    let mut clicked = Vec::new();
+    egui::Panel::top("menubar").show(ui, |ui| {
+        egui::MenuBar::new().ui(ui, |ui| {
+            ui.menu_button("File", |ui| {
+                item(ui, &mut clicked, Action::Screenshot, "Screenshot", false, hotkeys);
+                ui.separator();
+                ui.menu_button("Save state", |ui| {
+                    for slot in 1..=9 {
+                        item(ui, &mut clicked, Action::SaveState(slot), &format!("Slot {slot}"), false, hotkeys);
+                    }
+                });
+                ui.menu_button("Load state", |ui| {
+                    for slot in 1..=9 {
+                        item(ui, &mut clicked, Action::LoadState(slot), &format!("Slot {slot}"), false, hotkeys);
+                    }
+                });
+                ui.separator();
+                item(ui, &mut clicked, Action::Quit, "Quit", false, hotkeys);
+            });
+            ui.menu_button("Emulator", |ui| {
+                item(ui, &mut clicked, Action::Pause, "Pause", state.paused, hotkeys);
+                item(ui, &mut clicked, Action::FrameAdvance, "Frame advance", false, hotkeys);
+                item(ui, &mut clicked, Action::FastForwardToggle, "Fast-forward", state.fast_forward, hotkeys);
+                item(ui, &mut clicked, Action::Fullscreen, "Fullscreen", state.fullscreen, hotkeys);
+            });
+            ui.menu_button("Audio", |ui| {
+                item(ui, &mut clicked, Action::Mute, "Mute", state.muted, hotkeys);
+                item(ui, &mut clicked, Action::VolumeUp, "Volume up", false, hotkeys);
+                item(ui, &mut clicked, Action::VolumeDown, "Volume down", false, hotkeys);
+            });
+            ui.menu_button("Debug", |ui| {
+                item(ui, &mut clicked, Action::ReplayRecord, "Replay", state.replay, hotkeys);
+                item(ui, &mut clicked, Action::TimelineToggle, "Timeline", state.timeline, hotkeys);
+                item(ui, &mut clicked, Action::Dump, "Dump", false, hotkeys);
+                item(ui, &mut clicked, Action::Overlay, "Overlay", state.overlay, hotkeys);
+            });
+        });
+    });
+    clicked
+}
+
+/// One menu item: `✓` when `checked`, the action's chord shown on the right. Pushes the action
+/// and closes the menu when clicked.
+fn item(ui: &mut egui::Ui, clicked: &mut Vec<Action>, action: Action, label: &str, checked: bool, hotkeys: &Hotkeys) {
+    let text = if checked { format!("✓ {label}") } else { format!("   {label}") };
+    let mut button = egui::Button::new(text);
+    if let Some(chord) = hotkeys.get(action) {
+        button = button.shortcut_text(chord.to_string());
+    }
+    if ui.add(button).clicked() {
+        clicked.push(action);
+        ui.close();
     }
 }
 
@@ -448,6 +552,7 @@ mod tests {
             save_timer: save_timer(1000),
             screenshot_path: dir.join("game.png"),
             controls: Controls::default(),
+            menu_actions: Vec::new(),
             recording: None,
             rom_crc32: 0x1234_5678,
             game_code: Some("TEST".into()),
@@ -554,6 +659,26 @@ mod tests {
         emulator.toggle_fullscreen(&ctx);
         assert!(!emulator.fullscreen && !emulator.config.video.fullscreen, "and back off");
         std::fs::remove_dir_all(&dir).ok();
+    }
+
+    /// A menu item is just an action: applying one does what its hotkey does, and `menu_state`
+    /// reports the toggles the bar's check marks show.
+    #[test]
+    fn menu_actions_match_the_hotkeys() {
+        let dir = std::env::temp_dir().join(format!("gba-frontend-menu-{}", std::process::id()));
+        let mut emulator = emulator(&dir);
+        let ctx = egui::Context::default();
+        let mut demands = Demands::default();
+        assert_eq!(emulator.menu_state(), MenuState::default(), "nothing toggled yet");
+
+        emulator.apply(&ctx, Action::Pause, &mut demands);
+        emulator.apply(&ctx, Action::Mute, &mut demands);
+        emulator.apply(&ctx, Action::FrameAdvance, &mut demands);
+        assert!(demands.advance, "a frame advance was asked for");
+        assert!(emulator.menu_state().paused && emulator.menu_state().muted, "the toggles show");
+
+        emulator.apply(&ctx, Action::Pause, &mut demands);
+        assert!(!emulator.menu_state().paused, "and off again");
     }
 
     /// A run-time setting change is written back to the configuration file.
