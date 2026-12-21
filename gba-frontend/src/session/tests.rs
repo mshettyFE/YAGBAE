@@ -91,6 +91,23 @@ fn replay_and_state_paths() {
     assert_eq!(timeline_path(Path::new("/games/emerald.gba"), None), Path::new("/games/emerald.timeline"));
 }
 
+/// `Paths` gathers every per-game file: beside the ROM, or in the saves directory, with a clock
+/// only when the game has one.
+#[test]
+fn all_the_paths_for_a_game() {
+    let paths = Paths::new(Path::new("/games/emerald.gba"), None, false);
+    assert_eq!(paths.save, Path::new("/games/emerald.sav"));
+    assert_eq!(paths.state, Path::new("/games/emerald.state"));
+    assert_eq!(paths.replay, Path::new("/games/emerald.replay"));
+    assert_eq!(paths.screenshot, Path::new("/games/emerald.png"));
+    assert_eq!(paths.timeline, Path::new("/games/emerald.timeline"));
+    assert_eq!(paths.rtc, None, "no clock unless the game has one");
+
+    let paths = Paths::new(Path::new("/games/emerald.gba"), Some(Path::new("/saves")), true);
+    assert_eq!(paths.save, Path::new("/saves/emerald.sav"));
+    assert_eq!(paths.rtc.as_deref(), Some(Path::new("/saves/emerald.clock")));
+}
+
 #[test]
 fn a_screenshot_is_a_png() {
     let mut gba = gba_core::Gba::new(vec![0u8; 0x100]);

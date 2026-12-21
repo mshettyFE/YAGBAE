@@ -111,17 +111,18 @@ absolute ones; no `~`), and there are no comments to keep.
 - `keys.rs`: the key binding types (`ButtonKeys`, `Hotkeys`).
 - `games.rs`: the per-game overrides and their file.
 - `session.rs`: the logic as plain, tested functions: colours, keys, pacing, when to write a
-  save, game codes, file paths.
+  save, game codes, and every per-game file path (`Paths`, derived from the ROM's path).
 - `store.rs`: where stored data is read and written (the configuration, `games.toml`, save
   files): the `Store` trait (`load` a key's bytes, or `None`; `save` them whole or not at
   all), and `Files`, the native store (the atomic write; missing directories created). The ROM
   and the BIOS aren't stored data, so `main.rs` reads them directly.
 - `app.rs`: the thin eframe layer: per update, keys in, frames run, the picture updated, the
-  save written when due; drawing. The menu bar is a free function (`menubar`) over the action
-  state, so a click is just an `Action`; the action handling (`apply`) is shared with the
-  hotkeys, unit tested, and leaves a `Notice` (the transient confirmation). `remap_window`
-  lists the bindings and arms capture, and `capture_key` reads the frame's key event to rebind
-  (or to cancel on Escape).
+  save written when due; drawing. `Emulator::new(Setup)` derives the live bindings, pacing,
+  volume and timeline rings from the configuration, so a caller (or the tests) can't drift from
+  it. The menu bar is a free function (`menubar`) over the action state, so a click is just an
+  `Action`; the action handling (`apply`) is shared with the hotkeys, unit tested, and leaves a
+  `Notice` (the transient confirmation). `remap_window` lists the bindings and arms capture, and
+  `capture_key` reads the frame's key event to rebind (or to cancel on Escape).
 
 ## Order of work
 

@@ -18,12 +18,11 @@ use clap::Parser;
 use eframe::egui;
 use gba_core::{Cartridge, Gba, crc32};
 
-use app::Emulator;
+use app::{Emulator, Setup};
 use config::Config;
 use games::Games;
-use session::{game_code, replay_path, save_path, screenshot_path, state_path, timeline_path};
+use session::{Paths, game_code};
 use store::{Files, Store};
-use web_time::Instant;
 
 /// Play a Game Boy Advance game.
 #[derive(Debug, Parser)]
@@ -149,29 +148,20 @@ fn run(rom_path: &Path, config: Option<PathBuf>) -> Result<(), String> {
     if let Some(backup_type) = game.backup_type {
         cartridge = cartridge.with_backup_type(backup_type);
     }
-    let save_path = save_path(rom_path, config.saves.directory.as_deref());
-    let replay_path = replay_path(rom_path, config.saves.directory.as_deref());
-    let state_path = state_path(rom_path, config.saves.directory.as_deref());
-    let screenshot_path = screenshot_path(rom_path, config.saves.directory.as_deref());
-    let timeline_path = timeline_path(rom_path, config.saves.directory.as_deref());
-    if let Some(save) = store.load(&save_path)? {
+    let paths = Paths::new(rom_path, config.saves.directory.as_deref(), game.rtc == Some(true));
+    if let Some(save) = store.load(&paths.save)? {
         cartridge = cartridge.with_save(&save);
     }
-    println!("game: {}, save: {:?} at {}", code.as_deref().unwrap_or("(no code)"), cartridge.backup_type(), save_path.display());
+    println!("game: {}, save: {:?} at {}", code.as_deref().unwrap_or("(no code)"), cartridge.backup_type(), paths.save.display());
 
     // The RTC, if this game has one: frozen between sessions, so the clock resumes at what it
     // read last time; the user can edit `<rom>.clock` to set it.
-    let rtc_path = rtc::path(rom_path, config.saves.directory.as_deref());
-    let rtc_path = match game.rtc {
-        Some(true) => {
-            let rtc = rtc::load(&store, &rtc_path)?.unwrap_or_default();
-            let (start, settings) = rtc.parts();
-            cartridge = cartridge.with_rtc(start, settings);
-            println!("RTC: {}", rtc_path.display());
-            Some(rtc_path)
-        }
-        _ => None,
-    };
+    if let Some(rtc_path) = &paths.rtc {
+        let rtc = rtc::load(&store, rtc_path)?.unwrap_or_default();
+        let (start, settings) = rtc.parts();
+        cartridge = cartridge.with_rtc(start, settings);
+        println!("RTC: {}", rtc_path.display());
+    }
 
     let mut gba = if config.system.skip_boot { Gba::with_bios(cartridge, &bios) } else { Gba::boot(cartridge, &bios) };
     if config.debug.on {
@@ -193,42 +183,19 @@ fn run(rom_path: &Path, config: Option<PathBuf>) -> Result<(), String> {
             }
         }
     };
-    let emulator = Emulator {
+    let emulator = Emulator::new(Setup {
         gba,
         audio,
-        volume: config.audio.volume,
-        config: config.clone(),
-        config_path: config_path.clone(),
-        bindings: config.input.buttons.bindings(),
-        hotkeys: config.input.hotkeys.clone(),
-        allow_opposite: config.input.allow_opposite_directions,
-        pacing: config.video.pacing,
-        fast_forward: config.video.fast_forward,
-        scale: config.video.scale,
-        fullscreen: config.video.fullscreen,
-        save_path,
-        rtc_path,
+        config,
+        config_path,
         store: Box::new(store),
-        save_timer: app::save_timer(config.saves.write_after_ms),
-        screenshot_path,
-        controls: app::Controls::default(),
-        notice: None,
-        remap: app::Remap::default(),
-        menu_actions: Vec::new(),
-        recording: None,
+        paths,
         rom_crc32,
         game_code: code,
-        replay_path,
-        state_path,
-        timeline_path,
-        timeline_capacity: config.debug.capacity(),
-        started: Instant::now(),
-        frames: 0,
-        texture: None,
-    };
+    });
     let title = rom_path.file_name().map_or("gba-redux".into(), |name| name.to_string_lossy().into_owned());
     let options = eframe::NativeOptions {
-        viewport: egui::ViewportBuilder::default().with_title(title).with_inner_size(app::window_size(config.video.scale)).with_fullscreen(config.video.fullscreen),
+        viewport: egui::ViewportBuilder::default().with_title(title).with_inner_size(app::window_size(emulator.scale)).with_fullscreen(emulator.fullscreen),
         ..Default::default()
     };
     eframe::run_native("gba-redux", options, Box::new(|_| Ok(Box::new(emulator)))).map_err(|error| format!("window: {error}"))

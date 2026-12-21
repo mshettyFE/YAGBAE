@@ -152,6 +152,34 @@ pub fn timeline_path(rom: &Path, directory: Option<&Path>) -> PathBuf {
     directory.join(name).with_extension("timeline")
 }
 
+/// Every file a session reads and writes for a game, all derived from the ROM's path (and the
+/// saves directory): beside the ROM by default, with a clock only when the game has one.
+#[derive(Clone, Debug)]
+pub struct Paths {
+    pub save: PathBuf,
+    pub state: PathBuf,
+    pub replay: PathBuf,
+    pub screenshot: PathBuf,
+    pub timeline: PathBuf,
+    /// The clock file, when the game has an RTC; `None` otherwise.
+    pub rtc: Option<PathBuf>,
+}
+
+impl Paths {
+    /// The usual places: `<rom name>.<ext>` beside the ROM (or in `directory`). `rtc` adds the
+    /// clock file.
+    pub fn new(rom: &Path, directory: Option<&Path>, rtc: bool) -> Paths {
+        Paths {
+            save: save_path(rom, directory),
+            state: state_path(rom, directory),
+            replay: replay_path(rom, directory),
+            screenshot: screenshot_path(rom, directory),
+            timeline: timeline_path(rom, directory),
+            rtc: rtc.then(|| crate::rtc::path(rom, directory)),
+        }
+    }
+}
+
 /// A replay being recorded: the start state (captured when recording is turned on) and the
 /// bounds of the run. The input log itself lives in the `Gba` (`start_recording` /
 /// `stop_recording`), recorded from `set_keys` once; `file` takes it at export.

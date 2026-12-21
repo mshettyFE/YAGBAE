@@ -14,7 +14,7 @@ use crate::audio::Audio;
 use crate::config::{Config, Pacing};
 use crate::keys::{Action, ActionKind, Chord, Hotkeys};
 use crate::rtc;
-use crate::session::{Recording, SaveTimer, frames_due, image, keys_held, png, state_slot_path};
+use crate::session::{Paths, Recording, SaveTimer, frames_due, image, keys_held, png, state_slot_path};
 use crate::store::Store;
 
 /// The window's size when the config asks for "the largest that fits" (scale 0).
@@ -74,6 +74,21 @@ pub struct Notice {
     pub shown_at: Duration,
 }
 
+/// What a caller supplies to start a session: the constructed console and sink, the settings and
+/// where they live, where the game's files go, and the ROM's identity. `Emulator::new` derives
+/// everything else, so a new derived field doesn't have to touch every caller.
+pub struct Setup {
+    pub gba: Gba,
+    pub audio: Option<Audio>,
+    pub config: Config,
+    pub config_path: PathBuf,
+    pub store: Box<dyn Store>,
+    pub paths: Paths,
+    /// The ROM's CRC-32, for a replay's header.
+    pub rom_crc32: u32,
+    pub game_code: Option<String>,
+}
+
 pub struct Emulator {
     pub gba: Gba,
     pub bindings: [(egui::Key, Button); 10],
@@ -86,9 +101,8 @@ pub struct Emulator {
     pub scale: u32,
     /// Fullscreen now; the `fullscreen` action flips it. The picture fits the screen while set.
     pub fullscreen: bool,
-    pub save_path: PathBuf,
-    /// The RTC file, if this game has a clock; `None` otherwise.
-    pub rtc_path: Option<PathBuf>,
+    /// Every file this game reads and writes (save, states, replay, screenshot, timeline, clock).
+    pub paths: Paths,
     /// Where the save is written (files, natively).
     pub store: Box<dyn Store>,
     /// The playing audio stream, if one started (`None` without an output device).
@@ -99,8 +113,6 @@ pub struct Emulator {
     pub config: Config,
     pub config_path: PathBuf,
     pub save_timer: SaveTimer,
-    /// Where a screenshot goes: `<rom name>.png`.
-    pub screenshot_path: PathBuf,
     /// The toggled settings, and the hold flags for this update.
     pub controls: Controls,
     /// The last action's confirmation, shown briefly (a "toast").
@@ -116,11 +128,6 @@ pub struct Emulator {
     /// The loaded ROM's identity, for a replay's header: its CRC-32 and game code.
     pub rom_crc32: u32,
     pub game_code: Option<String>,
-    /// Where a replay and its paired start state go.
-    pub replay_path: PathBuf,
-    pub state_path: PathBuf,
-    /// Where a timeline dump goes: `<rom name>.timeline`.
-    pub timeline_path: PathBuf,
     /// The ring sizes the timeline is enabled with (`[debug.timeline]`).
     pub timeline_capacity: gba_core::trace::TimelineCapacity,
     /// When emulation started, and the frames counted since (run, or given up on).
@@ -130,6 +137,47 @@ pub struct Emulator {
 }
 
 impl Emulator {
+    /// Start a session: derive the live bindings, pacing, volume and timeline rings from the
+    /// configuration, and default the rest.
+    pub fn new(setup: Setup) -> Emulator {
+        let Setup { gba, audio, config, config_path, store, paths, rom_crc32, game_code } = setup;
+        let bindings = config.input.buttons.bindings();
+        let hotkeys = config.input.hotkeys.clone();
+        let allow_opposite = config.input.allow_opposite_directions;
+        let (pacing, fast_forward, scale, fullscreen) = (config.video.pacing, config.video.fast_forward, config.video.scale, config.video.fullscreen);
+        let volume = config.audio.volume;
+        let save_timer = save_timer(config.saves.write_after_ms);
+        let timeline_capacity = config.debug.capacity();
+        Emulator {
+            gba,
+            bindings,
+            hotkeys,
+            allow_opposite,
+            pacing,
+            fast_forward,
+            scale,
+            fullscreen,
+            paths,
+            store,
+            audio,
+            volume,
+            config,
+            config_path,
+            save_timer,
+            controls: Controls::default(),
+            notice: None,
+            remap: Remap::default(),
+            menu_actions: Vec::new(),
+            recording: None,
+            rom_crc32,
+            game_code,
+            timeline_capacity,
+            started: Instant::now(),
+            frames: 0,
+            texture: None,
+        }
+    }
+
     /// The effective output volume (mute included) to the sink, if there is one.
     fn apply_volume(&self) {
         if let Some(audio) = &self.audio {
@@ -227,7 +275,7 @@ impl Emulator {
     /// game goes on, and the next change tries again.
     fn write_save(&self) {
         let Some(save) = self.gba.save() else { return };
-        if let Err(error) = self.store.save(&self.save_path, save) {
+        if let Err(error) = self.store.save(&self.paths.save, save) {
             eprintln!("{error}");
         }
     }
@@ -236,7 +284,7 @@ impl Emulator {
     /// sessions, so this is what it resumes at) and its control bits. Errors are reported, not
     /// fatal, like the save.
     fn write_rtc(&self) {
-        let Some(path) = &self.rtc_path else { return };
+        let Some(path) = &self.paths.rtc else { return };
         let (Some(settings), Some(time)) = (self.gba.rtc_settings(), self.gba.rtc_now()) else { return };
         let rtc = rtc::Rtc { time, control: settings.control, weekday_offset: settings.weekday_offset };
         if let Err(error) = rtc::save(&*self.store, path, rtc) {
@@ -268,7 +316,7 @@ impl Emulator {
     /// Save slot `slot` (1-9) to `<save>.ss<slot>` (`Gba::save_state`). `Ok` is the notice to
     /// show; `Err` is a check or a write failure.
     fn save_state(&mut self, slot: u8) -> Result<String, String> {
-        let path = state_slot_path(&self.save_path, slot);
+        let path = state_slot_path(&self.paths.save, slot);
         let bytes = self.gba.save_state();
         self.store.save(&path, &bytes).map_err(|error| error.to_string())?;
         Ok(format!("Saved state {slot}"))
@@ -277,7 +325,7 @@ impl Emulator {
     /// Load slot `slot` (1-9) from `<save>.ss<slot>` (`Gba::load_state`), which checks it against
     /// this ROM and BIOS.
     fn load_state(&mut self, slot: u8) -> Result<String, String> {
-        let path = state_slot_path(&self.save_path, slot);
+        let path = state_slot_path(&self.paths.save, slot);
         match self.store.load(&path).map_err(|error| error.to_string())? {
             Some(bytes) => {
                 self.gba.load_state(&bytes).map_err(|error| error.to_string())?;
@@ -290,7 +338,7 @@ impl Emulator {
     /// The current frame as a PNG beside the save (`screenshot`).
     fn screenshot(&mut self) -> Result<String, String> {
         let bytes = png(self.gba.frame()).map_err(|error| error.to_string())?;
-        self.store.save(&self.screenshot_path, &bytes).map_err(|error| error.to_string())?;
+        self.store.save(&self.paths.screenshot, &bytes).map_err(|error| error.to_string())?;
         Ok("Screenshot saved".to_string())
     }
 
@@ -302,8 +350,8 @@ impl Emulator {
                 let end = self.gba.cycles();
                 recording.stop(end);
                 let log = self.gba.stop_recording().unwrap_or_default();
-                self.store.save(&self.replay_path, recording.file(&log).as_bytes()).map_err(|error| error.to_string())?;
-                self.store.save(&self.state_path, recording.state()).map_err(|error| error.to_string())?;
+                self.store.save(&self.paths.replay, recording.file(&log).as_bytes()).map_err(|error| error.to_string())?;
+                self.store.save(&self.paths.state, recording.state()).map_err(|error| error.to_string())?;
                 Ok(format!("Replay written (to cycle {end})"))
             }
             None => {
@@ -332,13 +380,13 @@ impl Emulator {
     fn dump(&self) -> Result<String, String> {
         let mut wrote = Vec::new();
         if let Some(timeline) = self.gba.timeline_dump() {
-            self.store.save(&self.timeline_path, timeline.as_bytes()).map_err(|error| error.to_string())?;
+            self.store.save(&self.paths.timeline, timeline.as_bytes()).map_err(|error| error.to_string())?;
             wrote.push("timeline");
         }
         if let Some(recording) = &self.recording {
             let log = self.gba.recording().cloned().unwrap_or_default();
-            self.store.save(&self.replay_path, recording.file(&log).as_bytes()).map_err(|error| error.to_string())?;
-            self.store.save(&self.state_path, recording.state()).map_err(|error| error.to_string())?;
+            self.store.save(&self.paths.replay, recording.file(&log).as_bytes()).map_err(|error| error.to_string())?;
+            self.store.save(&self.paths.state, recording.state()).map_err(|error| error.to_string())?;
             wrote.push("replay");
         }
         if wrote.is_empty() {
@@ -801,46 +849,22 @@ pub fn save_timer(write_after_ms: u64) -> SaveTimer {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::keys::ButtonKeys;
     use crate::store::Files;
     use gba_core::crc32;
 
     const B_SELF: u32 = 0xEAFF_FFFE; // b .
 
     fn emulator(dir: &std::path::Path) -> Emulator {
-        Emulator {
+        Emulator::new(Setup {
             gba: Gba::new(B_SELF.to_le_bytes().to_vec()),
-            bindings: ButtonKeys::default().bindings(),
-            hotkeys: Hotkeys::default(),
-            allow_opposite: false,
-            pacing: Pacing::Timer,
-            fast_forward: 4,
-            scale: 1,
-            fullscreen: false,
-            save_path: dir.join("game.sav"),
-            rtc_path: None,
-            store: Box::new(Files),
             audio: None,
-            volume: 100,
             config: Config::default(),
             config_path: dir.join("config.toml"),
-            save_timer: save_timer(1000),
-            screenshot_path: dir.join("game.png"),
-            controls: Controls::default(),
-            notice: None,
-            remap: Remap::default(),
-            menu_actions: Vec::new(),
-            recording: None,
+            store: Box::new(Files),
+            paths: Paths::new(&dir.join("game.gba"), None, false),
             rom_crc32: 0x1234_5678,
             game_code: Some("TEST".into()),
-            replay_path: dir.join("game.replay"),
-            state_path: dir.join("game.state"),
-            timeline_path: dir.join("game.timeline"),
-            timeline_capacity: gba_core::trace::TimelineCapacity::all(16),
-            started: Instant::now(),
-            frames: 0,
-            texture: None,
-        }
+        })
     }
 
     /// "Turn on replay", then off: the state is captured and both files are written, and the
@@ -857,8 +881,8 @@ mod tests {
         let _ = emulator.toggle_replay();
         assert!(emulator.recording.is_none(), "turning it off clears the recording");
 
-        let replay = std::fs::read_to_string(&emulator.replay_path).unwrap();
-        let state = std::fs::read(&emulator.state_path).unwrap();
+        let replay = std::fs::read_to_string(&emulator.paths.replay).unwrap();
+        let state = std::fs::read(&emulator.paths.state).unwrap();
         assert!(replay.starts_with("rom crc32=12345678 code=TEST\n"), "{replay}");
         assert!(replay.contains(&format!("state crc32={:08x}", crc32(&state))), "the header names the state beside it: {replay}");
         assert!(replay.ends_with(&format!("---\n{cycle} -")), "the log starts at the captured cycle: {replay}");
@@ -877,7 +901,7 @@ mod tests {
         assert!(emulator.gba.timeline_enabled(), "the toggle turned it on");
         emulator.gba.run(1);
         let _ = emulator.dump();
-        let timeline = std::fs::read_to_string(&emulator.timeline_path).unwrap();
+        let timeline = std::fs::read_to_string(&emulator.paths.timeline).unwrap();
         assert!(timeline.starts_with("# timeline:"), "{timeline}");
 
         let _ = emulator.toggle_timeline();
@@ -886,7 +910,7 @@ mod tests {
         let _ = emulator.toggle_replay();
         emulator.gba.run(1);
         let _ = emulator.dump();
-        assert!(emulator.replay_path.exists() && emulator.state_path.exists(), "the pair is written");
+        assert!(emulator.paths.replay.exists() && emulator.paths.state.exists(), "the pair is written");
         std::fs::remove_dir_all(&dir).ok();
     }
 
