@@ -7,7 +7,7 @@ use std::time::Duration;
 use web_time::Instant;
 
 use eframe::egui::{self, Color32, Rect, TextureHandle, TextureOptions, pos2, vec2};
-use gba_core::state::{Button, Keys, Layers};
+use gba_core::state::{Button, Keys};
 use gba_core::{Gba, SCREEN_HEIGHT, SCREEN_WIDTH};
 
 use crate::audio::{Audio, QUEUE};
@@ -37,13 +37,12 @@ pub struct Controls {
     pub muted: bool,
 }
 
-/// What this update's actions ask for, besides their own side effects.
+/// The hold actions whose chords are down this update. Recomputed each update by `dispatch`,
+/// never kept: only one-shot actions need state between the action and the run loop.
 #[derive(Clone, Copy, Debug, Default)]
-struct Demands {
-    /// Run one frame (a frame advance while paused).
-    advance: bool,
+struct Holds {
     /// Fast-forward's chord is held.
-    fast_forward_held: bool,
+    fast_forward: bool,
 }
 
 /// The key-remap window's state: whether it's showing, which binding is waiting for a key, and
@@ -119,6 +118,9 @@ pub struct Emulator {
     pub save_timer: SaveTimer,
     /// The toggled settings, and the hold flags for this update.
     pub controls: Controls,
+    /// A frame advance was asked for this update (`apply`), consumed by `logic` so a menu click
+    /// and its hotkey run a frame the same way.
+    frame_advance: bool,
     /// The last action's confirmation, shown briefly (a "toast").
     pub notice: Option<Notice>,
     /// The key-remap window (Input ▸ Remap keys…).
@@ -170,6 +172,7 @@ impl Emulator {
             config_path,
             save_timer,
             controls: Controls::default(),
+            frame_advance: false,
             notice: None,
             remap: Remap::default(),
             menu_actions: Vec::new(),
@@ -438,10 +441,10 @@ impl Emulator {
     /// Returns the held GBA buttons, where a button is suppressed when the key it is bound to is
     /// the base of a *held* action chord: the chord does its action, and the game doesn't also
     /// see the button.
-    fn dispatch(&mut self, ctx: &egui::Context) -> (Keys, Demands) {
+    fn dispatch(&mut self, ctx: &egui::Context) -> (Keys, Holds) {
         let bound = self.hotkeys.bindings();
-        let (buttons, fired, fast_forward_held) = ctx.input(|input| {
-            let (mut suppressed, mut fired, mut fast_forward_held) = (Vec::new(), Vec::new(), false);
+        let (buttons, fired, fast_forward) = ctx.input(|input| {
+            let (mut suppressed, mut fired, mut fast_forward) = (Vec::new(), Vec::new(), false);
             for &(chord, action) in &bound {
                 let held = chord.held(input);
                 if held {
@@ -456,23 +459,24 @@ impl Emulator {
                     fired.push(action);
                 }
                 if action == Action::FastForward {
-                    fast_forward_held = held;
+                    fast_forward = held;
                 }
             }
             let buttons = keys_held(&self.bindings, |key| input.key_down(key) && !suppressed.contains(&key), self.allow_opposite);
-            (buttons, fired, fast_forward_held)
+            (buttons, fired, fast_forward)
         });
 
-        let mut demands = Demands { fast_forward_held, ..Demands::default() };
         for action in fired {
-            self.apply(ctx, action, &mut demands);
+            self.apply(ctx, action);
         }
-        (buttons, demands)
+        (buttons, Holds { fast_forward })
     }
 
     /// Apply one action: the hotkeys and the menu bar both go through here, so a menu item does
     /// exactly what its chord does. Most actions leave a notice (the transient confirmation).
-    fn apply(&mut self, ctx: &egui::Context, action: Action, demands: &mut Demands) {
+    /// A frame advance sets `frame_advance`, which `logic` reads after applying this update's
+    /// menu clicks too.
+    fn apply(&mut self, ctx: &egui::Context, action: Action) {
         match action {
             Action::Pause => {
                 self.controls.paused = !self.controls.paused;
@@ -482,7 +486,7 @@ impl Emulator {
                 self.controls.fast_forward_toggle = !self.controls.fast_forward_toggle;
                 self.notify(if self.controls.fast_forward_toggle { "Fast-forward on" } else { "Fast-forward off" });
             }
-            Action::FrameAdvance => demands.advance = true,
+            Action::FrameAdvance => self.frame_advance = true,
             Action::Reset => {
                 self.reset();
                 self.notify("Reset");
@@ -568,23 +572,21 @@ impl Emulator {
         }
     }
 
-    /// The toggle states the menu bar shows (its check marks).
-    fn menu_state(&self) -> MenuState {
-        let mut hidden = Layers::default();
-        for layer in TOGGLE_LAYERS {
-            if self.gba.layer_hidden(layer) {
-                hidden.insert(layer);
-            }
-        }
-        MenuState {
-            paused: self.controls.paused,
-            fast_forward: self.controls.fast_forward_toggle,
-            fullscreen: self.fullscreen,
-            muted: self.controls.muted,
-            overlay: self.controls.overlay,
-            replay: self.recording.is_some(),
-            timeline: self.gba.timeline_enabled(),
-            hidden,
+    /// Whether the menu shows a ✓ for `action`: a toggle's current state, or whether a layer is
+    /// visible. Actions that aren't toggles are never checked. This is the one place every
+    /// toggle's state is read, whichever it belongs to (the frontend's `Controls`, the console,
+    /// the recording), so a new toggle has no parallel list of fields to keep in step.
+    fn checked(&self, action: Action) -> bool {
+        match action {
+            Action::Pause => self.controls.paused,
+            Action::FastForwardToggle => self.controls.fast_forward_toggle,
+            Action::Fullscreen => self.fullscreen,
+            Action::Mute => self.controls.muted,
+            Action::Overlay => self.controls.overlay,
+            Action::ReplayRecord => self.recording.is_some(),
+            Action::TimelineToggle => self.gba.timeline_enabled(),
+            Action::ToggleLayer(layer) => !self.gba.layer_hidden(layer),
+            _ => false,
         }
     }
 
@@ -745,21 +747,22 @@ impl eframe::App for Emulator {
         if capturing {
             self.capture_key(ctx);
         }
-        let (held, mut demands) = if capturing {
-            (Keys::from_bits(0), Demands::default())
+        let (held, holds) = if capturing {
+            (Keys::from_bits(0), Holds::default())
         } else {
             self.dispatch(ctx)
         };
         for action in std::mem::take(&mut self.menu_actions) {
-            self.apply(ctx, action, &mut demands);
+            self.apply(ctx, action);
         }
         self.gba.set_keys(held);
         // The remap window holds the game paused (after the actions, so a Pause toggle that frame
         // doesn't win over it).
         self.sync_remap_pause();
 
-        let fast_forward = self.controls.fast_forward_toggle || demands.fast_forward_held;
-        let run = self.frames_for(fast_forward, demands.advance);
+        let fast_forward = self.controls.fast_forward_toggle || holds.fast_forward;
+        let advance = std::mem::take(&mut self.frame_advance);
+        let run = self.frames_for(fast_forward, advance);
         for _ in 0..run {
             self.gba.run_frame();
         }
@@ -786,7 +789,10 @@ impl eframe::App for Emulator {
     }
 
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
-        let clicks = menubar(ui, self.menu_state(), &self.hotkeys);
+        let clicks = {
+            let checked = |action: Action| self.checked(action);
+            menubar(ui, &self.hotkeys, &checked)
+        };
         self.menu_actions.extend(clicks.actions);
         if clicks.remap {
             self.remap.open = true;
@@ -802,20 +808,6 @@ impl eframe::App for Emulator {
     }
 }
 
-/// The toggled settings the menu bar's check marks reflect.
-#[derive(Clone, Copy, Debug, Default, PartialEq)]
-struct MenuState {
-    paused: bool,
-    fast_forward: bool,
-    fullscreen: bool,
-    muted: bool,
-    overlay: bool,
-    replay: bool,
-    timeline: bool,
-    /// The layers the debug toggles hide (a menu check mark shows the ones still shown).
-    hidden: Layers,
-}
-
 /// What the menu bar was asked to do this frame: the actions clicked, and whether the remap
 /// window should open.
 #[derive(Default)]
@@ -825,9 +817,10 @@ struct MenuClicks {
 }
 
 /// The top menu bar: the implemented actions as menu items, grouped the way a person looks for
-/// them. Returns the items clicked this frame, for `logic` to apply, so a menu item and its
-/// hotkey run the same code (and menus work on a phone with no keyboard).
-fn menubar(ui: &mut egui::Ui, state: MenuState, hotkeys: &Hotkeys) -> MenuClicks {
+/// them. `checked` answers whether an action's ✓ is shown (the emulator's state, in one place).
+/// Returns the items clicked this frame, for `logic` to apply, so a menu item and its hotkey run
+/// the same code (and menus work on a phone with no keyboard).
+fn menubar(ui: &mut egui::Ui, hotkeys: &Hotkeys, checked: &dyn Fn(Action) -> bool) -> MenuClicks {
     let mut clicked = Vec::new();
     let mut remap = false;
     egui::Panel::top("menubar").show(ui, |ui| {
@@ -849,11 +842,11 @@ fn menubar(ui: &mut egui::Ui, state: MenuState, hotkeys: &Hotkeys) -> MenuClicks
                 item(ui, &mut clicked, Action::Quit, false, hotkeys);
             });
             ui.menu_button("Emulator", |ui| {
-                item(ui, &mut clicked, Action::Pause, state.paused, hotkeys);
+                item(ui, &mut clicked, Action::Pause, checked(Action::Pause), hotkeys);
                 item(ui, &mut clicked, Action::FrameAdvance, false, hotkeys);
                 item(ui, &mut clicked, Action::Reset, false, hotkeys);
-                item(ui, &mut clicked, Action::FastForwardToggle, state.fast_forward, hotkeys);
-                item(ui, &mut clicked, Action::Fullscreen, state.fullscreen, hotkeys);
+                item(ui, &mut clicked, Action::FastForwardToggle, checked(Action::FastForwardToggle), hotkeys);
+                item(ui, &mut clicked, Action::Fullscreen, checked(Action::Fullscreen), hotkeys);
             });
             ui.menu_button("Input", |ui| {
                 if ui.button("Remap keys…").clicked() {
@@ -862,19 +855,19 @@ fn menubar(ui: &mut egui::Ui, state: MenuState, hotkeys: &Hotkeys) -> MenuClicks
                 }
             });
             ui.menu_button("Audio", |ui| {
-                item(ui, &mut clicked, Action::Mute, state.muted, hotkeys);
+                item(ui, &mut clicked, Action::Mute, checked(Action::Mute), hotkeys);
                 item(ui, &mut clicked, Action::VolumeUp, false, hotkeys);
                 item(ui, &mut clicked, Action::VolumeDown, false, hotkeys);
             });
             ui.menu_button("Debug", |ui| {
-                item(ui, &mut clicked, Action::ReplayRecord, state.replay, hotkeys);
-                item(ui, &mut clicked, Action::TimelineToggle, state.timeline, hotkeys);
+                item(ui, &mut clicked, Action::ReplayRecord, checked(Action::ReplayRecord), hotkeys);
+                item(ui, &mut clicked, Action::TimelineToggle, checked(Action::TimelineToggle), hotkeys);
                 item(ui, &mut clicked, Action::Dump, false, hotkeys);
-                item(ui, &mut clicked, Action::Overlay, state.overlay, hotkeys);
+                item(ui, &mut clicked, Action::Overlay, checked(Action::Overlay), hotkeys);
                 ui.separator();
                 ui.menu_button("Layers", |ui| {
                     for layer in TOGGLE_LAYERS {
-                        item(ui, &mut clicked, Action::ToggleLayer(layer), !state.hidden.contains(layer), hotkeys);
+                        item(ui, &mut clicked, Action::ToggleLayer(layer), checked(Action::ToggleLayer(layer)), hotkeys);
                     }
                 });
             });
@@ -1035,24 +1028,44 @@ mod tests {
         std::fs::remove_dir_all(&dir).ok();
     }
 
-    /// A menu item is just an action: applying one does what its hotkey does, and `menu_state`
+    /// A menu item is just an action: applying one does what its hotkey does, and `checked`
     /// reports the toggles the bar's check marks show.
     #[test]
     fn menu_actions_match_the_hotkeys() {
         let dir = std::env::temp_dir().join(format!("gba-frontend-menu-{}", std::process::id()));
         let mut emulator = emulator(&dir);
         let ctx = egui::Context::default();
-        let mut demands = Demands::default();
-        assert_eq!(emulator.menu_state(), MenuState::default(), "nothing toggled yet");
+        assert!(!emulator.checked(Action::Pause) && !emulator.checked(Action::Mute), "nothing toggled yet");
+        assert!(emulator.checked(Action::ToggleLayer(Layer::Bg0)), "layers start visible");
 
-        emulator.apply(&ctx, Action::Pause, &mut demands);
-        emulator.apply(&ctx, Action::Mute, &mut demands);
-        emulator.apply(&ctx, Action::FrameAdvance, &mut demands);
-        assert!(demands.advance, "a frame advance was asked for");
-        assert!(emulator.menu_state().paused && emulator.menu_state().muted, "the toggles show");
+        emulator.apply(&ctx, Action::Pause);
+        emulator.apply(&ctx, Action::Mute);
+        emulator.apply(&ctx, Action::FrameAdvance);
+        assert!(emulator.frame_advance, "a frame advance was asked for");
+        assert!(emulator.checked(Action::Pause) && emulator.checked(Action::Mute), "the toggles show");
 
-        emulator.apply(&ctx, Action::Pause, &mut demands);
-        assert!(!emulator.menu_state().paused, "and off again");
+        emulator.apply(&ctx, Action::Pause);
+        assert!(!emulator.checked(Action::Pause), "and off again");
+    }
+
+    /// `checked` reads each toggle from whoever owns it: the frontend (`Controls`), the console
+    /// (the timeline), the recording, and the viewport. A non-toggle is never checked.
+    #[test]
+    fn checked_reports_each_owner() {
+        let dir = std::env::temp_dir().join(format!("gba-frontend-checked-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let mut emulator = emulator(&dir);
+        let ctx = egui::Context::default();
+        assert!(!emulator.checked(Action::Fullscreen) && !emulator.checked(Action::TimelineToggle) && !emulator.checked(Action::ReplayRecord));
+
+        emulator.apply(&ctx, Action::Fullscreen);
+        emulator.apply(&ctx, Action::TimelineToggle);
+        emulator.apply(&ctx, Action::ReplayRecord);
+        assert!(emulator.checked(Action::Fullscreen), "the frontend's fullscreen");
+        assert!(emulator.checked(Action::TimelineToggle), "the console's timeline");
+        assert!(emulator.checked(Action::ReplayRecord), "the recording");
+        assert!(!emulator.checked(Action::Screenshot), "a non-toggle is never checked");
+        std::fs::remove_dir_all(&dir).ok();
     }
 
     /// An action leaves a notice describing what it did: the state a toggle ended in, a file it
@@ -1063,22 +1076,21 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
         let mut emulator = emulator(&dir);
         let ctx = egui::Context::default();
-        let mut demands = Demands::default();
         assert!(emulator.notice.is_none(), "nothing yet");
 
-        emulator.apply(&ctx, Action::Pause, &mut demands);
+        emulator.apply(&ctx, Action::Pause);
         let notice = emulator.notice.as_ref().unwrap();
         assert_eq!((notice.text.as_str(), notice.error), ("Paused", false));
 
         emulator.volume = 50;
-        emulator.apply(&ctx, Action::VolumeUp, &mut demands);
+        emulator.apply(&ctx, Action::VolumeUp);
         assert_eq!(emulator.notice.as_ref().unwrap().text, "Volume 60%", "the new value");
 
-        emulator.apply(&ctx, Action::SaveState(1), &mut demands);
+        emulator.apply(&ctx, Action::SaveState(1));
         assert_eq!(emulator.notice.as_ref().unwrap().text, "Saved state 1");
         assert!(dir.join("game.ss1").exists(), "and the slot was written");
 
-        emulator.apply(&ctx, Action::LoadState(5), &mut demands);
+        emulator.apply(&ctx, Action::LoadState(5));
         let notice = emulator.notice.as_ref().unwrap();
         assert_eq!((notice.text.as_str(), notice.error), ("No state in slot 5", true), "a refusal is an error notice");
         std::fs::remove_dir_all(&dir).ok();
@@ -1104,16 +1116,17 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("gba-frontend-layer-{}", std::process::id()));
         let mut emulator = emulator(&dir);
         let ctx = egui::Context::default();
-        let mut demands = Demands::default();
         assert!(!emulator.gba.layer_hidden(Layer::Bg0), "shown at the start");
+        assert!(emulator.checked(Action::ToggleLayer(Layer::Bg0)), "so the menu checks it");
 
-        emulator.apply(&ctx, Action::ToggleLayer(Layer::Bg0), &mut demands);
+        emulator.apply(&ctx, Action::ToggleLayer(Layer::Bg0));
         assert!(emulator.gba.layer_hidden(Layer::Bg0), "hidden");
-        assert!(emulator.menu_state().hidden.contains(Layer::Bg0), "the menu shows it hidden");
+        assert!(!emulator.checked(Action::ToggleLayer(Layer::Bg0)), "the menu shows it hidden");
         assert_eq!(emulator.notice.as_ref().unwrap().text, "BG0 hidden");
 
-        emulator.apply(&ctx, Action::ToggleLayer(Layer::Bg0), &mut demands);
+        emulator.apply(&ctx, Action::ToggleLayer(Layer::Bg0));
         assert!(!emulator.gba.layer_hidden(Layer::Bg0), "shown again");
+        assert!(emulator.checked(Action::ToggleLayer(Layer::Bg0)));
         assert_eq!(emulator.notice.as_ref().unwrap().text, "BG0 shown");
     }
 

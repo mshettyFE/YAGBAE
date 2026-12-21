@@ -122,10 +122,12 @@ absolute ones; no `~`), and there are no comments to keep.
   volume and timeline rings from the configuration, so a caller (or the tests) can't drift from
   it. `reset` rebuilds the console from `Build`, seeding the backup chip with its current
   contents and the clock with its current time, and re-attaching tracing and sound. The menu bar
-  is a free function (`menubar`) over the action state, so a click is just an `Action`; the
-  action handling (`apply`) is shared with the hotkeys, unit tested, and leaves a `Notice` (the
-  transient confirmation). `remap_window` lists the bindings and arms capture, and `capture_key`
-  reads the frame's key event to rebind (or to cancel on Escape).
+  is a free function (`menubar`) taking the emulator's `checked` query (one place that reads
+  every toggle's state, wherever it lives), so a click is just an `Action`; the action handling
+  (`apply`) is shared with the hotkeys, unit tested, and leaves a `Notice` (the transient
+  confirmation). `checked` and `apply` are the only per-action edits a new toggle needs (plus a
+  field for state the frontend didn't already keep). `remap_window` lists the bindings and arms
+  capture, and `capture_key` reads the frame's key event to rebind (or to cancel on Escape).
 
 ## Order of work
 
