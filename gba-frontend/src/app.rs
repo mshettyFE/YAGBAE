@@ -1,7 +1,7 @@
 //! The window: runs the console at its pace, shows its frames scaled, feeds it the keyboard, and
 //! writes its save. The decisions are in `session`; this is the glue to eframe.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use web_time::Instant;
@@ -12,9 +12,10 @@ use gba_core::{Gba, SCREEN_HEIGHT, SCREEN_WIDTH};
 
 use crate::audio::{Audio, QUEUE};
 use crate::config::{Config, Pacing};
+use crate::games::Games;
 use crate::keys::{Action, ActionKind, Chord, Hotkeys, TOGGLE_LAYERS};
 use crate::rtc;
-use crate::session::{Build, Paths, Recording, Rewind, SaveTimer, frames_due, image, keys_held, png, scale_down, scale_up, state_slot_path};
+use crate::session::{Build, Paths, Recording, Rewind, SaveTimer, frames_due, game_code, image, keys_held, png, scale_down, scale_up, state_slot_path};
 use crate::store::Store;
 
 /// The window's size when the config asks for "the largest that fits" (scale 0).
@@ -87,6 +88,11 @@ pub struct Notice {
     pub shown_at: Duration,
 }
 
+/// A file name for display, or the whole path if it has no name.
+fn file_name(path: &Path) -> String {
+    path.file_name().map_or_else(|| path.display().to_string(), |name| name.to_string_lossy().into_owned())
+}
+
 /// What a caller supplies to start a session: the constructed console and sink, the settings and
 /// where they live, where the game's files go, and the ROM's identity. `Emulator::new` derives
 /// everything else, so a new derived field doesn't have to touch every caller.
@@ -102,6 +108,8 @@ pub struct Setup {
     /// The ROM's CRC-32, for a replay's header.
     pub rom_crc32: u32,
     pub game_code: Option<String>,
+    /// The per-game overrides (`games.toml`), applied when a ROM is opened at run time.
+    pub games: Games,
 }
 
 pub struct Emulator {
@@ -120,6 +128,8 @@ pub struct Emulator {
     pub fullscreen: bool,
     /// Every file this game reads and writes (save, states, replay, screenshot, timeline, clock).
     pub paths: Paths,
+    /// The per-game overrides, applied when another ROM is opened.
+    pub games: Games,
     /// What it takes to rebuild the console (`reset`).
     pub build: Build,
     /// Where the save is written (files, natively).
@@ -171,7 +181,7 @@ impl Emulator {
     /// Start a session: derive the live bindings, pacing, volume and timeline rings from the
     /// configuration, and default the rest.
     pub fn new(setup: Setup) -> Emulator {
-        let Setup { gba, audio, config, config_path, store, paths, build, rom_crc32, game_code } = setup;
+        let Setup { gba, audio, config, config_path, store, paths, build, rom_crc32, game_code, games } = setup;
         let bindings = config.input.buttons.bindings();
         let hotkeys = config.input.hotkeys.clone();
         let allow_opposite = config.input.allow_opposite_directions;
@@ -191,6 +201,7 @@ impl Emulator {
             scale,
             fullscreen,
             paths,
+            games,
             build,
             store,
             audio,
@@ -402,6 +413,62 @@ impl Emulator {
             self.set_texture(ctx, picture);
         }
         self.reset_pacing();
+    }
+
+    /// Switch to another ROM at run time: read it, apply its per-game overrides, load its save
+    /// and clock, build a fresh console, and keep the session's settings (tracing, sound, the
+    /// configuration). `Err` is why it couldn't (a missing file, a bad BIOS path), the current
+    /// game untouched.
+    fn open_rom(&mut self, ctx: &egui::Context, path: &Path) -> Result<(), String> {
+        let rom = std::fs::read(path).map_err(|error| format!("couldn't read the ROM {}: {error}", path.display()))?;
+        let code = game_code(&rom);
+        let rom_crc32 = gba_core::crc32(&rom);
+        let game = self.games.game(code.as_deref());
+        let bios = match &self.config.system.bios {
+            Some(bios_path) => std::fs::read(bios_path).map_err(|error| format!("couldn't read the BIOS {}: {error}", bios_path.display()))?,
+            None => gba_core::BUILT_IN_BIOS.to_vec(),
+        };
+        let build = Build { rom, bios, skip_boot: self.config.system.skip_boot, backup_type: game.backup_type, rtc: game.rtc == Some(true) };
+        let paths = Paths::new(path, self.config.saves.directory.as_deref(), build.rtc);
+        let save = self.store.load(&paths.save)?;
+        let rtc = match &paths.rtc {
+            Some(rtc_path) => Some(rtc::load(&*self.store, rtc_path)?.unwrap_or_default().parts()),
+            None => None,
+        };
+
+        let (timeline, sound) = (self.gba.timeline_enabled(), self.audio.is_some());
+        self.gba = build.console(save.as_deref(), rtc);
+        if timeline {
+            self.gba.enable_timeline(self.timeline_capacity);
+        }
+        if sound {
+            self.audio = None; // stop the old stream: it fed the console just replaced
+            let consumer = self.gba.enable_audio(QUEUE);
+            match Audio::start(consumer, self.gba.audio_rate(), self.gba.audio_bias(), self.volume) {
+                Ok(audio) => {
+                    self.audio = Some(audio);
+                    self.apply_volume();
+                }
+                Err(error) => {
+                    eprintln!("audio: {error}; running without sound");
+                    self.gba.disable_audio();
+                    self.audio = None;
+                }
+            }
+        }
+
+        self.build = build;
+        self.paths = paths;
+        self.rom_crc32 = rom_crc32;
+        self.game_code = code;
+        self.recording = None;
+        self.rewind.clear();
+        self.save_timer = save_timer(self.config.saves.write_after_ms);
+        self.texture = None;
+        self.controls.paused = false;
+        self.reset_pacing();
+        ctx.send_viewport_cmd(egui::ViewportCommand::Title(file_name(path)));
+        Ok(())
     }
 
     /// One integer scale up or down (`scale` action), kept in `video.scale` like the volume.
@@ -916,8 +983,18 @@ impl eframe::App for Emulator {
         //   keys and pause -> run the frames due -> show the result -> per-update bookkeeping.
         let intent = self.read_intent(ctx);
         let advance = self.apply_actions(ctx, &intent.actions);
-        // After the actions: a Reset must get this frame's keys, and a Pause toggle must not
-        // override the remap window's hold.
+
+        // A ROM dropped on the window opens it (native and web alike); this frame's keys still
+        // apply to whatever console ends up live.
+        if let Some(path) = ctx.input(|input| input.raw.dropped_files.iter().find_map(|file| file.path.clone())) {
+            match self.open_rom(ctx, &path) {
+                Ok(()) => self.notify(format!("Opened {}", file_name(&path))),
+                Err(error) => self.notify_error(error),
+            }
+        }
+
+        // After the actions (and any ROM switch): a Reset must get this frame's keys, and a Pause
+        // toggle must not override the remap window's hold.
         self.gba.set_keys(intent.held);
         self.sync_remap_pause();
 

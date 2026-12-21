@@ -33,6 +33,7 @@ fn emulator_with(dir: &std::path::Path, config: Config) -> Emulator {
         build,
         rom_crc32: 0x1234_5678,
         game_code: Some("TEST".into()),
+        games: Games::default(),
     })
 }
 
@@ -528,4 +529,31 @@ fn rewind_enables_on_first_use() {
     emulator.step_back(&ctx);
     assert!(emulator.rewind.enabled() && emulator.checked(Action::RewindToggle), "the first request turns it on");
     assert_eq!(emulator.notice.as_ref().unwrap().text, "Rewind on");
+}
+
+/// Opening another ROM rebuilds the session around it (its bytes, code, save paths, and a fresh
+/// picture); a refusal leaves the current game alone.
+#[test]
+fn opening_another_rom_switches_the_session() {
+    let dir = std::env::temp_dir().join(format!("gba-frontend-open-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let mut emulator = emulator(&dir);
+    let ctx = egui::Context::default();
+
+    let mut rom = 0xEAFF_FFFEu32.to_le_bytes().to_vec(); // b .
+    rom.resize(0xC0, 0);
+    rom[0xAC..0xB0].copy_from_slice(b"BPEE");
+    let other = dir.join("emerald.gba");
+    std::fs::write(&other, &rom).unwrap();
+
+    emulator.open_rom(&ctx, &other).unwrap();
+    assert_eq!(emulator.game_code.as_deref(), Some("BPEE"));
+    assert_eq!(emulator.paths.save, dir.join("emerald.sav"));
+    assert_eq!(emulator.build.rom, rom);
+    assert!(emulator.texture.is_none(), "a new game gets a fresh picture");
+
+    assert!(emulator.open_rom(&ctx, &dir.join("missing.gba")).is_err(), "a missing ROM is refused");
+    assert_eq!(emulator.paths.save, dir.join("emerald.sav"), "the current game is untouched");
+    std::fs::remove_dir_all(&dir).ok();
 }

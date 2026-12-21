@@ -194,6 +194,7 @@ fn run(rom_path: &Path, config: Option<PathBuf>) -> Result<(), String> {
         build,
         rom_crc32,
         game_code: code,
+        games,
     });
     let title = rom_path.file_name().map_or("gba-redux".into(), |name| name.to_string_lossy().into_owned());
     let options = eframe::NativeOptions {
