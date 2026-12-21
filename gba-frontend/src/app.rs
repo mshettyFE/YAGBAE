@@ -143,9 +143,14 @@ pub struct Emulator {
     pub game_code: Option<String>,
     /// The ring sizes the timeline is enabled with (`[debug.timeline]`).
     pub timeline_capacity: gba_core::trace::TimelineCapacity,
-    /// When emulation started, and the frames counted since (run, or given up on).
+    /// When emulation started (for pacing and notices).
     pub started: Instant,
-    pub frames: u64,
+    /// Real frames the timer has accounted for. `frames_due` targets and subtracts in these, so
+    /// this stays in step with wall time.
+    pub paced: u64,
+    /// Emulated frames actually run since start, for the FPS overlay. Not `Gba::frames`, which a
+    /// reset clears, and not `paced`, which counts real frames, not the fast-forward multiple.
+    pub ran: u64,
     pub texture: Option<TextureHandle>,
 }
 
@@ -187,7 +192,8 @@ impl Emulator {
             game_code,
             timeline_capacity,
             started: Instant::now(),
-            frames: 0,
+            paced: 0,
+            ran: 0,
             texture: None,
         }
     }
@@ -626,7 +632,7 @@ impl Emulator {
 
         // The FPS / audio-health overlay (`F10`): the rate, and the transport's crackle signals.
         if self.controls.overlay {
-            let fps = self.frames as f64 / self.started.elapsed().as_secs_f64().max(1e-9);
+            let fps = self.ran as f64 / self.started.elapsed().as_secs_f64().max(1e-9);
             let underruns = self.audio.as_ref().map_or(0, Audio::underruns);
             let dropped = self.gba.audio_dropped().unwrap_or(0);
             let volume = if self.controls.muted { "muted".to_string() } else { format!("{}%", self.volume) };
@@ -652,34 +658,31 @@ impl Emulator {
         }
     }
 
-    /// How many frames to run this update: none while paused (unless a frame advance fired),
-    /// otherwise the paced count times the fast-forward multiple.
-    fn frames_for(&mut self, fast_forward: bool, advance: bool) -> u64 {
+    /// How many frames to run this update, `elapsed` into real time.
+    fn frames_for(&mut self, elapsed: Duration, fast_forward: bool, advance: bool) -> u64 {
         if self.controls.paused {
             return u64::from(advance);
         }
         let speed = if fast_forward { u64::from(self.fast_forward.max(1)) } else { 1 };
         match self.pacing {
             Pacing::Timer => {
-                let (due, skipped) = frames_due(self.started.elapsed(), self.frames);
-                self.frames += (due + skipped) * speed;
+                let (due, skipped) = frames_due(elapsed, self.paced);
+                self.paced += due + skipped;
                 due * speed
             }
-            Pacing::Vsync => {
-                self.frames += speed;
-                speed
-            }
+            Pacing::Vsync => speed,
         }
     }
 
     /// Run the frames this update is due, at the current speed (fast-forward, or a single frame
-    /// for a frame advance while paused). Returns how many frames ran.
+    /// for a frame advance while paused). Returns how many ran; the overlay's count adds them.
     fn run_frames(&mut self, holds: Holds, advance: bool) -> u64 {
         let fast_forward = self.controls.fast_forward_toggle || holds.fast_forward;
-        let run = self.frames_for(fast_forward, advance);
+        let run = self.frames_for(self.started.elapsed(), fast_forward, advance);
         for _ in 0..run {
             self.gba.run_frame();
         }
+        self.ran += run;
         run
     }
 

@@ -15,7 +15,10 @@ so the frontend has none. (Debugging a *live* session, if ever wanted, is the fr
   speed (`thumb.gba`, 2026-12), so there's room; a separate thread only if that changes.
 - **Pacing by timer, by default**: the GBA's own rate, 280896 cycles a frame at 2^24 Hz
   (59.73 frames a second), by the clock, catching up at most 4 frames at once and giving up on
-  time lost beyond that (a dragged window, a sleeping machine). `pacing = "vsync"` runs a
+  time lost beyond that (a dragged window, a sleeping machine). The clock counts **real** frames
+  (the given-up time included), so fast-forward — which multiplies only the frames run, not the
+  clock — stays steady rather than bursting, and the `F10` overlay reads the frames actually run.
+  `pacing = "vsync"` runs a
   frame per display refresh instead: smoother, 0.45% fast at 60 Hz, wrong on faster displays.
 - **Sound**: the core queues DAC samples (`audio::Queue`); the frontend resamples them to the
   device's rate and plays them through a cpal stream (`audio.rs`), with a volume/mute action and

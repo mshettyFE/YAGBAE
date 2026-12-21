@@ -1,9 +1,13 @@
 use super::*;
+use crate::session::MAX_CATCH_UP;
 use crate::store::Files;
 use gba_core::crc32;
 use gba_core::state::Layer;
 
 const B_SELF: u32 = 0xEAFF_FFFE; // b .
+/// One frame of real time, in nanoseconds (280896 cycles at 2^24 Hz); the `+ 1` is what clears
+/// `frames_due`'s floor.
+const FRAME_NANOS: u64 = 16_742_706;
 
 fn emulator(dir: &std::path::Path) -> Emulator {
     let build = Build {
@@ -74,18 +78,54 @@ fn timeline_toggle_and_dump() {
     std::fs::remove_dir_all(&dir).ok();
 }
 
-/// Pausing stops frames; a frame advance runs exactly one; fast-forward multiplies.
+/// Pausing stops frames; a frame advance runs exactly one; fast-forward multiplies. Vsync pacing,
+/// so this doesn't depend on the clock.
 #[test]
 fn run_control() {
     let dir = std::env::temp_dir().join(format!("gba-frontend-run-{}", std::process::id()));
     let mut emulator = emulator(&dir);
+    emulator.pacing = Pacing::Vsync;
 
     emulator.controls.paused = true;
-    assert_eq!(emulator.frames_for(false, false), 0, "paused: no frames");
-    assert_eq!(emulator.frames_for(false, true), 1, "a frame advance while paused");
+    assert_eq!(emulator.frames_for(Duration::ZERO, false, false), 0, "paused: no frames");
+    assert_eq!(emulator.frames_for(Duration::ZERO, false, true), 1, "a frame advance while paused");
+
     emulator.controls.paused = false;
-    let normally = emulator.frames_for(false, false);
-    assert_eq!(emulator.frames_for(true, false), normally * 4, "fast-forward is a multiple");
+    assert_eq!(emulator.frames_for(Duration::ZERO, false, false), 1, "a frame per refresh");
+    assert_eq!(emulator.frames_for(Duration::ZERO, true, false), 4, "fast-forward multiplies");
+}
+
+/// Timer pacing runs the frames the clock owes, at most `MAX_CATCH_UP` at a time. The clock counts
+/// *real* frames, so fast-forward is steady (four frames of time at 4× is sixteen frames, not a
+/// burst then a stall) and the time given up on isn't retried.
+#[test]
+fn timer_pacing() {
+    let dir = std::env::temp_dir().join(format!("gba-frontend-pacing-{}", std::process::id()));
+    let mut emulator = emulator(&dir);
+    let frame = Duration::from_nanos(FRAME_NANOS + 1); // just over one frame of real time
+
+    emulator.controls.paused = true;
+    assert_eq!(emulator.frames_for(Duration::ZERO, false, false), 0, "paused: no frames");
+    assert_eq!(emulator.frames_for(Duration::ZERO, false, true), 1, "a frame advance while paused");
+
+    emulator.controls.paused = false;
+    assert_eq!(emulator.frames_for(frame, false, false), 1, "one frame of time, one frame");
+    assert_eq!(emulator.frames_for(frame, false, false), 0, "the same instant owes nothing more");
+    assert_eq!(emulator.frames_for(frame * 3, false, false), 2, "two more frames of time");
+
+    // At 4×, four frames of real time is sixteen frames, and the clock still advanced by four.
+    emulator.paced = 0;
+    let mut total = 0;
+    for step in 1..=4u32 {
+        total += emulator.frames_for(frame * step, true, false);
+    }
+    assert_eq!(total, 16, "4× over four frames of time");
+    assert_eq!(emulator.paced, 4, "the clock counted real frames, not the 4× ones");
+
+    // Far behind: at most the cap runs at once, and the rest is counted as given up on, so the
+    // next call at the same instant owes nothing.
+    assert_eq!(emulator.frames_for(Duration::from_secs(1), false, false), MAX_CATCH_UP, "at most the cap at once");
+    assert_eq!(emulator.frames_for(Duration::from_secs(1), false, false), 0, "the given-up time isn't retried");
 }
 
 /// Fullscreen fits the screen at the largest integer scale, whatever `video.scale` says;
