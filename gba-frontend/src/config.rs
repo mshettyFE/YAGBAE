@@ -340,10 +340,26 @@ pub fn merge(base: &mut Table, overlay: Table) {
     }
 }
 
-/// Where the configuration file is looked for without `--config`: `$XDG_CONFIG_HOME`, else
-/// `~/.config`, then `gba-redux/config.toml`.
-pub fn default_path(xdg_config_home: Option<&Path>, home: Option<&Path>) -> Option<PathBuf> {
-    let base = xdg_config_home.map(Path::to_path_buf).or_else(|| home.map(|home| home.join(".config")))?;
+/// The host platform, for the per-OS convention of where a configuration file is looked for.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Platform {
+    /// `$XDG_CONFIG_HOME`, else `~/.config`.
+    Linux,
+    /// `~/Library/Application Support`.
+    Macos,
+    /// `%APPDATA%`.
+    Windows,
+}
+
+/// Where the configuration file is looked for without `--config`: the platform's per-user config
+/// directory (`$XDG_CONFIG_HOME`/`~/.config`, `~/Library/Application Support`, `%APPDATA%`), then
+/// `gba-redux/config.toml`.
+pub fn default_path(platform: Platform, xdg_config_home: Option<&Path>, appdata: Option<&Path>, home: Option<&Path>) -> Option<PathBuf> {
+    let base = match platform {
+        Platform::Linux => xdg_config_home.map(Path::to_path_buf).or_else(|| home.map(|home| home.join(".config"))),
+        Platform::Macos => home.map(|home| home.join("Library/Application Support")),
+        Platform::Windows => appdata.map(Path::to_path_buf),
+    }?;
     Some(base.join("gba-redux").join("config.toml"))
 }
 

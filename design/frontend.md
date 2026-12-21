@@ -66,8 +66,9 @@ absolute ones; no `~`), and there are no comments to keep.
   (the file wins). `Config` is that table checked and typed (`Config::from_table`); something
   changing a setting at run time edits the table and checks it again.
 
-- **Where**: `--config <file>`, else `$XDG_CONFIG_HOME/gba-redux/config.toml`, else
-  `~/.config/gba-redux/config.toml`. None there: the defaults, and start-up says where it
+- **Where**: `--config <file>`, else the platform's per-user config directory
+  (`$XDG_CONFIG_HOME`/`~/.config` on Linux, `~/Library/Application Support` on macOS, `%APPDATA%`
+  on Windows), then `gba-redux/config.toml`. None there: the defaults, and start-up says where it
   looked. A file named with `--config` must exist.
 - **Settings only**: what the emulator produces (saves, later the RTC's settings and save
   states) lives beside the ROM, not in the configuration.
@@ -285,7 +286,6 @@ absolute ones; no `~`), and there are no comments to keep.
   needs a path from a dialog (and, on the web, a browser file input).
 - Whether `missing_hardware()` should be reported at exit, as a hint about what a game used
   that isn't emulated.
-- Config locations on macOS and Windows (only Linux's for now).
 - A per-game key by ROM hash, for hacks and revisions sharing a game code.
 - Physical gamepads (`gilrs`): not planned for now. If they come, `[input]` gets a table for
   the pad's buttons beside `[input.buttons]` (the keyboard's).

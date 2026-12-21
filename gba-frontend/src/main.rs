@@ -64,15 +64,34 @@ fn main() -> ExitCode {
     }
 }
 
-fn home() -> Option<PathBuf> {
-    std::env::var_os("HOME").map(PathBuf::from)
+/// The path in environment variable `name`, if it's set and not empty.
+fn env_path(name: &str) -> Option<PathBuf> {
+    std::env::var_os(name).filter(|value| !value.is_empty()).map(PathBuf::from)
+}
+
+/// The host platform, for `config::default_path`'s per-OS convention.
+fn platform() -> config::Platform {
+    if cfg!(target_os = "windows") {
+        config::Platform::Windows
+    } else if cfg!(target_os = "macos") {
+        config::Platform::Macos
+    } else {
+        config::Platform::Linux
+    }
 }
 
 /// The configuration file: `--config`'s, else the default place.
 fn config_path(given: Option<PathBuf>) -> Result<PathBuf, String> {
     given
-        .or_else(|| config::default_path(std::env::var_os("XDG_CONFIG_HOME").map(PathBuf::from).as_deref(), home().as_deref()))
-        .ok_or_else(|| "no --config given, and neither XDG_CONFIG_HOME nor HOME is set".into())
+        .or_else(|| {
+            config::default_path(
+                platform(),
+                env_path("XDG_CONFIG_HOME").as_deref(),
+                env_path("APPDATA").as_deref(),
+                env_path("HOME").as_deref(),
+            )
+        })
+        .ok_or_else(|| "no --config given, and no configuration directory (XDG_CONFIG_HOME, APPDATA or HOME) is set".into())
 }
 
 /// Write the default configuration to `given` (or the default place), unless one is there.

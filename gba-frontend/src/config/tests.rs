@@ -157,9 +157,15 @@ fn mistakes() {
 #[test]
 fn the_default_path() {
     let home = Path::new("/home/someone");
-    assert_eq!(default_path(Some(Path::new("/xdg")), Some(home)), Some("/xdg/gba-redux/config.toml".into()));
-    assert_eq!(default_path(None, Some(home)), Some("/home/someone/.config/gba-redux/config.toml".into()));
-    assert_eq!(default_path(None, None), None);
+    assert_eq!(default_path(Platform::Linux, Some(Path::new("/xdg")), None, Some(home)), Some("/xdg/gba-redux/config.toml".into()));
+    assert_eq!(default_path(Platform::Linux, None, None, Some(home)), Some("/home/someone/.config/gba-redux/config.toml".into()));
+    assert_eq!(default_path(Platform::Linux, None, None, None), None, "no base at all");
+
+    assert_eq!(default_path(Platform::Macos, None, None, Some(home)), Some("/home/someone/Library/Application Support/gba-redux/config.toml".into()));
+    assert_eq!(default_path(Platform::Macos, Some(Path::new("/xdg")), None, None), None, "macOS ignores XDG_CONFIG_HOME");
+
+    assert_eq!(default_path(Platform::Windows, None, Some(Path::new("/appdata")), Some(home)), Some("/appdata/gba-redux/config.toml".into()));
+    assert_eq!(default_path(Platform::Windows, None, None, Some(home)), None, "Windows ignores HOME");
 }
 
 /// Rebinding a button, through `Input`, which sees both buttons and hotkeys.

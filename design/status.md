@@ -57,7 +57,6 @@ mostly verification, deliberate stubs, and platform work. Each item names the do
 
 ## Configuration (`frontend.md` Open)
 
-- **macOS/Windows config locations** (only Linux's is implemented).
 - **A per-game override keyed by ROM hash**, for hacks and revisions sharing a game code.
 - **Physical gamepads (`gilrs`)**: not planned; `[input]` would gain a pad table beside
   `[input.buttons]`.
