@@ -255,6 +255,15 @@ impl Config {
         toml::to_string_pretty(self).expect("plain settings serialize")
     }
 
+    /// This configuration re-checked, for a change made at run time (the design's "edit the
+    /// table and check it again"): what `file` should write. `Err` is why it can't be.
+    pub fn checked(&self) -> Result<Config, String> {
+        match Value::try_from(self.clone()) {
+            Ok(Value::Table(table)) => Config::from_table(table),
+            other => Err(format!("the settings aren't a table: {other:?}")),
+        }
+    }
+
     /// The configuration a file's `text` gives: its tables merged onto the defaults, then
     /// checked. Syntax errors have their line; the rest name the key.
     pub fn parse(text: &str) -> Result<Config, String> {

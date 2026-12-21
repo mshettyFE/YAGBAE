@@ -197,6 +197,8 @@ fn run(rom_path: &Path, config: Option<PathBuf>) -> Result<(), String> {
         gba,
         audio,
         volume: config.audio.volume,
+        config: config.clone(),
+        config_path: config_path.clone(),
         bindings: config.input.buttons.bindings(),
         hotkeys: config.input.hotkeys.clone(),
         allow_opposite: config.input.allow_opposite_directions,

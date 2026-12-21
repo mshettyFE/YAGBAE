@@ -11,7 +11,7 @@ use gba_core::state::{Button, Keys};
 use gba_core::{Gba, SCREEN_HEIGHT, SCREEN_WIDTH};
 
 use crate::audio::Audio;
-use crate::config::Pacing;
+use crate::config::{Config, Pacing};
 use crate::keys::{Action, ActionKind, Hotkeys};
 use crate::rtc;
 use crate::session::{Recording, SaveTimer, frames_due, image, keys_held, png};
@@ -63,6 +63,9 @@ pub struct Emulator {
     pub audio: Option<Audio>,
     /// The output volume, 0-100 (%), while not muted (`config.audio.volume` at start).
     pub volume: u8,
+    /// The configuration, and where a setting changed at run time is written back.
+    pub config: Config,
+    pub config_path: PathBuf,
     pub save_timer: SaveTimer,
     /// Where a screenshot goes: `<rom name>.png`.
     pub screenshot_path: PathBuf,
@@ -92,6 +95,27 @@ impl Emulator {
     fn apply_volume(&self) {
         if let Some(audio) = &self.audio {
             audio.set_volume(if self.controls.muted { 0 } else { self.volume });
+        }
+    }
+
+    /// Set the output volume (0-100%), apply it, and keep it (`audio.volume`).
+    fn set_volume(&mut self, volume: u8) {
+        self.volume = volume;
+        self.config.audio.volume = volume;
+        self.apply_volume();
+        self.save_config();
+    }
+
+    /// Write the configuration back, so a setting changed at run time survives the session. The
+    /// whole file is re-checked first; errors are reported, not fatal, like the save.
+    fn save_config(&self) {
+        match self.config.checked() {
+            Ok(config) => {
+                if let Err(error) = self.store.save(&self.config_path, config.file().as_bytes()) {
+                    eprintln!("{error}");
+                }
+            }
+            Err(error) => eprintln!("config: {error}; not written"),
         }
     }
 
@@ -245,14 +269,10 @@ impl Emulator {
                     self.apply_volume();
                 }
                 Action::VolumeUp => {
-                    self.volume = (self.volume + VOLUME_STEP).min(100);
                     self.controls.muted = false;
-                    self.apply_volume();
+                    self.set_volume((self.volume + VOLUME_STEP).min(100));
                 }
-                Action::VolumeDown => {
-                    self.volume = self.volume.saturating_sub(VOLUME_STEP);
-                    self.apply_volume();
-                }
+                Action::VolumeDown => self.set_volume(self.volume.saturating_sub(VOLUME_STEP)),
                 Action::FastForward => {}
             }
         }
@@ -380,6 +400,8 @@ mod tests {
             store: Box::new(Files),
             audio: None,
             volume: 100,
+            config: Config::default(),
+            config_path: dir.join("config.toml"),
             save_timer: save_timer(1000),
             screenshot_path: dir.join("game.png"),
             controls: Controls::default(),
@@ -455,5 +477,17 @@ mod tests {
         emulator.controls.paused = false;
         let normally = emulator.frames_for(false, false);
         assert_eq!(emulator.frames_for(true, false), normally * 4, "fast-forward is a multiple");
+    }
+
+    /// A run-time setting change is written back to the configuration file.
+    #[test]
+    fn set_volume_writes_the_config() {
+        let dir = std::env::temp_dir().join(format!("gba-frontend-config-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let mut emulator = emulator(&dir);
+        emulator.set_volume(40);
+        let text = std::fs::read_to_string(&emulator.config_path).unwrap();
+        assert!(text.contains("volume = 40"), "{text}");
+        std::fs::remove_dir_all(&dir).ok();
     }
 }
