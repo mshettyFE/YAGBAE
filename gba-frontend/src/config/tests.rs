@@ -8,37 +8,15 @@ fn the_defaults_round_trip() {
     assert_eq!(Config::parse(&Config::default_file()), Ok(Config::default()));
 }
 
-/// The generated file has every setting with a value, and none that's `None` by default.
+/// The generated file is exactly the defaults: every setting at its default value, and none
+/// that's `None` by default (TOML has no null). Comparing tables, not a list of lines, so a new
+/// setting doesn't have to be added here too.
 #[test]
 fn the_default_file() {
-    let file = Config::default_file();
-    for line in [
-        "[system]",
-        "skip_boot = true",
-        "[audio]",
-        "volume = 100",
-        "[video]",
-        "scale = 0",
-        "fullscreen = false",
-        "pacing = \"timer\"",
-        "fast_forward = 4",
-        "[input]",
-        "allow_opposite_directions = false",
-        "[input.buttons]",
-        "a = \"X\"",
-        "up = \"ArrowUp\"",
-        "[input.hotkeys]",
-        "fast_forward = \"Tab\"",
-        "pause = \"P\"",
-        "[debug]",
-        "on = false",
-        "[debug.timeline]",
-        "events = 4096",
-        "write_after_ms = 1000",
-    ] {
-        assert!(file.contains(line), "{line:?} missing from:\n{file}");
-    }
-    assert!(!file.contains("bios") && !file.contains("directory"), "no null in TOML:\n{file}");
+    let text = Config::default_file();
+    let file: Table = text.parse().expect("the default file is valid TOML");
+    assert_eq!(file, Config::defaults(), "the file names every setting at its default:\n{text}");
+    assert!(!text.contains("bios") && !text.contains("directory"), "no null in TOML:\n{text}");
 }
 
 #[test]
@@ -65,7 +43,7 @@ fn a_zero_ring_is_refused() {
 #[test]
 fn a_file_overrides_only_what_it_names() {
     let config = Config::parse("[video]\nscale = 4\n\n[input.buttons]\na = \"K\"").unwrap();
-    assert_eq!(config.video, Video { scale: 4, fullscreen: false, pacing: Pacing::Timer, fast_forward: Video::default().fast_forward });
+    assert_eq!(config.video, Video { scale: 4, ..Video::default() }, "only scale changed");
     assert_eq!((config.input.buttons.a, config.input.buttons.b), (egui::Key::K, egui::Key::Z));
     assert_eq!(config.system, System::default());
 }
@@ -95,12 +73,12 @@ fn every_setting() {
         write_after_ms = 250
     "#;
     let config = Config::parse(text).unwrap();
-    assert_eq!(config.system, System { bios: Some("~/gba/bios.bin".into()), skip_boot: false });
-    assert_eq!(config.video, Video { scale: 4, fullscreen: false, pacing: Pacing::Vsync, fast_forward: Video::default().fast_forward });
-    assert_eq!(config.audio, Audio { volume: 50 });
+    assert_eq!(config.system, System { bios: Some("~/gba/bios.bin".into()), skip_boot: false, ..System::default() });
+    assert_eq!(config.video, Video { scale: 4, pacing: Pacing::Vsync, ..Video::default() });
+    assert_eq!(config.audio, Audio { volume: 50, ..Audio::default() });
     assert!(config.input.allow_opposite_directions);
     assert_eq!(config.input.buttons.start, egui::Key::Space);
-    assert_eq!(config.saves, Saves { directory: Some("/saves".into()), write_after_ms: 250 });
+    assert_eq!(config.saves, Saves { directory: Some("/saves".into()), write_after_ms: 250, ..Saves::default() });
 }
 
 /// At run time the table can be changed and checked again.
