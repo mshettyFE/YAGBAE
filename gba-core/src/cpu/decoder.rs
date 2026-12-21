@@ -13,7 +13,9 @@ use super::instruction::{
     ThumbAluOp, ThumbHiRegisterOp, ThumbImmediateOp, ThumbInstruction, ThumbSignedOp, TransferOffset, Undefined,
 };
 use super::registers::Reg;
-use crate::bits::{bits, sign_extend};
+#[cfg(test)]
+use crate::bits::bits;
+use crate::bits::sign_extend;
 use crate::field::Field;
 
 /// Whether the bits selected by `mask` equal `pattern`. 
@@ -26,12 +28,14 @@ pub const fn matches(op: u32, mask: u32, pattern: u32) -> bool {
 }
 
 /// A 4-bit register field whose lowest bit is `lo` (ARM: Rn at 16, Rd at 12, Rs at 8, Rm at 0).
+#[cfg(test)]
 #[inline]
 pub const fn reg(op: u32, lo: u32) -> Reg {
     Reg::from_index(bits(op, lo + 3, lo))
 }
 
 /// A 3-bit register field whose lowest bit is `lo` (THUMB "low" registers, R0–R7).
+#[cfg(test)]
 #[inline]
 pub const fn low_reg(op: u32, lo: u32) -> Reg {
     Reg::from_index(bits(op, lo + 2, lo))
@@ -183,6 +187,7 @@ fn get_low(field: Field, op: u32) -> Reg {
 }
 
 /// Put a register into a 3-bit field, checking it really is R0–R7.
+#[cfg(test)]
 fn put_low(field: Field, reg: Reg) -> u32 {
     let n = reg as u32;
     debug_assert!(n < 8, "{reg:?} does not fit a 3-bit THUMB register field");
@@ -294,6 +299,7 @@ pub fn decode_thumb(op: u16) -> ThumbInstruction {
 ///
 /// Values with no encoding (e.g. `MoveShifted` with `Ror`, a high register in a 3-bit field,
 /// an offset that isn't a multiple of its scale) are caught by `debug_assert!`s.
+#[cfg(test)]
 pub fn encode_thumb(instr: ThumbInstruction) -> u16 {
     use ThumbInstruction::*;
     let op = match instr {
@@ -369,12 +375,14 @@ pub fn encode_thumb(instr: ThumbInstruction) -> u16 {
 }
 
 /// An unsigned byte offset in units of `scale` bytes (the field's range is checked by `put`).
+#[cfg(test)]
 fn scaled(offset: u32, scale: u32) -> u32 {
     debug_assert!(offset % scale == 0, "offset {offset} is not a multiple of {scale}");
     offset / scale
 }
 
 /// Encode a signed byte offset as a `width`-bit two's-complement field of `scale`-byte units.
+#[cfg(test)]
 fn signed_scaled(offset: i32, scale: i32, width: u32) -> u32 {
     debug_assert!(offset % scale == 0, "offset {offset} is not a multiple of {scale}");
     let field = offset / scale;
@@ -396,6 +404,7 @@ fn signed_scaled(offset: i32, scale: i32, width: u32) -> u32 {
 /// and 7–4 only; the should-be-one bits 19–8 are ignored on decode.
 const A_FMT_BRANCH_EXCHANGE: Format = Format::new(0x0FF0_00F0, 0x0120_0010);
 /// BX's should-be-one bits 19–8, written by the encoder.
+#[cfg(test)]
 const A_BX_SBO: Field = Field::new(8, 12);
 /// MUL/MLA: 000000 A S Rd Rn Rs 1001 Rm
 const A_FMT_MULTIPLY: Format = Format::new(0x0FC0_00F0, 0x0000_0090);
@@ -455,7 +464,9 @@ const A_SH: Field = Field::new(5, 2);
 /// MSR field mask (f, s, x, c).
 const A_PSR_FIELDS: Field = Field::new(16, 4);
 /// Bits that should be one in MRS (19–16) and MSR (15–12); the encoder sets them.
+#[cfg(test)]
 const A_MRS_SBO: Field = Field::new(16, 4);
+#[cfg(test)]
 const A_MSR_SBO: Field = Field::new(12, 4);
 const A_REGISTER_LIST: Field = Field::new(0, 16);
 
@@ -486,6 +497,7 @@ fn get_reg(field: Field, op: u32) -> Reg {
     Reg::from_index(field.get(op))
 }
 
+#[cfg(test)]
 fn put_reg(field: Field, reg: Reg) -> u32 {
     field.put(reg as u32)
 }
@@ -498,6 +510,7 @@ fn rotated_immediate(op: u32) -> RotatedImmediate {
     RotatedImmediate { value: A_IMM8.get(op) as u8, rotate: A_ROTATE.get(op) as u8 }
 }
 
+#[cfg(test)]
 fn put_rotated_immediate(imm: RotatedImmediate) -> u32 {
     A_ROTATE.put(imm.rotate as u32) | A_IMM8.put(imm.value as u32)
 }
@@ -506,6 +519,7 @@ fn indexing(op: u32) -> Indexing {
     Indexing { pre_index: A_BIT_24.flag(op), up: A_BIT_23.flag(op), writeback: A_BIT_21.flag(op) }
 }
 
+#[cfg(test)]
 fn put_indexing(indexing: Indexing) -> u32 {
     A_BIT_24.put_flag(indexing.pre_index) | A_BIT_23.put_flag(indexing.up) | A_BIT_21.put_flag(indexing.writeback)
 }
@@ -619,6 +633,7 @@ pub fn decode_arm(op: u32) -> ArmInstruction {
 ///
 /// Values with no encoding (e.g. a compare without S, which would be MRS/MSR space) are caught
 /// by `debug_assert!`s.
+#[cfg(test)]
 pub fn encode_arm(instr: ArmInstruction) -> u32 {
     use ArmInstruction as A;
     let body = match instr {

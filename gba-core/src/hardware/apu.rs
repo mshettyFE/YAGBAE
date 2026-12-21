@@ -154,8 +154,8 @@ const FIFO_HALF: usize = 16;
 struct Register {
     /// The bits a write changes; the rest keep their old value.
     writable: u16,
-    /// The bits a read returns. Bits here that aren't `writable` read 0, for now (channel
-    /// status will come from the engine).
+    /// The bits a read returns from `stored`; the rest read 0. (`SOUNDCNT_X`'s channel status
+    /// bits are ORed in by `read` from the engine, not stored.)
     readable: u16,
 }
 
@@ -209,8 +209,9 @@ pub(super) fn readable(offset: u32) -> bool {
     }
 }
 
-/// One Direct Sound FIFO: bytes queued, oldest replayed first. A stub: nothing drains it yet,
-/// so it fills to `FIFO_BYTES` and then drops writes.
+/// One Direct Sound FIFO: a ring of queued bytes, oldest replayed first. A program pushes to
+/// it through `FIFO_A` / `FIFO_B`; a timer overflow pops one to the sound circuit and asks DMA
+/// for a refill when half-empty (`timer_overflow`).
 #[derive(serde::Serialize, serde::Deserialize, Clone, Debug, PartialEq, Eq)]
 struct Fifo {
     data: [u8; FIFO_BYTES],
@@ -227,7 +228,7 @@ impl Default for Fifo {
 }
 
 impl Fifo {
-    /// Queue `byte`; drop it when full (nothing drains the FIFO yet).
+    /// Queue `byte`; a full FIFO drops it.
     fn push(&mut self, byte: u8) {
         if self.len == FIFO_BYTES {
             return;
@@ -237,9 +238,8 @@ impl Fifo {
         self.len += 1;
     }
 
-    /// The oldest queued byte, or `None` when empty. For the sound engine, which will drain
-    /// the FIFO on timer overflows.
-    #[allow(dead_code)]
+    /// The oldest queued byte, or `None` when empty. A timer overflow drains one to the sound
+    /// circuit.
     fn pop(&mut self) -> Option<u8> {
         if self.len == 0 {
             return None;
@@ -545,8 +545,8 @@ impl Apu {
     }
 
     /// One DAC sample: advance each channel's clock by the cycles since the last sample, take
-    /// the level the channel now holds, and mix. FIFOs A/B are clocked by a timer, not here, so
-    /// Direct Sound stays silent for now.
+    /// the levels the channels hold, and mix. The FIFOs are clocked by a timer, not here, so
+    /// each mixes the sample `timer_overflow` last popped.
     fn sample_tick(&mut self, at: u64) {
         let elapsed = at.saturating_sub(self.sample_at);
         self.sample_at = at;
@@ -717,8 +717,8 @@ pub enum ApuEvent {
     /// The frame sequencer's 512 Hz tick (`frame_sequencer.rs`). First, so its unit clocks run
     /// before a sample at the same cycle.
     FrameSequencer,
-    /// The DAC's sampling cycle, paced by `SOUNDBIAS`. A stub: nothing advances the channel
-    /// clocks or mixes yet, so this only populates the scheduler.
+    /// The DAC's sampling cycle, paced by `SOUNDBIAS`: it advances the channel clocks and
+    /// mixes one output sample (`sample_tick`).
     Sample,
 }
 

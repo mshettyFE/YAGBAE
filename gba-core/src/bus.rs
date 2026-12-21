@@ -68,8 +68,10 @@ impl Width for u32 {
 }
 
 pub struct Timed<T> {
-      pub value: T,
-      pub cycles: u32,
+    pub value: T,
+    /// The access's cycle cost. Time is advanced inside the access itself; only tests read it back.
+    #[cfg(test)]
+    pub cycles: u32,
 }
 
 pub trait Bus{

@@ -1,9 +1,13 @@
 //! ARM7TDMI exception table: for each exception, the mode it enters, its vector address,
 //! the link register value it saves, and which interrupts it masks.
 //!
+//! The table is complete; the GBA takes only some of these — no MMU (so no aborts), FIQ
+//! hardwired off (`interrupts.md`), and Reset is `CPU::reset` — hence the `#[allow]`.
+//!
 
 use super::registers::Mode;
 
+#[allow(dead_code)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Exception {
     Reset,
@@ -17,6 +21,7 @@ pub enum Exception {
 
 impl Exception {
     /// Every exception, highest priority first (deals with ties).
+    #[allow(dead_code)]
     pub const BY_PRIORITY: [Exception; 7] = [
         Exception::Reset,
         Exception::DataAbort,
@@ -82,6 +87,7 @@ impl Exception {
     /// The instruction a handler conventionally returns with. Each one writes PC and copies
     /// SPSR into CPSR (the `S` bit with Rd = PC). Documentation only: the CPU recognizes
     /// these by their encoding, not through this function.
+    #[allow(dead_code)]
     pub const fn return_instruction(self) -> Option<&'static str> {
         match self {
             Exception::Reset => None,

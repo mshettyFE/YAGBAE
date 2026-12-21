@@ -780,7 +780,7 @@ impl Hardware {
     /// Advance time by an access's cost and hand it back with the value.
     fn charge<T>(&mut self, value: T, cycles: u32) -> Timed<T> {
         self.advance(cycles);
-        Timed { value, cycles }
+        Timed { value, #[cfg(test)] cycles }
     }
 }
 

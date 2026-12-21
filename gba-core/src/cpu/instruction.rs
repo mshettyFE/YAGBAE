@@ -154,11 +154,13 @@ impl Indexing {
     }
 
     /// `[rn, ±offset]!`: offset applied before the access, written back to Rn.
+    #[cfg(test)]
     pub const fn pre_indexed(up: bool) -> Indexing {
         Indexing { pre_index: true, up, writeback: true }
     }
 
     /// `[rn], ±offset`: access at Rn, then Rn ± offset written back.
+    #[cfg(test)]
     pub const fn post_indexed(up: bool) -> Indexing {
         Indexing { pre_index: false, up, writeback: false }
     }

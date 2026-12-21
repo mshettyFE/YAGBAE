@@ -117,7 +117,7 @@ macro_rules! typed_mask {
         }
     )*};
 }
-typed_mask!(u8, u16, u32);
+typed_mask!(u16, u32);
 
 #[cfg(test)]
 mod tests;

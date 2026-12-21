@@ -5,7 +5,7 @@
 use super::*;
 use crate::bus::{Access, Bus};
 use crate::hardware::Hardware;
-use crate::hardware::ppu::test_support::IO;
+use crate::hardware::ppu::test_support::{BG3Y, IO};
 
 fn read16(hw: &mut Hardware, offset: u32) -> u16 {
     hw.read16(IO + offset, Access::NonSeq).value
@@ -76,6 +76,20 @@ fn write_only_registers_dont_echo() {
     write16(&mut hw, 0x010, 0x0123); // BG0HOFS
     assert_eq!(read16(&mut hw, 0x010), 0);
     assert_eq!(hw.peek::<u16>(IO + 0x010), 0, "peek reads as the bus does");
+}
+
+/// A reference point is write-only: `BG3Y` keeps the write, but a read is open bus, not the
+/// value.
+#[test]
+fn reading_bg3y_is_write_only() {
+    let mut hw = Hardware::default();
+    hw.write32(BG3Y, 0x1234_5678, Access::NonSeq);
+    assert_eq!(
+        (hw.state.ppu.lcd.stored[0x03C / 2], hw.state.ppu.lcd.stored[0x03E / 2]),
+        (0x5678, 0x0234),
+        "the write landed (the high half keeps 12 bits)"
+    );
+    assert_eq!(hw.read32(BG3Y, Access::NonSeq).value, 0, "write-only: open bus, and the lines are zero");
 }
 
 /// A word write sets both halves of a reference point; the high half keeps 12 bits.

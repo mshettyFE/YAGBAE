@@ -144,6 +144,7 @@ impl Ppu {
         Ppu { rendering, ..Ppu::default() }
     }
 
+    #[cfg(test)]
     pub fn vcount(&self) -> u16 {
         self.vcount
     }
@@ -153,10 +154,12 @@ impl Ppu {
         self.frames
     }
 
+    #[cfg(test)]
     pub fn in_hblank(&self) -> bool {
         self.hblank
     }
 
+    #[cfg(test)]
     pub fn in_vblank(&self) -> bool {
         self.vblank
     }
