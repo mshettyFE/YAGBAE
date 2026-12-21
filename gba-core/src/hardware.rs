@@ -252,6 +252,12 @@ impl Hardware {
         self.state.clone()
     }
 
+    /// The mutable machine by reference, for `Gba::machine_bytes`: it serialises without the
+    /// clone `machine_state` makes.
+    pub(crate) fn state_ref(&self) -> &HardwareState {
+        &self.state
+    }
+
     /// The ROM image, for the save-state header.
     pub(crate) fn rom_bytes(&self) -> &[u8] {
         &self.rom

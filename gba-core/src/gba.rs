@@ -64,6 +64,33 @@ pub struct MachineState {
     hardware: HardwareState,
 }
 
+/// A borrowed view of `MachineState`, so `Gba::machine_bytes` serialises the live machine
+/// without the clone `Gba::machine` makes. The same fields in the same order, and so the same
+/// bytes as `MachineState::to_bytes` (`encode_machine` is their one definition).
+#[derive(serde::Serialize)]
+struct MachineRef<'a> {
+    cpu: &'a CPU,
+    hardware: &'a HardwareState,
+}
+
+/// The CBOR of a machine view, used by both `MachineState::to_bytes` and `Gba::machine_bytes`
+/// so the two can't drift.
+fn encode_machine(machine: &MachineRef) -> Vec<u8> {
+    let mut out = Vec::new();
+    ciborium::into_writer(machine, &mut out).expect("serialising a state into a Vec can't fail");
+    out
+}
+
+impl MachineState {
+    /// The machine alone, as bytes: the unit a rewind ring deltas. Unlike `Gba::save_state` it
+    /// carries no `StateFile` header, so no ROM CRC is paid per snapshot; the same fields in
+    /// declaration order, so one machine always gives the same bytes (`from_bytes`'s inverse),
+    /// which the ring's XOR relies on. See `Gba::machine_bytes` for the clone-free form.
+    pub fn to_bytes(&self) -> Vec<u8> {
+        encode_machine(&MachineRef { cpu: &self.cpu, hardware: &self.hardware })
+    }
+}
+
 impl Gba {
     /// A console with `cartridge` (or a ROM) inserted, started without a BIOS: as if the BIOS
     /// had just jumped to the cartridge. The BIOS area is zeros, so an `swi` runs nothing useful.
@@ -169,6 +196,13 @@ impl Gba {
     /// The mutable portions of GBA. This is the unit a save state is built from.
     pub fn machine(&self) -> MachineState {
         MachineState { cpu: self.cpu.clone(), hardware: self.hardware.machine_state() }
+    }
+
+    /// `machine` as bytes, serialised straight out of the live console: the same bytes as
+    /// `self.machine().to_bytes()` without the `MachineState` clone. What the rewind ring
+    /// snapshots.
+    pub fn machine_bytes(&self) -> Vec<u8> {
+        encode_machine(&MachineRef { cpu: &self.cpu, hardware: self.hardware.state_ref() })
     }
 
     /// Restore a machine captured by `machine`, keeping this console's ROM, BIOS and session

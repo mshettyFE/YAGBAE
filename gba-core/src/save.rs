@@ -215,6 +215,14 @@ mod tests {
         assert_eq!(observe(&loaded), observe(&gba));
     }
 
+    /// The clone-free `Gba::machine_bytes` is byte-identical to `MachineState::to_bytes`.
+    #[test]
+    fn machine_bytes_matches_the_cloned_machine() {
+        let mut gba = Gba::new(ROM.to_vec());
+        gba.run(50_000);
+        assert_eq!(gba.machine_bytes(), gba.machine().to_bytes(), "same fields, same order, same bytes");
+    }
+
     /// The ROM isn't machine state: a marker only it holds never reaches the bytes.
     #[test]
     fn the_state_carries_no_rom() {
