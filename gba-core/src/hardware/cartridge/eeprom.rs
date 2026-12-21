@@ -128,6 +128,11 @@ impl Eeprom {
         self.width.map(|width| &self.bytes[..width.size()])
     }
 
+    /// The address width, once a command (or the host) fixed it.
+    pub(super) fn width(&self) -> Option<AddressWidth> {
+        self.width
+    }
+
     /// What a read shows now. Pure (`peek` sees it too): a command waiting to run shows what
     /// running it would.
     pub fn data_bit(&self, now: u64) -> bool {

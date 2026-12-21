@@ -141,16 +141,29 @@ impl Save {
         self.backup.contents()
     }
 
-    /// Adopt `console`'s backup type over this (loaded) state's. The type is a property of the
-    /// ROM, or the host's override, not machine state: a state recorded before a detection fix,
-    /// or under another override, must not resurrect its old chip. When the types disagree, this
-    /// state's chip is left behind and a fresh one of the console's type takes its place, so the
-    /// chip's contents travel only when the type agrees. The GPIO/RTC is untouched.
+    /// Adopt `console`'s backup over this (loaded) state's. The type is the ROM's (or the
+    /// host's), not the state's: a state recorded before a detection fix, or under another
+    /// override, must not resurrect its old chip. A same-family size mismatch keeps the larger
+    /// chip (**overallocated**), seeded with the state's contents, so no save is truncated; a
+    /// different family, or a state with no chip, gives a fresh one of the console's type. The
+    /// clock's presence is the console's too; its time and control travel only when both have
+    /// one.
     pub(super) fn keep_console_backup(&mut self, console: &Save) {
-        if self.kind != console.kind {
-            self.kind = console.kind;
-            self.backup = Backup::new(console.kind, &[]);
-        }
+        let state = std::mem::replace(&mut self.backup, Backup::None);
+        self.backup = match (&console.backup, state) {
+            (Backup::Sram(_), Backup::Sram(sram)) => Backup::Sram(sram),
+            (Backup::Flash(console_flash), Backup::Flash(state_flash)) => reconcile_flash(console_flash, state_flash),
+            (Backup::Eeprom(console_eeprom), Backup::Eeprom(state_eeprom)) => reconcile_eeprom(console_eeprom, state_eeprom),
+            (_, _) => Backup::new(console.kind, &[]),
+        };
+        self.kind = backup_kind(&self.backup);
+
+        // The clock is the console's to have or not. A state's clock replaces it only when the
+        // console has one too; the console's own (from its `.clock`) is kept otherwise.
+        self.gpio = match &console.gpio {
+            None => None,
+            Some(_) => self.gpio.take().or_else(|| console.gpio.clone()),
+        };
     }
 
     /// What a game has set on the RTC, to keep for next time, or `None` without one.
@@ -272,6 +285,40 @@ impl Save {
             // EEPROM is in the ROM area, not here.
             Backup::None | Backup::Eeprom(_) => Some(BackupCommand::NoChip { offset, value }),
         }
+    }
+}
+
+/// A loaded Flash chip against the console's: keep the larger size, seeded with the state's
+/// bytes, so a 128 KB chip's upper bank is never cut. The same size keeps the chip's command
+/// state.
+fn reconcile_flash(console: &Flash, state: Flash) -> Backup {
+    let larger = FlashSize::K128;
+    let size = if console.size() == larger || state.size() == larger { larger } else { FlashSize::K64 };
+    Backup::Flash(if state.size() == size { state } else { Flash::new(size, state.contents()) })
+}
+
+/// A loaded EEPROM against the console's. The storage is always 8 KB, so the state's contents
+/// always travel whatever the width; the width is the console's when it named one, else the
+/// state's (or still unknown, to be inferred). The same width keeps the chip's queues.
+fn reconcile_eeprom(console: &Eeprom, state: Eeprom) -> Backup {
+    let width = console.width().or_else(|| state.width());
+    Backup::Eeprom(if state.width() == width { state } else { Eeprom::new(width, state.contents().unwrap_or(&[])) })
+}
+
+/// The backup type a chip's variant and size name (its size concrete).
+fn backup_kind(backup: &Backup) -> BackupType {
+    match backup {
+        Backup::None => BackupType::None,
+        Backup::Sram(_) => BackupType::Sram,
+        Backup::Flash(flash) => match flash.size() {
+            FlashSize::K64 => BackupType::Flash64K,
+            FlashSize::K128 => BackupType::Flash128K,
+        },
+        Backup::Eeprom(eeprom) => match eeprom.width() {
+            Some(AddressWidth::Six) => BackupType::Eeprom512,
+            Some(AddressWidth::Fourteen) => BackupType::Eeprom8K,
+            None => BackupType::Eeprom,
+        },
     }
 }
 

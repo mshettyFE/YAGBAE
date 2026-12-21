@@ -112,6 +112,11 @@ impl Flash {
         &self.bytes
     }
 
+    /// The chip's size.
+    pub(super) fn size(&self) -> FlashSize {
+        self.size
+    }
+
     /// The byte at `offset` in the 64 KB area. In ID mode, 0 and 1 show the ID (the rest the
     /// data, *verify*).
     pub fn read(&self, offset: u32) -> u8 {

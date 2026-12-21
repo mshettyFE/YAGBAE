@@ -278,4 +278,21 @@ mod tests {
         assert_eq!(console.backup_state().kind, BackupType::Sram, "the console keeps its detected chip");
         assert_eq!(console.save().map(<[u8]>::len), Some(32 * 1024), "and can still save");
     }
+
+    /// A loaded state's chip is overallocated to the console's larger size, not cut.
+    #[test]
+    fn a_state_chip_is_overallocated_to_the_console_size() {
+        let rom = vec![0u8; 0x200]; // no ID string: the host overrides the type
+        let mut marked = vec![0xFF; 64 * 1024];
+        marked[0] = 0x5A;
+        let small = Gba::new(Cartridge::new(rom.clone()).with_backup_type(BackupType::Flash64K).with_save(&marked)).save_state();
+        let mut console = Gba::new(Cartridge::new(rom).with_backup_type(BackupType::Flash128K));
+        assert_eq!(console.save().map(<[u8]>::len), Some(128 * 1024));
+
+        console.load_state(&small).expect("the same ROM");
+        assert_eq!(console.backup_state().kind, BackupType::Flash128K, "the larger chip is kept");
+        let save = console.save().unwrap();
+        assert_eq!(save.len(), 128 * 1024);
+        assert_eq!(save[0], 0x5A, "the contents travel");
+    }
 }

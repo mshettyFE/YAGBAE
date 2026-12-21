@@ -277,6 +277,79 @@ mod state {
         assert_eq!(loaded.kind, BackupType::None);
         assert_eq!(loaded.contents(), None);
     }
+
+    /// A same-family size mismatch keeps the larger chip, seeded with the state's bytes, so a
+    /// save is never truncated (the conservative overallocation).
+    #[test]
+    fn keep_console_backup_overallocates_the_chip() {
+        // A 128 KB state into a 64 KB console: the larger chip and both banks survive.
+        let mut marked = vec![0xFF; 128 * 1024];
+        marked[0] = 0x11;
+        marked[64 * 1024] = 0x22;
+        let console = Cartridge::default().with_backup_type(BackupType::Flash64K);
+        let mut state = Save::new(BackupType::Flash128K, &marked, None);
+        state.keep_console_backup(&console.save);
+        assert_eq!(state.kind, BackupType::Flash128K, "overallocated to the larger chip");
+        let contents = state.contents().unwrap();
+        assert_eq!(contents.len(), 128 * 1024);
+        assert_eq!((contents[0], contents[64 * 1024]), (0x11, 0x22), "both banks travel");
+
+        // A 64 KB state into a 128 KB console: the lower bank travels, the rest is erased.
+        let mut marked = vec![0xFF; 64 * 1024];
+        marked[0] = 0x33;
+        let console = Cartridge::default().with_backup_type(BackupType::Flash128K);
+        let mut state = Save::new(BackupType::Flash64K, &marked, None);
+        state.keep_console_backup(&console.save);
+        assert_eq!(state.kind, BackupType::Flash128K);
+        let contents = state.contents().unwrap();
+        assert_eq!(contents.len(), 128 * 1024);
+        assert_eq!(contents[0], 0x33, "the lower bank travels");
+    }
+
+    /// EEPROM: the 8 KB storage always travels; the width is the console's when it named one,
+    /// else the state's.
+    #[test]
+    fn keep_console_backup_reconciles_the_eeprom_width() {
+        // The console's explicit width wins; the 8 KB storage holds the state's bytes.
+        let console = Cartridge::default().with_backup_type(BackupType::Eeprom8K);
+        let mut state = Save::new(BackupType::Eeprom512, &[0xAB; 512], None);
+        state.keep_console_backup(&console.save);
+        assert_eq!(state.kind, BackupType::Eeprom8K);
+        assert_eq!(state.contents().unwrap().len(), 8 * 1024);
+        assert_eq!(state.contents().unwrap()[0], 0xAB);
+
+        // The console leaves the width to be inferred: the state's known width is kept.
+        let console = Cartridge::default().with_backup_type(BackupType::Eeprom);
+        let mut state = Save::new(BackupType::Eeprom8K, &[0xCD; 8 * 1024], None);
+        state.keep_console_backup(&console.save);
+        assert_eq!(state.kind, BackupType::Eeprom8K, "the known width is kept");
+        assert_eq!(state.contents().unwrap()[0], 0xCD);
+    }
+
+    /// The clock's presence is the console's; its time travels only when both have one.
+    #[test]
+    fn keep_console_backup_reconciles_the_clock() {
+        let start = DateTime { year: 2026, month: 1, day: 1, hour: 0, minute: 0, second: 0 };
+        let clock = || Some(Gpio::new(Rtc::new(start, RtcSettings::default())));
+
+        // A console without a clock drops the state's.
+        let console = sram();
+        let mut state = Save::new(BackupType::None, &[], clock());
+        state.keep_console_backup(&console.save);
+        assert!(state.gpio.is_none(), "the console has no clock");
+
+        // A console with a clock keeps the state's.
+        let mut console = sram();
+        console.save.gpio = clock();
+        let mut state = Save::new(BackupType::None, &[], clock());
+        state.keep_console_backup(&console.save);
+        assert!(state.gpio.is_some(), "the state's clock travels");
+
+        // A state with no clock keeps the console's.
+        let mut state = Save::default();
+        state.keep_console_backup(&console.save);
+        assert!(state.gpio.is_some(), "the console's clock stays");
+    }
 }
 
 /// The GPIO port at ROM `C4`–`C9`, with the RTC behind it, on carts the host says have one.

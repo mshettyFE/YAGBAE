@@ -30,7 +30,11 @@ Everything that affects what the machine does next:
   it's state like any other). The backup *type* is written too, but on load it is reconciled to
   the type the ROM — or the host's override — gives the console, not the state's: which chip a
   cart has is not something a state may change, and a state made when detection got the type
-  wrong must not put its (missing or wrong) chip back. Contents travel only when the two agree.
+  wrong must not put its (missing or wrong) chip back. A same-family size mismatch keeps the
+  larger chip (**overallocated**), seeded with the state's contents, so a save is never
+  truncated. The clock's *presence* is likewise the console's (the host decides it, via
+  `games.toml`/`with_rtc`): a state's clock replaces the console's only when the console has
+  one too.
 - **The configuration the machine runs under**: timing and rendering modes. Small, and saved
   so a state never runs under a different setup.
 
@@ -84,7 +88,7 @@ Left out, and where each lives:
 `MachineState` is the shared unit for both halves: `Gba::machine(&self) -> MachineState` clones
 the mutable half out (as of the last completed step — there is no time argument), and
 `Gba::restore(&mut self, MachineState)` writes it back, leaving the ROM, BIOS and session state
-alone, reconciling the backup type to the console's own (`Save::keep_console_backup`) and
+alone, reconciling the backup and clock to the console's own (`Save::keep_console_backup`) and
 clearing `save_changed`. `save_state` is then the header plus CBOR of
 `self.machine()`; `load_state` is verify, decode, `restore`. Because a `MachineState` excludes
 the ROM and BIOS, it — not a whole `Gba` clone — is the cheap unit for rewind and in-memory
