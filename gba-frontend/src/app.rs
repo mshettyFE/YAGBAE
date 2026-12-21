@@ -14,7 +14,7 @@ use crate::audio::{Audio, QUEUE};
 use crate::config::{Config, Pacing};
 use crate::keys::{Action, ActionKind, Chord, Hotkeys, TOGGLE_LAYERS};
 use crate::rtc;
-use crate::session::{Build, Paths, Recording, SaveTimer, frames_due, image, keys_held, png, state_slot_path};
+use crate::session::{Build, Paths, Recording, SaveTimer, frames_due, image, keys_held, png, scale_down, scale_up, state_slot_path};
 use crate::store::Store;
 
 /// The window's size when the config asks for "the largest that fits" (scale 0).
@@ -134,6 +134,9 @@ pub struct Emulator {
     pub controls: Controls,
     /// The fractional part of a slow-motion frame not yet run (see `frames_for`).
     pub speed_carry: u64,
+    /// The integer scale the picture last fit its window at (what `scale_up`/`down` step from
+    /// while `video.scale` is 0).
+    pub fit_scale: u32,
     /// The last action's confirmation, shown briefly (a "toast").
     pub notice: Option<Notice>,
     /// The key-remap window (Input ▸ Remap keys…).
@@ -192,6 +195,7 @@ impl Emulator {
             save_timer,
             controls: Controls::default(),
             speed_carry: 0,
+            fit_scale: DEFAULT_WINDOW_SCALE,
             notice: None,
             remap: Remap::default(),
             menu_actions: Vec::new(),
@@ -353,6 +357,22 @@ impl Emulator {
         self.recording = None;
     }
 
+    /// One integer scale up or down (`scale` action), kept in `video.scale` like the volume.
+    /// Steps from the window's own fit while `video.scale` is 0.
+    fn rescale(&mut self, up: bool) {
+        self.scale = if up { scale_up(self.scale, self.fit_scale) } else { scale_down(self.scale, self.fit_scale) };
+        self.config.video.scale = self.scale;
+        self.save_config();
+        let text = if self.scale == 0 { "Scale: fit".to_string() } else { format!("Scale {}x", self.scale) };
+        self.notify(text);
+    }
+
+    /// The integer scale the picture fits its window at, at least 1.
+    fn fit_px(&self, available: egui::Vec2, pixels_per_point: f32) -> u32 {
+        let fit = (available.x * pixels_per_point / SCREEN[0]).min(available.y * pixels_per_point / SCREEN[1]);
+        fit.floor().max(1.0) as u32
+    }
+
     /// The scale to draw at in physical pixels, for `available` points at `pixels_per_point`.
     /// Fullscreen always fits the screen at the largest integer scale, so a fixed `scale` chosen
     /// for the window doesn't leave the picture small on a monitor.
@@ -361,8 +381,7 @@ impl Emulator {
         if scale > 0 {
             return scale as f32;
         }
-        let fit = (available.x * pixels_per_point / SCREEN[0]).min(available.y * pixels_per_point / SCREEN[1]);
-        fit.floor().max(1.0)
+        self.fit_px(available, pixels_per_point) as f32
     }
 
     /// Turn fullscreen on or off (`eframe`'s viewport command), and keep the setting
@@ -529,6 +548,8 @@ impl Emulator {
                 self.controls.slow_motion = !self.controls.slow_motion;
                 self.notify(if self.controls.slow_motion { "Slow motion on" } else { "Slow motion off" });
             }
+            Action::ScaleUp => self.rescale(true),
+            Action::ScaleDown => self.rescale(false),
             Action::ToggleLayer(layer) => {
                 let hidden = self.gba.layer_hidden(layer);
                 self.gba.set_layer_hidden(layer, !hidden);
@@ -634,8 +655,10 @@ impl Emulator {
     /// on black, the health overlay when it's on, and the last action's notice.
     fn picture(&mut self, ui: &mut egui::Ui) {
         let area = ui.max_rect();
+        let pixels_per_point = ui.ctx().pixels_per_point();
+        // Remember the window's own fit, so `scale_up`/`down` can step from it while `scale` is 0.
+        self.fit_scale = self.fit_px(area.size(), pixels_per_point);
         if let Some(texture) = &self.texture {
-            let pixels_per_point = ui.ctx().pixels_per_point();
             let scale = self.scale_px(self.fullscreen, area.size(), pixels_per_point);
             let size = vec2(SCREEN[0], SCREEN[1]) * scale / pixels_per_point;
             let screen = Rect::from_center_size(area.center(), size);
@@ -905,6 +928,8 @@ fn menubar(ui: &mut egui::Ui, hotkeys: &Hotkeys, checked: &dyn Fn(Action) -> boo
                 item(ui, &mut clicked, Action::Reset, false, hotkeys);
                 item(ui, &mut clicked, Action::FastForwardToggle, checked(Action::FastForwardToggle), hotkeys);
                 item(ui, &mut clicked, Action::SlowMotion, checked(Action::SlowMotion), hotkeys);
+                item(ui, &mut clicked, Action::ScaleUp, false, hotkeys);
+                item(ui, &mut clicked, Action::ScaleDown, false, hotkeys);
                 item(ui, &mut clicked, Action::Fullscreen, checked(Action::Fullscreen), hotkeys);
             });
             ui.menu_button("Input", |ui| {

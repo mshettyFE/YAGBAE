@@ -193,6 +193,9 @@ pub enum Action {
     /// Run below the GBA's rate (`video.slow_motion`).
     SlowMotion,
     Fullscreen,
+    /// One integer scale up / down the picture (`video.scale`).
+    ScaleUp,
+    ScaleDown,
     Screenshot,
     ReplayRecord,
     TimelineToggle,
@@ -262,6 +265,8 @@ const FIXED: &[Fixed] = &[
     Fixed { action: Action::Reset, name: "reset", label: "Reset", kind: ActionKind::Press, default: Some(Chord::ctrl(egui::Key::R)) },
     Fixed { action: Action::SlowMotion, name: "slow_motion", label: "Slow motion", kind: ActionKind::Toggle, default: Some(Chord::shift(egui::Key::S)) },
     Fixed { action: Action::Fullscreen, name: "fullscreen", label: "Fullscreen", kind: ActionKind::Toggle, default: Some(Chord::key(egui::Key::F11)) },
+    Fixed { action: Action::ScaleUp, name: "scale_up", label: "Scale up", kind: ActionKind::Press, default: Some(Chord::ctrl(egui::Key::Equals)) },
+    Fixed { action: Action::ScaleDown, name: "scale_down", label: "Scale down", kind: ActionKind::Press, default: Some(Chord::ctrl(egui::Key::Minus)) },
     Fixed { action: Action::Screenshot, name: "screenshot", label: "Screenshot", kind: ActionKind::Press, default: Some(Chord::key(egui::Key::F12)) },
     Fixed { action: Action::ReplayRecord, name: "replay", label: "Replay", kind: ActionKind::Toggle, default: Some(Chord::shift(egui::Key::R)) },
     Fixed { action: Action::TimelineToggle, name: "timeline", label: "Timeline", kind: ActionKind::Toggle, default: Some(Chord::shift(egui::Key::T)) },

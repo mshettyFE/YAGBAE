@@ -160,6 +160,26 @@ fn slow_motion_toggles() {
     assert!(!emulator.controls.slow_motion);
 }
 
+/// Scale up/down step from the window's fit while `video.scale` is 0, and write the setting back
+/// like the volume.
+#[test]
+fn scaling_writes_the_config() {
+    let dir = std::env::temp_dir().join(format!("gba-frontend-rescale-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let mut emulator = emulator(&dir);
+    let ctx = egui::Context::default();
+    emulator.fit_scale = 3;
+    emulator.scale = 0;
+
+    emulator.apply(&ctx, Action::ScaleUp);
+    assert_eq!(emulator.scale, 4, "from fit, one above it");
+    emulator.apply(&ctx, Action::ScaleDown);
+    assert_eq!(emulator.scale, 3, "and back down");
+    let text = std::fs::read_to_string(&emulator.config_path).unwrap();
+    assert!(text.contains("scale = 3"), "{text}");
+    std::fs::remove_dir_all(&dir).ok();
+}
+
 /// Fullscreen fits the screen at the largest integer scale, whatever `video.scale` says;
 /// windowed keeps the fixed scale.
 #[test]

@@ -125,6 +125,18 @@ fn a_screenshot_is_a_png() {
     assert_eq!(&bytes[..8], b"\x89PNG\r\n\x1a\n", "a PNG signature");
 }
 
+/// Scaling steps from the window's fit while `video.scale` is 0, capped at `MAX_SCALE`.
+#[test]
+fn scaling_steps() {
+    assert_eq!(scale_up(0, 3), 4, "from fit, one above what the window fits");
+    assert_eq!(scale_up(4, 3), 5);
+    assert_eq!(scale_up(MAX_SCALE, 3), MAX_SCALE, "capped");
+    assert_eq!(scale_down(4, 3), 3);
+    assert_eq!(scale_down(1, 3), 0, "below 1 is fit again");
+    assert_eq!(scale_down(0, 3), 2, "from fit, one below what the window fits");
+    assert_eq!(scale_down(0, 1), 0, "a 1x fit has nowhere to go");
+}
+
 #[test]
 fn a_recording_captures_a_state_and_writes_a_pair() {
     let state = vec![1u8, 2, 3, 4];

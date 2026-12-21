@@ -8,6 +8,7 @@ use eframe::egui::{self, Color32, ColorImage};
 use gba_core::state::{Button, Keys};
 use gba_core::{BackupType, Cartridge, DateTime, Frame, Gba, Header, InputLog, Replay, RtcSettings, crc32, SCREEN_HEIGHT, SCREEN_WIDTH};
 
+use crate::config::MAX_SCALE;
 use crate::games::GAME_CODE_LENGTH;
 
 /// Cycles a frame (228 lines of 1232), at 2^24 cycles a second: 59.73 frames a second.
@@ -103,6 +104,22 @@ impl SaveTimer {
             _ => false,
         }
     }
+}
+
+/// The scale a picture is drawn at: `scale` as it is, or the window's fit when it's 0.
+fn effective_scale(scale: u32, fit: u32) -> u32 {
+    if scale == 0 { fit.max(1) } else { scale }
+}
+
+/// One integer step up from `scale` (0 = fit), where `fit` is the scale currently drawn: never
+/// above `MAX_SCALE`, and leaving fit mode for `fit + 1`.
+pub fn scale_up(scale: u32, fit: u32) -> u32 {
+    (effective_scale(scale, fit) + 1).min(MAX_SCALE)
+}
+
+/// One integer step down from `scale` (0 = fit): below 1 it goes back to fit (0).
+pub fn scale_down(scale: u32, fit: u32) -> u32 {
+    effective_scale(scale, fit).saturating_sub(1)
 }
 
 /// The game code in `rom`'s header (four letters and digits), if it has one.

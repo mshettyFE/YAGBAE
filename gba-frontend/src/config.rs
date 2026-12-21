@@ -15,7 +15,7 @@ use gba_core::trace::TimelineCapacity;
 use crate::keys::{Action, ButtonKeys, Chord, Hotkeys, KeyTaken, KeyUse};
 
 /// The largest integer scale accepted.
-const MAX_SCALE: u32 = 16;
+pub const MAX_SCALE: u32 = 16;
 
 #[derive(Clone, Debug, Default, Deserialize, Serialize, PartialEq)]
 #[serde(deny_unknown_fields)]
