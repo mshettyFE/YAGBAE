@@ -531,8 +531,8 @@ fn rewind_enables_on_first_use() {
     assert_eq!(emulator.notice.as_ref().unwrap().text, "Rewind on");
 }
 
-/// Opening another ROM rebuilds the session around it (its bytes, code, save paths, and a fresh
-/// picture); a refusal leaves the current game alone.
+/// Opening another ROM (from its bytes and a name) rebuilds the session around it: its code, save
+/// paths, bytes, and a fresh picture.
 #[test]
 fn opening_another_rom_switches_the_session() {
     let dir = std::env::temp_dir().join(format!("gba-frontend-open-{}", std::process::id()));
@@ -545,15 +545,22 @@ fn opening_another_rom_switches_the_session() {
     rom.resize(0xC0, 0);
     rom[0xAC..0xB0].copy_from_slice(b"BPEE");
     let other = dir.join("emerald.gba");
-    std::fs::write(&other, &rom).unwrap();
 
-    emulator.open_rom(&ctx, &other).unwrap();
+    emulator.open_rom(&ctx, &other, &rom).unwrap();
     assert_eq!(emulator.game_code.as_deref(), Some("BPEE"));
     assert_eq!(emulator.paths.save, dir.join("emerald.sav"));
     assert_eq!(emulator.build.rom, rom);
     assert!(emulator.texture.is_none(), "a new game gets a fresh picture");
-
-    assert!(emulator.open_rom(&ctx, &dir.join("missing.gba")).is_err(), "a missing ROM is refused");
-    assert_eq!(emulator.paths.save, dir.join("emerald.sav"), "the current game is untouched");
     std::fs::remove_dir_all(&dir).ok();
+}
+
+/// A dropped file's bytes (the web backend's form) become the ROM's bytes, with the file's name.
+#[test]
+fn a_dropped_rom_reads_its_bytes() {
+    let ctx = egui::Context::default();
+    let file = egui::DroppedFile { name: "emerald.gba".into(), bytes: Some(vec![1u8, 2, 3].into()), ..Default::default() };
+    let input = egui::RawInput { dropped_files: vec![file], ..Default::default() };
+    let mut got = None;
+    let _ = ctx.run_ui(input, |ui| got = dropped_rom(ui.ctx()));
+    assert_eq!(got, Some((PathBuf::from("emerald.gba"), vec![1u8, 2, 3])), "the name keys it and the bytes are the ROM");
 }

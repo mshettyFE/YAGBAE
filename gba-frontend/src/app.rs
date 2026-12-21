@@ -93,6 +93,21 @@ fn file_name(path: &Path) -> String {
     path.file_name().map_or_else(|| path.display().to_string(), |name| name.to_string_lossy().into_owned())
 }
 
+/// The ROM a drag n' dropped file carries, as (a name to key it by, its bytes).
+/// The web backend hands the bytes with the event; the native backend gives only a path, read here.
+fn dropped_rom(ctx: &egui::Context) -> Option<(PathBuf, Vec<u8>)> {
+    let file = ctx.input(|input| input.raw.dropped_files.first().cloned())?;
+    if let Some(bytes) = file.bytes {
+        return Some((PathBuf::from(file.name), bytes.to_vec()));
+    }
+    #[cfg(not(target_arch = "wasm32"))]
+    if let Some(path) = file.path {
+        let bytes = std::fs::read(&path).ok()?;
+        return Some((path, bytes));
+    }
+    None
+}
+
 /// What a caller supplies to start a session: the constructed console and sink, the settings and
 /// where they live, where the game's files go, and the ROM's identity. `Emulator::new` derives
 /// everything else, so a new derived field doesn't have to touch every caller.
@@ -415,21 +430,20 @@ impl Emulator {
         self.reset_pacing();
     }
 
-    /// Switch to another ROM at run time: read it, apply its per-game overrides, load its save
-    /// and clock, build a fresh console, and keep the session's settings (tracing, sound, the
-    /// configuration). `Err` is why it couldn't (a missing file, a bad BIOS path), the current
-    /// game untouched.
-    fn open_rom(&mut self, ctx: &egui::Context, path: &Path) -> Result<(), String> {
-        let rom = std::fs::read(path).map_err(|error| format!("couldn't read the ROM {}: {error}", path.display()))?;
-        let code = game_code(&rom);
-        let rom_crc32 = gba_core::crc32(&rom);
+    /// Switch to another ROM at run time, from its **bytes** and a **name** to key it by (a path
+    /// natively, the dropped/picked file's name on the web): apply its per-game overrides, load
+    /// its save and clock, build a fresh console, and keep the session's settings (tracing, sound,
+    /// the configuration). 
+    fn open_rom(&mut self, ctx: &egui::Context, name: &Path, rom: &[u8]) -> Result<(), String> {
+        let code = game_code(rom);
+        let rom_crc32 = gba_core::crc32(rom);
         let game = self.games.game(code.as_deref());
         let bios = match &self.config.system.bios {
             Some(bios_path) => std::fs::read(bios_path).map_err(|error| format!("couldn't read the BIOS {}: {error}", bios_path.display()))?,
             None => gba_core::BUILT_IN_BIOS.to_vec(),
         };
-        let build = Build { rom, bios, skip_boot: self.config.system.skip_boot, backup_type: game.backup_type, rtc: game.rtc == Some(true) };
-        let paths = Paths::new(path, self.config.saves.directory.as_deref(), build.rtc);
+        let build = Build { rom: rom.to_vec(), bios, skip_boot: self.config.system.skip_boot, backup_type: game.backup_type, rtc: game.rtc == Some(true) };
+        let paths = Paths::new(name, self.config.saves.directory.as_deref(), build.rtc);
         let save = self.store.load(&paths.save)?;
         let rtc = match &paths.rtc {
             Some(rtc_path) => Some(rtc::load(&*self.store, rtc_path)?.unwrap_or_default().parts()),
@@ -467,7 +481,7 @@ impl Emulator {
         self.texture = None;
         self.controls.paused = false;
         self.reset_pacing();
-        ctx.send_viewport_cmd(egui::ViewportCommand::Title(file_name(path)));
+        ctx.send_viewport_cmd(egui::ViewportCommand::Title(file_name(name)));
         Ok(())
     }
 
@@ -986,9 +1000,9 @@ impl eframe::App for Emulator {
 
         // A ROM dropped on the window opens it (native and web alike); this frame's keys still
         // apply to whatever console ends up live.
-        if let Some(path) = ctx.input(|input| input.raw.dropped_files.iter().find_map(|file| file.path.clone())) {
-            match self.open_rom(ctx, &path) {
-                Ok(()) => self.notify(format!("Opened {}", file_name(&path))),
+        if let Some((name, rom)) = dropped_rom(ctx) {
+            match self.open_rom(ctx, &name, &rom) {
+                Ok(()) => self.notify(format!("Opened {}", file_name(&name))),
                 Err(error) => self.notify_error(error),
             }
         }

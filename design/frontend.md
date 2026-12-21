@@ -144,8 +144,9 @@ absolute ones; no `~`), and there are no comments to keep.
   volume and timeline rings from the configuration, so a caller (or the tests) can't drift from
   it. `reset` rebuilds the console from `Build`, seeding the backup chip with its current
   contents and the clock with its current time, and re-attaching tracing and sound; `open_rom`
-  rebuilds the whole session (`Build`, `Paths`, save, clock) around another ROM, reached for now
-  from a file dropped on the window (a picker action waits on a dialog crate). The menu bar
+  rebuilds the whole session (`Build`, `Paths`, save, clock) around another ROM from its bytes and
+  a name, reached for now from a file dropped on the window (a picker waits on a dialog crate).
+  The menu bar
   is a free function (`menubar`) taking the emulator's `checked` query (one place that reads
   every toggle's state, wherever it lives), so a click is just an `Action`; the action handling
   (`apply`) is shared with the hotkeys, unit tested, and leaves a `Notice` (the transient
@@ -281,9 +282,10 @@ absolute ones; no `~`), and there are no comments to keep.
 
 ## Open
 
-- A **file picker** for Open ROM (`rfd`): crates.io wasn't reachable when this was written, so
-  only a dropped file opens a ROM for now. `open_rom` already does the work; the action just
-  needs a path from a dialog (and, on the web, a browser file input).
+- A **file picker** for Open ROM (`rfd` on native, a browser file input on the web): crates.io
+  wasn't reachable when this was written, so only a dropped file opens a ROM for now. `open_rom`
+  takes the ROM's bytes and a name, so a picker just supplies those; only the dialog itself is
+  platform-specific.
 - Whether `missing_hardware()` should be reported at exit, as a hint about what a game used
   that isn't emulated.
 - A per-game key by ROM hash, for hacks and revisions sharing a game code.
