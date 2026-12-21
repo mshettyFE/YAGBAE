@@ -20,6 +20,10 @@
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU32, AtomicUsize, Ordering};
 
+mod resampler;
+
+pub use resampler::Resampler;
+
 /// One mixed stereo sample: an unsigned 10-bit DAC code per side, `0..=0x3FF`, the bias at
 /// silence (`mixer::Control::mix`).
 #[derive(serde::Serialize, serde::Deserialize, Clone, Copy, Debug, Default, PartialEq, Eq)]
