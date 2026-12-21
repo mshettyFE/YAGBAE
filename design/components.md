@@ -90,7 +90,8 @@ First-pass inventory of the components that need to be built.
 - Audio output (`cpal`)
 - Input mapping
 - Save file persistence
-- *(Optional)* Debugger UI: memory viewer, disassembler, breakpoints
+- Debugging is the **headless runner** (`debugger.md`); the frontend has no console panel (it may
+  one day serve RSP for in-place debugging).
 
 ## Testing Infrastructure
 

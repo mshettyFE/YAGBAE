@@ -4,7 +4,8 @@ The whole machine, to bytes and back: for the frontend's state slots, for the he
 (`headless.md`: go back to a moment and look again), and later for bug reports that start
 mid-game and for rewind (`debugger.md`). Built: the in-memory `MachineState` (`Gba::machine` /
 `Gba::restore`) and the on-disk CBOR form (`Gba::save_state` / `load_state`). The frontend's
-slots and the headless runner's whole-state files come with those frontends.
+slots come with it, and so does the `<name>.state` it writes beside a replay (`debugger.md`),
+which the runner's `replay` loads (`headless.md`).
 
 Not a byte-level spec: nothing but this emulator reads these states (save states aren't passed
 between GBA emulators; `.sav` files are, and those stay the chip's raw contents,
@@ -19,8 +20,9 @@ Everything that affects what the machine does next:
 - **Memory**: EWRAM, IWRAM; palette RAM, VRAM, OAM (in the PPU).
 - **Every device's internal state**, not only what its registers show: interrupts, wait
   states, the PPU (its line position, sprite stage, the frame being drawn), DMA (channels,
-  latched counts and addresses), timers, system control (halt, stop), keypad (the buttons the
-  host last set), serial.
+  latched counts and addresses), timers, the APU (the registers, each channel's waveform,
+  envelope, length and sweep, the sample clocks, the Direct Sound FIFOs), system control (halt,
+  stop), keypad (the buttons the host last set), serial.
 - **The scheduler's pending events**, the bus latches (open bus, BIOS protection), and the
   DMA-used-the-bus flag.
 - **The cartridge's changing parts**: the backup type, the backup chip's command state (Flash
@@ -39,8 +41,9 @@ Everything that affects what the machine does next:
   trace keeps the run-up to the load and marks the break rather than losing it. (Only an
   explicit load marks the timeline; a capture through `machine()` is silent, or rewind's
   every-few-frames snapshots would fill it.)
-- **The host's side and transients**: the save file path, pacing, the frontend's settings,
-  `save_changed` and `took_interrupt`. A load clears `save_changed`, and resets
+- **The host's side and transients**: the save file path, pacing, the frontend's settings, the
+  host audio queue (`Hardware.audio`, the transport to cpal/`wav`), `save_changed` and
+  `took_interrupt`. A load clears `save_changed`, and resets
   `took_interrupt` — a minor tie-break, not load-bearing: it's a fact about the last *executed*
   step, which `step` recomputes before `run_until`'s `irq` condition ever reads it. Resetting
   only matters when no step follows a load (a restored Stopped machine, where `run_until`

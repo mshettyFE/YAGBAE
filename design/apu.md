@@ -80,8 +80,9 @@ Beyond storing, a write triggers:
 - **Frequency writes**: update the matching sample clock's reload (below).
 
 When the master enable is clear GBATEK also says writes to `0x060`–`0x080` are ignored and
-reads return 0. This layer stores the writes regardless; the gating is deferred to the engine
-(it's only visible while sound is off).
+reads return 0. That gating is in this layer: while bit 7 is clear a write is dropped (no store,
+no side effects) and a read returns 0. `SOUNDCNT_H`, `SOUNDCNT_X` and `SOUNDBIAS` are not gated,
+nor Wave RAM or the FIFOs.
 
 `SOUNDBIAS` resets to `0x0200` (GBATEK: the default). The BIOS leaves `SOUNDCNT_H = 0x880E`
 and `SOUNDBIAS = 0x0200` (`bios.md`, `BIOS_BOOT_IO`).
@@ -239,13 +240,17 @@ at the mix rate.
   right, 4–6 left), so `Control` is one `OutputMix` per output. `SOUNDCNT_H`'s FIFO enables are
   interleaved (A right=8, A left=9, B right=12, B left=13), so `apu.rs` gathers them into a bit
   per FIFO.
-- **Bias and clip.** Each enabled source is scaled (the global PSG gain on each PSG channel,
-  the ×4 share on each FIFO; `scale_level` wants a single channel's ±`FULL` level, so scaling
-  happens before summing), the sources are summed, the bias `0x200` lifts the signed mix into
-  the DAC's `0..=0x3FF`, and values outside clip (GBATEK: the six together can reach ±0x600).
+- **Bias, depth and clip.** Each enabled source is scaled (the global PSG gain on each PSG
+  channel, the ×4 share on each FIFO; `scale_level` wants a single channel's ±`FULL` level, so
+  scaling happens before summing), the sources are summed, `SOUNDBIAS`'s bias lifts the signed
+  mix into the DAC's `0..=0x3FF`, the result is quantized to `SOUNDBIAS`'s **depth** (the
+  amplitude resolution: 9/8/7/6 bits, the same field as the sampling cycle), and values outside
+  clip (GBATEK: the six together can reach ±0x600). Both the bias and the depth come from
+  `SOUNDBIAS`, so `Apu::mixer` puts them in `Control`; `mixer.rs` treats the output as a code on
+  a `2^depth` grid (keeping the top bits: a coarser grid over the same range, not a smaller one).
 
 The register bit positions stay in `apu.rs` (`Apu::mixer`), which builds a `mixer::Control`;
-`mixer.rs` knows only volumes, enables and shares.
+`mixer.rs` knows only volumes, enables, the bias, the depth and shares.
 
 *verify*: GBATEK gives the master volume's range (0–7) but not its ratio; `level.rs` reads
 0 = mute, 7 = full. It also reads `SOUNDCNT_H`'s PSG volume value 3 ("Prohibited") as 100%.
@@ -336,19 +341,51 @@ The trigger is a **direct call**, not `Signals`: the FIFOs live in `Apu`, which 
 dispatched as `Event::Apu`, so `Signals` can't also hold `&mut Apu`. `Hardware` is where the
 PPU→DMA triggers already live, so the timer→FIFO wiring joins it.
 
+## Host output
+
+The DAC's samples leave through `gba_core::audio`:
+
+- **`Queue`** (`audio.rs`): a bounded lock-free SPSC ring of `Sample` (two 10-bit codes). The
+  APU pushes `last_sample` after each sample event; the host drains it. Full drops the newest
+  (counted by `dropped`); empty reads short. A `Source` — `Psg(0..3)` or `Fifo(0..1)` — selects
+  one input for a *stem* (`Apu::set_solo`), a debug render of a single source.
+- **`Resampler`** (`audio/resampler.rs`): a band-limited interpolator (a Hann-windowed sinc, in
+  a table, linear-interpolated) from the DAC's rate to the device's. One kernel does up- and
+  downsampling: `rho = max(1, ratio)` stretches it and drops its cutoff to the device's Nyquist,
+  so the `SOUNDBIAS` resolution crossing 1 isn't a mode switch.
+- **`Output`** (`audio/output.rs`): the shared driver — the consumer plus a resampler, `fill`
+  into a `[Sample]` at the device rate, stopping (an underrun) when the queue runs dry. The
+  frontend's cpal callback and the headless `wav` both run it; only the sink differs.
+- **The sinks**: `gba-frontend/src/audio.rs` (cpal, f32 or i16, an output volume, the per-frame
+  `SOUNDBIAS` rate and bias), and `gba-headless`'s `wav` (stereo 16-bit PCM, with `solo`).
+
+`Sample` converts to the device formats with `to_i16`/`to_f32`, both taking the DAC's *current*
+`bias` (so a non-default `SOUNDBIAS` bias stays centred); a non-default bias clips at the far
+end rather than wrapping.
+
+The queue is **not** machine state: `Hardware.audio` sits beside `timeline`/`profile`, so a save
+state carries the APU (registers, `last_sample`, the Direct Sound FIFOs) but not the transport —
+`Gba::enable_audio` hands the host the consumer end.
+
 ## Debugging
 
-There is no `ApuState` snapshot or `device apu` command yet (the PPU/timers/DMA have them).
-The register layer already shows in the shared machinery: APU IO appears in the timeline, the
-profile, and — until `Owner::Apu` existed — the missing-hardware view, which is how the gating
-gaps were found.
+`ApuState` (`state.rs`) and `device apu` (`headless.md`) print the chip: the control registers,
+the master enable, the DAC's rate, bias and depth, each channel (registers, playing, volume,
+clock reload, length) and each FIFO (timer, volume, replay byte, queued). The register layer
+also shows in the shared machinery: APU IO appears in the timeline, the profile, and — until
+`Owner::Apu` existed — the missing-hardware view, which is how the gating gaps were found.
+
+For sound specifically: `gba-headless wav` dumps a bounded capture (`solo ch1..ch4|a|b` for one
+source), the frontend's `F10` overlay shows the transport's health (`underruns`, `dropped`), and
+a test runs a known tone through the whole path and checks its frequency (Goertzel).
 
 ## Not yet
 
-- **`SOUNDBIAS` / DAC.** The PWM carrier and depth (9-bit/32.768 kHz down to 6-bit/262.144 kHz).
-- **Gating.** While the master enable is clear, ignore writes to `0x060`–`0x080` and read 0.
-- **Host output.** A resampler from the mix rate to the device rate, and the frontend's `cpal`
-  stream (`frontend.md`, step 5).
+The chip's spec is in: the sampling cycle (rate), bias and depth (`SOUNDBIAS`), the gating, and
+the host output are all built. What's left is *verify* work (the list above) and *host*
+concerns that aren't the APU's: the frontend's pacing by the audio buffer (`frontend.md`, step
+5), and the DAC's resolution rounding (we truncate the low bits — a one-line change if hardware
+rounds).
 
 ## Tests
 
@@ -356,8 +393,9 @@ Each module tests its own contract; the pieces are pure and testable exactly bec
 decoupled.
 
 - **Registers** (`apu.rs`, `tests.rs`): store/read masks, byte writes, Wave RAM round-trip, the
-  FIFO byte order and resets, the `SOUNDCNT_X` clear, unused/IO-gap fallback, and that the sound
-  block stops being missing hardware.
+  FIFO byte order and resets, the `SOUNDCNT_X` clear and its gate (writes ignored, reads 0 while
+  off), the `SOUNDBIAS` bias and depth reaching the mixer, unused/IO-gap fallback, and that the
+  sound block stops being missing hardware.
 - **Square**: the duty fractions (1/2/4/6 of 8) and the 8-step period, the duty field wrapping,
   and `restart` returning to step 0.
 - **Wave RAM**: which bank the window reaches (and bank 1 while off), halfword/byte lanes, a
@@ -370,7 +408,8 @@ decoupled.
 - **Levels**: every channel at its full scale, the gains (mute/25/50/75/100%, 50/100%), the
   global master/PSG gains, and the gain/level distinction.
 - **Mixer**: silence at the bias, a PSG channel's quarter, the FIFO ×4 share, the enables per
-  side, the master/PSG volumes, and clipping at both ends of the DAC's range.
+  side, the master/PSG volumes, the DAC depth (the top bits, a 6-bit grid), a custom bias, and
+  clipping at both ends of the DAC's range.
 - **Frame sequencer**: each unit's rate and phase over a cycle, and that the cycle repeats.
 - **Length**: the complement load, the flag, expiry at zero, and reload-only-at-zero.
 - **Sweep**: the pacing, increase and decrease, and the overflow that stops a channel.
@@ -382,6 +421,15 @@ decoupled.
   the replay byte, the timer select gates it, a FIFO feeds the mix at its ×4 share, and a
   half-empty queue pulls a DMA refill (`dma.md`: four 32-bit units, fixed destination, count and
   type ignored, `Special` timing only).
+- **Audio queue** (`audio/tests.rs`): FIFO order across a wrap, the full/empty policy, the cursor
+  wrap, a differential trace against a `VecDeque`, and a cross-thread run.
+- **Resampler** (`audio/resampler/tests.rs`): identity at ratio 1, a constant at every ratio, a
+  reconstructed sine, the downsampling rejection, look-ahead, rate changes, the output count.
+- **Output driver** (`audio/output/tests.rs`): ratio 1, an underrun, a partial read, a constant at
+  every ratio, a rate change — the shared driver both sinks run.
+- **Host path** (`audio/tests.rs`): the `Sample` conversions take the DAC's bias, and a known tone
+  lands at its frequency through the queue and resampler (Goertzel). Plus a real ROM that turns
+  sound on and fills the queue.
 
 ## Order of work
 
@@ -403,4 +451,10 @@ decoupled.
     into `last_sample`. **Done.**
 11. **Direct Sound** — the timer-clocked FIFO pop into the mix, and the half-empty DMA refill
     (the `Special` 4-word burst). **Done.**
-12. `SOUNDBIAS`/DAC, then the host output.
+12. **`SOUNDBIAS`/DAC** — the sampling cycle as the rate, and the bias and depth in the mixer.
+    **Done.**
+13. **Host output** — the `Queue` (a lock-free SPSC ring), the windowed-sinc `Resampler`, the
+    shared `Output` driver, and the sinks: the frontend's `cpal` stream and the headless `wav`.
+    **Done.**
+14. **Debug taps** — `device apu`, the `wav` stems (`solo`), the transport-health overlay, and
+    the Goertzel tone test. **Done.**

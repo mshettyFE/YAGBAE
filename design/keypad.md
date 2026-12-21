@@ -82,10 +82,10 @@ impl Keypad {
 - `Gba::set_keys(keys: Keys)`: the keys held from now on. Called between `run`s (a frontend: once
   per frame, before `run_frame`). Takes effect at the current time, which is a sync point, so a
   resulting IRQ is seen by the next step. Deterministic: the same inputs at the same cycle counts
-  replay exactly (for movies / rewind later).
+  replay exactly (for input logs / rewind later).
 - `Keys` is public (in `state`, with `Button`), with `Keys::from_keys(&[Button])` or similar for
   building sets.
-- The frontend has no window yet; mapping host keys to `Button` comes with it.
+- The frontend maps host keys to `Button` (`frontend.md`).
 
 ## Stop, properly
 

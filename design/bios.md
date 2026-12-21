@@ -58,9 +58,13 @@ EWRAM, IWRAM, palette, VRAM, interrupts, timers, and the IO block apart from:
 | IO | Why it differs |
 |---|---|
 | `DISPSTAT`, `VCOUNT` | the line the boot ended on (time differs; `skip_bios` starts at line 0) |
-| `SOUND3CNT_L` (`0x070`) | this BIOS's `RegisterRamReset` writes `0x70`; not on its own list of the official values |
 | `JOYCNT` (`0x140`) | `RegisterRamReset` writes 7 to acknowledge its flags; the register isn't implemented, and plain storage keeps the 7 (hardware would read 0) |
 | `POSTFLG` (`0x300`) | this BIOS never sets it; Nintendo's sets it to 1 (GBATEK), which `skip_bios` follows |
+
+`SOUND3CNT_L` (`0x070`) used to be listed here: this BIOS's `RegisterRamReset` writes `0x70`,
+which plain storage kept. Now that the APU owns the sound registers, the BIOS's later
+`SOUNDCNT_X` disable (bit 7 clear) resets the PSG registers (`hardware/apu.rs`), so both boots
+read 0. (mGBA behaves the same way, so this BIOS's write was never observable.)
 
 And **OAM**, because of a bug in this BIOS: its `RegisterRamReset` never clears OAM, the
 highest of the flags it loops over. The loop is `lsrs r3, #1; beq return; bcc loop`: shifting

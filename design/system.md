@@ -167,7 +167,7 @@ Per piece, listed in the order of work below.
 
 ## Not yet
 
-- Halt (`HALTCNT`): done, see `halt.md`. Stop mode behaves like Halt until the keypad exists.
-- Timers, sound, keypad, serial: each should be "add an `Event` variant, a register
-  range in the dispatch table, and an `Irq` variant".
+- Halt (`HALTCNT`): done, see `halt.md`; Stop too, with the keypad (`keypad.md`).
+- Timers, sound, keypad: each is a producer with an `Event` variant, a register range in the
+  dispatch table, and an `Irq` variant. Serial is a stub (link cable is a non-goal).
 - BIOS: a real BIOS image loads (`Gba::with_bios`, `Gba::boot`; the open-source Cult-of-GBA BIOS for tests), and `skip_bios` is checked against its boot. See `bios.md`. HLE: not planned for now.

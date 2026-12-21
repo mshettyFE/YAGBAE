@@ -172,8 +172,8 @@ trigger), DMA's own priority decides which channel runs first, not the event ord
 
 ## Not yet
 
-- Sound FIFOs: timer 0/1 overflows feeding Direct Sound, and the DMA1/2 "special" start
-  timing they request. With sound.
+- Sound FIFOs: **done** — timer 0/1 overflows clock the Direct Sound FIFOs (`apu.md`), and the
+  half-empty request runs DMA1/2's `Special` burst.
 - Start delay and prescaler phase: once hardware timing tests settle them (above).
 
 ## Tests

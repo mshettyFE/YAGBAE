@@ -2,25 +2,34 @@
 
 The program a person plays with: `gba-frontend <rom> [--config <file>]`. A window showing the
 game, the keyboard as the pad, saves kept on disk. The core does no IO; everything here is the
-frontend's. The debugger (`debugger.md`) is separate, and meets the frontend later in a console
-panel.
+frontend's. The debugger (`debugger.md`) is separate, and its interface is the **headless
+runner**, not here: a console panel would duplicate that command set with less scriptability,
+so the frontend has none. (Debugging a *live* session, if ever wanted, is the frontend
+**serving RSP**, so GDB or the client attaches to the running game.)
 
 ## Decisions
 
-- **eframe (egui)**: one codebase for native and, later, the browser; egui gives the debugger's
-  panels when they come. Heavier than a bare window (pixels, softbuffer), accepted for that.
-- **Single-threaded**: the console runs in the UI's update. A release build runs about 7x full
+- **eframe (egui)**: one codebase for native and, later, the browser; egui gives the overlay
+  and any future panels. Heavier than a bare window (pixels, softbuffer), accepted for that.
+- **Single-threaded**: the emulator runs in the UI's update. A release build runs about 7x full
   speed (`thumb.gba`, 2026-12), so there's room; a separate thread only if that changes.
 - **Pacing by timer, by default**: the GBA's own rate, 280896 cycles a frame at 2^24 Hz
   (59.73 frames a second), by the clock, catching up at most 4 frames at once and giving up on
   time lost beyond that (a dragged window, a sleeping machine). `pacing = "vsync"` runs a
   frame per display refresh instead: smoother, 0.45% fast at 60 Hz, wrong on faster displays.
-  Later, with sound, the audio buffer should drive pacing.
+- **Sound**: the core queues DAC samples (`audio::Queue`); the frontend resamples them to the
+  device's rate and plays them through a cpal stream (`audio.rs`), with a volume/mute action and
+  the `F10` overlay. Pacing by the audio buffer is deferred (the ring absorbs drift; a
+  fill-trim is the smaller fix if it ever clicks).
 - **The BIOS**: `system.bios` (an official dump the user owns), else the built-in Cult-of-GBA
   BIOS (MIT: its licence must travel with the program, so `--licenses` prints it). Most games
   call the BIOS, so running without one isn't offered. Start-up says which BIOS is in use.
 - **The picture**: BGR555 widened to 8 bits a channel (`c << 3 | c >> 2`: 0 stays 0, 31 becomes
   255), integer scaling in physical pixels, nearest-neighbour, centred on black.
+- **Where the buttons come from**: each frame the held GBA buttons are the union of every
+  input source: the keyboard (the bindings), the touch controls on mobile (step 7), and a
+  browser gamepad if ever wanted. `keys_held` combines the sources; the opposite-directions
+  rule applies after combining.
 - **Keys**: egui's `Key` variant names (`"X"`, `"ArrowUp"`, `"Num0"`), exact and
   case-sensitive. Left+Right and Up+Down together count as neither, unless
   `allow_opposite_directions` (a real pad can't press both, and some games misbehave).
@@ -36,9 +45,11 @@ panel.
 ## The configuration file
 
 Every setting in one TOML file (`config.rs`), **owned by the application**: it reads the file
-at start and writes it whole (`Config::file`) when a setting changes (a rebind, say). It stays
-valid TOML a person can edit, but nothing is designed around hand-editing: paths are used as
-written (the application writes absolute ones; no `~`), and there are no comments to keep.
+at start and writes it whole (`Config::file`) when a setting changes — a rebind, or a setting an
+action changes at run time (`audio.volume`, and later `video.scale`), re-checked first
+(`Config::checked`) and written through the `Store`. It stays valid TOML a person can edit, but
+nothing is designed around hand-editing: paths are used as written (the application writes
+absolute ones; no `~`), and there are no comments to keep.
 
 - **The defaults are code**: `Config::default()`, nowhere else. Serialized (serde), they're
   the table a file is merged onto and the file `--write-config` writes. So the generated file
@@ -53,16 +64,18 @@ written (the application writes absolute ones; no `~`), and there are no comment
   looked. A file named with `--config` must exist.
 - **Settings only**: what the emulator produces (saves, later the RTC's settings and save
   states) lives beside the ROM, not in the configuration.
+- **Sound**, `[audio]`: `volume` (0–100%), the output level. Muting is a run-time action, not a
+  setting.
 - **Input**, `[input]`: `allow_opposite_directions`; `[input.buttons]`, the host key for each
-  GBA button (egui's `Key` variant names); `[input.hotkeys]`, the emulator's own keys
-  (fast-forward, pause, ...), empty until each hotkey's feature is built. The binding types are
-  in `keys.rs`, kept apart because they differ: button keys feed the console (the `Keys` sent
-  each frame), a fixed set of ten, all always bound, with the opposite-directions rule;
-  hotkeys drive the frontend and never reach the core, an open-ended set, each optional.
-  Rebinding is on `Input`, which sees both groups: `Input::rebind_button` refuses a key with
-  another use, a button's or a hotkey's (`Err(KeyTaken)`, naming it; nothing changed), and
-  `Input::check`, run on every load, rejects a file where a key is two buttons', or both a
-  button's and a hotkey's. `ButtonKeys::set` is the unchecked part underneath.
+  GBA button (egui's `Key` variant names); `[input.hotkeys]`, the emulator's own commands, one
+  **chord** (`"Ctrl+R"`, a `Chord`) per action, each optional. The binding types are in
+  `keys.rs`, kept apart because they differ: button keys feed the console (the `Keys` sent each
+  frame), a fixed set of ten, all always bound, with the opposite-directions rule; hotkeys
+  drive the frontend and never reach the core. Rebinding is on `Input`, which sees both groups:
+  `rebind_button` / `rebind_action` refuse a taken binding (`Err(KeyTaken)`, naming it; nothing
+  changed), and `Input::check`, run on every load, rejects a file where a key is two buttons',
+  two actions share a chord, or a bare chord uses a button's key. `ButtonKeys::set` and
+  `Hotkeys::set` are the unchecked parts underneath.
 - **Strict**: an unknown key, or a value that isn't one, is an error naming its key path
   (`in video.pacing`); a syntax error gives the line. Every key optional (the defaults fill
   in).
@@ -71,9 +84,10 @@ written (the application writes absolute ones; no `~`), and there are no comment
 - **Per game, in their own file**, `games.toml` beside `config.toml` (`games.rs`), as mGBA keeps
   its overrides apart from its settings: a table per game, keyed by the header's
   four-character game code (offset `0xAC`), which survives renaming and is shared by a hack and
-  its original: `[BPEE] backup_type = "flash128k"` so far (`backup_type`, not "save type": the
-  chip is the backup, `cartridge.md`). **Overrides only**, for what detection gets wrong:
-  detected values are never stored, so it grows only with games that need one. Missing: none.
+  its original: `[BPEE] backup_type = "flash128k"` and `rtc = true` so far (`backup_type`, not
+  "save type": the chip is the backup, `cartridge.md`). **Overrides only**, for what detection
+  gets wrong: detected values are never stored, so it grows only with games that need one.
+  Missing: none.
   Codes must be four letters or digits. Save files are keyed differently, by ROM file name, so
   a hack and its original never share a save.
 - **Not reloaded** while running.
@@ -98,18 +112,71 @@ written (the application writes absolute ones; no `~`), and there are no comment
 
 1. **Play** (done): window, scaling, keyboard, timer pacing, BIOS, saves, the configuration
    file.
-2. **The RTC**: `rtc = true` per game; the start time from the system clock (local time, a
-   time crate in the frontend); `RtcSettings` kept in `<rom name>.rtc` beside the save.
-3. **Hotkeys**: pause, frame advance, fast-forward, screenshot (PNG, shared with the debugger's
-   `dump screen`); an FPS display. With the first hotkey, **key conflicts across the two
-   groups**: a key must not be both a button's and a hotkey's (Tab fast-forwarding would also
-   press A). Loading already checks it (`Input::check`, through `Hotkeys::bindings`, which each
-   hotkey joins), and rebinding a button already refuses a hotkey's key (`Input::use_of`). To
-   add then: checking hotkeys against each other, and `Input::rebind_hotkey`, refusing a taken
-   key the same way.
+2. **The RTC**: `rtc = true` per game (`games.toml`); the frontend passes a start time and
+   `RtcSettings` to `Cartridge::with_rtc`, and keeps both in `<rom name>.clock` beside the save.
+   The start defaults to the system clock (local time, a time crate in the frontend), but the
+   user can set it to anything. **Frozen between sessions**: the clock advances in emulated
+   cycles only while playing, never re-synced to host time — the point of the emulator is more
+   control than the device, so jumping the date forward is a feature. The battery is **never
+   reported dead** (the control's power-lost bit stays clear), so games don't show the
+   dry-battery message (`cartridge.md`).
+3. **Actions and hotkeys.** The emulator's own commands are **actions** (an `Action` enum),
+   not keys: each can be triggered by a key or chord, an on-screen button, or a menu item, so
+   the same commands work on a phone with no keyboard (step 7). `[input.hotkeys]` holds the
+   chord per action; touch layouts and menus name the same actions. **Built so far**: the
+   `Action` enum, `Chord`, `[input.hotkeys]`, `Input::check` / `rebind_action`, and the first
+   actions — fast-forward (hold and toggle), pause, frame advance, screenshot, replay record.
+   The rest are the plan. The suggested defaults (letters preferred where the browser owns the
+   usual key):
+
+   | Action | Default key | Kind | Needs |
+   |---|---|---|---|
+   | Fast-forward | Tab | hold | a speed setting (a multiple, or as fast as possible) |
+   | Fast-forward toggle | Shift+Tab | press | its own speed (mGBA keeps two) |
+   | Pause / resume | P | press | stop running frames |
+   | Frame advance | N | press, repeats held | one frame while paused |
+   | Reset | Ctrl+R | press | rebuild the `Gba` from the same cartridge and save |
+   | Slow motion | Shift+S | toggle | a speed below 1x |
+   | Save state n / load state n | Shift+F1-F9 / F1-F9 | press | `Gba::machine` / `restore` in memory; on disk, `save_state` / `load_state` (`savestate.md`) |
+   | Rewind | ` | hold | a ring of `machine()` snapshots (ROM-free) every few frames, sized by a setting |
+   | Screenshot | F12 | press | a PNG encoder (shared with the debugger's `dump screen`) |
+   | Fullscreen | F11 | toggle | eframe's |
+   | Scale up / down | Ctrl+= / Ctrl+- | press | `video.scale`, written back |
+   | FPS / speed overlay | F10 | toggle | an egui overlay |
+   | Layer toggles (BG0-3, OBJ) | Ctrl+1-5 | toggle | a PPU debug switch to skip a layer |
+   | Open ROM | Ctrl+O | press | a file picker; switching ROMs at run time |
+   | Quit | Ctrl+Q | press | closing cleanly |
+   | Replay record on/off | F7 | toggle | capture the state + log; write `<rom>.replay` + `<rom>.state` (`debugger.md`) |
+   | Timeline toggle | Shift+T | toggle | tracing on/off (`debugger.md`) |
+   | Dump | Shift+D | press | write `<rom>.timeline` and, if recording, the replay pair |
+   | Mute / volume | M, Ctrl+Up/Down | press | sound (step 5) |
+
+   - **Chords**: a binding is a key plus modifiers (`"Ctrl+R"` in the file), a `Chord`, not a
+     bare `egui::Key`; conflicts compare whole chords, so Tab and Shift+Tab don't clash. Matching
+     is exact (`Modifiers::matches_exact`), unlike egui's `consume_shortcut`, which ignores an
+     extra Shift or Alt — so a plain `Tab` never fires on `Shift+Tab`.
+   - **Hold or press** per action; **optional**: an action may be unbound (unlike buttons), so
+     the defaults can be generous.
+   - **Conflicts with the buttons**: an action chord may use a button's key only with modifiers
+     (a bare one would shadow the button, and is refused by `Input::check` and `rebind_action`).
+     While such a chord is held, that button's input is suppressed, so `Shift+S` (slow motion)
+     doesn't also press the `S` button. No two actions share a chord. Rebinding refuses a taken
+     binding, naming it (`KeyTaken`).
+   - **Order**: **done**, fast-forward (both), pause, frame advance, screenshot, replay, the
+     timeline toggle and dump, the overlay, and mute/volume; next, reset, scale, fullscreen;
+     then save states in memory and rewind; then layer toggles; then open ROM with its bigger
+     feature.
 4. **LCD colour correction.**
-5. **Sound**, with the APU (`cpal`), and pacing by the audio buffer.
-6. **The debugger's console panel** (`debugger.md`).
+5. **Sound** — **done** except pacing: the core queues DAC samples (`audio::Queue`), the
+   frontend resamples and plays them (`cpal`, `gba-frontend/src/audio.rs`), with mute/volume
+   and the `F10` health overlay. **Pacing by the audio buffer** is deferred: the ring absorbs
+   drift, and a fill-trim (nudging the resampler ratio from the buffer level) is the smaller fix
+   if glitches show.
+6. **In-place debugging (optional).** The debugger's interface is the headless runner
+   (`debugger.md`), not a frontend panel: the same command set in a window is less scriptable
+   for no new reach. If debugging a live, pictured session is ever wanted, the frontend
+   **serves RSP** (the runner's stub) so GDB or `tools/gba_rsp.py` attaches to the running game;
+   input logs + save states already cover "reproduce it headlessly".
 7. **The browser** (WASM, `wasm32-unknown-unknown`, the same eframe `App` in a canvas).
    - **Unchanged**: the core (no IO; serde is fine); `config.rs`, `keys.rs` and `games.rs`,
      which only turn TOML text into types and back (`parse`, `file`): where the text is kept
@@ -125,12 +192,28 @@ written (the application writes absolute ones; no `~`), and there are no comment
    - **Time** (done): `std::time::Instant::now()` panics on `wasm32-unknown-unknown`, so
      `main.rs` and `app.rs` use `web-time`'s `Instant` (the same as `std`'s natively). The
      pacing maths is unchanged.
-   - **Keys the browser keeps**: Tab moves focus, and shortcuts like Ctrl+W can't be caught.
-     The button defaults are safe; hotkey defaults (Tab is the usual fast-forward) may need to
-     differ on the web.
-   - **Speed**: WebAssembly runs somewhat slower than native; with about 7x headroom natively,
-     measure once it runs.
-   - **Audio**: only after a user gesture (a click).
+   - **Keys the browser keeps**: Tab moves focus, and F5, F11 and Ctrl+W/T/N can't be caught.
+     The button defaults are safe; some action defaults (Tab, the F keys) need web defaults
+     of their own.
+   - **Speed**: WebAssembly runs somewhat slower than native, and a phone is slower than a
+     desktop; with about 7x headroom natively there's probably room, but measure on a mid-range
+     phone. If short: frame skipping (draw fewer frames, emulate all of them).
+   - **Audio**: only after a user gesture (a click or tap).
+   - **No debugger**: no RSP server, commands or scripting in the web build. The browser build is
+     for playing; debugging is done natively. Input is still recorded, so a bug seen on
+     the web replays natively (`debugger.md`).
+   - **Mobile** (playable on a phone, no keyboard):
+     - **Touch controls**: a D-pad, A, B, L, R, Start and Select drawn on screen, multi-touch
+       (right held while A is pressed), from egui's per-finger `Event::Touch`; and on-screen
+       buttons or a menu for the actions (step 3).
+     - **Layouts**: portrait (the screen above, controls below) and landscape (the screen in
+       the middle, controls at the sides or over it).
+     - **Scaling**: a "fill" option (non-integer, keeping 3:2) beside integer scaling, which
+       wastes much of a small screen.
+     - **Settings**: an in-app settings view, editing the run-time table and saving it (the
+       application owns the configuration anyway).
+     - **The page**: pause when it's hidden; optionally installable to the home screen (a web
+       app manifest) for fullscreen play.
    - **Prepared natively** (done): stored data goes through `store.rs`'s `Store` (load / save
      a key's bytes); the web needs a second implementation over browser storage, the same
      keys as names. Native-only parts (the command line, XDG paths, reading the ROM and BIOS

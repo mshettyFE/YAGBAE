@@ -1,132 +1,151 @@
 # Debugger
 
-The debugger a person (or a tool, or an AI agent) uses: commands in, text out. The core side,
-what the emulator exposes for it (snapshots, breakpoints, watchpoints, the timeline, the
-profile), is `debugging.md` and mostly done; this is the layer on top. Nothing here is built
-yet.
+How a person, a script or an AI agent debugs the emulator. The core side, what the emulator
+exposes (snapshots, breakpoints, watchpoints, the timeline, the profile), is `debugging.md`
+and mostly done, and save states are built (`savestate.md`); the layers on top — the headless
+runner, input logs — are built (below).
+
+## The pieces
+
+| Piece | What | Where |
+|---|---|---|
+| The core's Rust API | the operations: `run`, `peek`, `set_keys`, snapshots, the timeline, `machine` / `save_state` | `debugging.md`, `savestate.md`, done |
+| **The headless runner** | an RSP stub over stdin/stdout, with monitor commands for the rest; driven by a small Python client | `headless.md` |
+| **Input logs** | data: the buttons held each frame, from a known start | below |
+| **The timeline toggle** | tracing on and off in the frontend, and a dump | below |
+
+**No frontend console panel.** The runner is the debugger's interface: the same command set in
+a window would be less scriptable for no new reach. Debugging a *live*, pictured session, if
+ever wanted, is the frontend **serving RSP** (`frontend.md`, step 6), so GDB or the client
+attaches to the running game — not a second command set. Input logs + save states already cover
+"reproduce it headlessly".
+
+**No general-purpose language** (Lua, as TAS tools use, was considered): a Turing-complete
+interface is far more capability than debugging needs, and hard to bound once a tool like it
+is trusted. The runner is a fixed set of commands; loops and decisions belong to whatever
+drives it. The web build has none of it (`frontend.md`, step 7): it's for playing.
 
 ## Why text first
 
 - **Anyone can read it and drive it**: a person, a script, an agent. A transcript can be pasted,
   diffed and searched, where a screenshot of a GUI can't.
 - **Determinism makes diffs meaningful.** The same ROM, inputs and commands give the same
-  output, so a debugging session is a **reproducible bug report**, and can be a **test**: a
-  command script plus its expected transcript.
-- **Cheap, and runs everywhere**: a terminal, CI, a console panel in a GUI, the browser (WASM).
-- **The core already prints as text**: timeline entries (`Display`), the disassembler, the
-  profile. The debugger mostly wires commands to what exists.
+  output, so a debugging session is a **reproducible bug report**, and can be a **test**.
+- **The core already prints as text**: timeline entries (`Display`), the profile.
 
-Pictures only where text can't do the job (below, "Visual exceptions").
+Pictures only where text can't do the job, as files: the runner's `shot` writes a PNG.
 
 ## How it's used today, and what that shows
 
-Debugging this emulator has so far meant going through its Rust API **inside tests**:
-`Gba::boot`, breakpoints, `peek32`, `cpu_state()`, the timeline. It works (the BIOS boot
-equivalence check found two `skip_bios` gaps and a BIOS bug that way), but every question costs
-writing a test and compiling it. Interactive questions ("what's in IWRAM now? step once, what
-changed?") are what's missing.
+Debugging has so far meant the Rust API **inside tests**: `Gba::boot`, breakpoints, `peek32`,
+`cpu_state()`, the timeline. It works (the BIOS boot equivalence check found two `skip_bios`
+gaps and a BIOS bug that way), but every question costs writing a test and compiling it.
 
-For comparison, checking the BIOS's OAM bug in mGBA (`bios.md`) went through **mGBA's built-in
-GDB stub** (`-g`), driven by a small Python client speaking the GDB remote serial protocol
-directly (`?`, `m` reads in 64-byte chunks, a breakpoint at `0x0800_0000`, continue); not the
-`gdb` program itself. Two lessons:
+Running the mGBA suite went through a scratch runner (a script of `wait`, `press`, `shot`,
+`text`). What it showed:
 
-- **The protocol is easy to speak**: a short script drove a real emulator. A stub here would be
-  similarly small.
-- **It's an interface tools already speak**, so an agent or `gdb` can use it with no custom
-  client. But it only knows the CPU and memory: the timeline, device snapshots, DMA and timer
-  state and the profile, which are this project's strengths, aren't in GDB's vocabulary. So
-  GDB is a second way in, not the main one.
+- **Looking was the valuable part**: the background's tile map read as text turned dozens of
+  screenshots into one grep.
+- **Loops lived outside**: shell and Python generated the scripts.
+- **What it lacked was reacting**: a fixed script can't say "press Down until the cursor is
+  there", so every question booted from scratch. Hence a live protocol, and stop conditions
+  checked inside the runner.
 
-## One command engine, several ways in
+## Input logs
 
-A crate (`gba-debug`, say) that takes a command line and returns text, owning a `Gba` and doing
-no IO of its own: no terminal, no files except where a command names one. Then:
+The buttons held, and when — from a start state the player captures. A player turns recording on,
+plays until the bug, and sends two files — the log and the state it began from — so the developer
+loads the state and replays the actions, skipping the boot.
 
-1. **A terminal REPL**: line editing, history. The main way in.
-2. **Batch mode**: commands from a file (or stdin), output to stdout. For scripts, golden-
-   transcript tests, agents.
-3. **A console panel** in the GUI frontend, later: the same engine, native and in the browser.
-4. **A GDB remote stub**, maybe later: lets `gdb` (an ARM build of it) debug homebrew at source
-   level with its ELF's symbols. It maps nearly one to one onto the API: registers (`g`),
-   memory (`m` / `M`), breakpoints (`Z0`), continue (`c`), step (`s`).
+- **Cycle-stamped changes, not per-frame samples.** The log records the held GBA buttons at
+  each *change*, stamped with the emulated cycle it happened on (the core's `scheduler.now`).
+  The keypad is a live register, so a game can see a change mid-frame (a busy-loop poll, an
+  HBlank handler, the keypad IRQ), and the runner sets keys between steps; per-frame input is
+  just the case where changes happen to land on frame boundaries. A held set that lasts is one
+  long gap; dense TAS input is many short ones.
+- **Deltas, so size tracks changes, not frames.** Each stamp is the gap since the previous
+  change, not an absolute cycle, so a human run (a few presses a second) stays small and a
+  frame-perfect one is about a line a frame. Only changes are written; the held set persists
+  between them.
+- **Determinism.** The core has no host time (the RTC counts emulated cycles), so the same
+  start and inputs give the same run. A change lands on a step boundary, where `now` is defined,
+  so replay stops at the same one. The log is one continuous run from the paired state, and
+  can't contain a mid-log state load (that rolls `now` back).
+- **A paired start state.** Turning recording on captures the machine (`save_state`) and logs
+  from its cycle; the state travels beside the log as `<name>.state`. `save_state` already
+  embeds the ROM and BIOS identity and the whole machine (backup, RTC/GPIO included), and
+  `load_state` checks ROM and BIOS — so the state pins the start. The header needs only the
+  state's CRC-32 (that the pair matches) and the game code (for a human).
+- **No checkpoints.** A cyclic hash of the machine was considered as a regression tripwire and
+  left out: `save_state` includes internal state (the scheduler queue, bus latches, device
+  command state), so a behaviour-preserving refactor flips the hash — a brittle golden blob,
+  where the project's point is that text diffs are meaningful (`debugging.md`, "Why text
+  first") — and the hash says *that* a run changed, never why. A tripwire, if wanted, should
+  compare observable output (the timeline, the screen), which is robust and points at the cause.
+- **Plain text**, so a person or an agent can read, write and diff one: a header, then
+  `+<cycles> <held buttons>` per change (`-` for none).
 
-The engine keeps the debugger's own state (named save-state slots, the last snapshots for
-`diff`, aliases) next to the `Gba`.
+  ```
+  rom crc32=… code=BPEE
+  state crc32=…
+  end 90000000
+  ---
+  84268800 -              # the captured state's cycle
+  +280896  A
+  +16      A+B            # sub-frame: 16 cycles later
+  +561776  -
+  ```
 
-## Commands
+- **Recording, on request.** "Turn on replay" captures the state and starts the log in one
+  action (a separate "make a savestate" is one action too many); play on until the bug, then
+  the same action writes the pair. An input change is rare, so the log stays small. Written
+  through the frontend's `Store`, so the web build records too. Bound to the `replay` action
+  (`F7` by default in `[input.hotkeys]`), which captures in one press and writes in the next.
+  The log is the `Gba`'s (`Gba::start_recording` / `stop_recording`), appended by `set_keys`
+  from the same place the timeline's `input` ring is; the frontend's `Recording` keeps only the
+  start state and the header.
+- **Replay** in the runner: a `replay <name>` monitor command. It loads `<name>.state` (checked
+  against the header's `state crc32=`), attaches the log, and runs to the recording's `end` (or
+  the last change), applying each change as its cycle comes; breakpoints, watchpoints and `0x03`
+  still stop it, and it ends with a stop line.
 
-Each is a thin wrapper over something the core already has.
+## The timeline toggle
 
-| Command | What | Over |
-|---|---|---|
-| `run [n]`, `step [n]`, `frame`, `until <addr>` | run: n steps, a frame, to an address | `run`, `run_frame`, breakpoints |
-| `break <addr>`, `watch r\|w\|rw <addr> [len]`, `delete …` | stop points | breakpoints, `Watchpoint` |
-| `regs`, `cpu` | the registers; everything (banks, PSRs, pipeline) | `cpu_state` |
-| `ppu`, `irq`, `timers`, `dma`, `keypad`, `sched`, `waits` | one device's snapshot | the `*_state()` getters |
-| `diff` | what changed in the snapshots since the last stop | snapshots compare (`PartialEq`) |
-| `x/<n><b\|h\|w> <addr>`, `poke <addr> <value>` | memory | `peek`, `poke` |
-| `disasm <addr> [n]` | instructions | the disassembler |
-| `timeline [n] [kind…]` | recent history, filtered by kind | the timeline |
-| `profile`, `missing` | where time and accesses went; unimplemented hardware touched | the profile |
-| `keys A Start …` | the keys held from now on | `set_keys` |
-| `state save\|load <slot>` | snapshots of the whole machine | `Clone` on `Gba` |
-| `dump screen\|tiles\|bg\|oam\|palette <file.png>` | pictures (below) | video memory, the frame |
+The core records the timeline on request (`enable_timeline`, `disable_timeline`). The
+frontend (**done**):
 
-Addresses accept the register names as symbols (`DISPCNT`, `IE`, …), so `x/1h DISPCNT` reads
-the register by name.
-
-## Output
-
-- **One fact per line, stable formats**, so output diffs and greps. No colour codes unless the
-  output is a terminal.
-- **`diff` after a step** is the everyday view: only the registers and device fields that
-  changed, as `name: old -> new`.
-- **Machine-readable output** (`--json`) for tools and agents: the core depends on `serde`
-  (its one dependency), so its state types can derive `Serialize`; the debug crate picks the
-  format (JSON).
-- **Errors are text too**, on a line of their own, and batch mode exits non-zero on one, so a
-  script fails loudly.
-
-## Visual exceptions
-
-Some things only make sense as pictures: the screen, VRAM tiles, background maps, sprites,
-the palette, later audio waveforms. Text-first still: **render them to PNG files**
-(`dump screen out.png`, `dump tiles 0 out.png`, `dump oam out.png`). A file can be opened by
-anyone, handed to an agent, attached to a bug report, and needs no window. The GUI later shows
-the same pictures as live panels, from the same rendering code.
-
-The dumps double as the **PPU's first visual check**, before test ROMs: hand-built VRAM, a
-dump, a look (`ppu.md`, "Equivalence testing": the pixel maths needs its own tests).
-
-## The frontend, and the web
-
-The debugger is independent of the frontend, but they meet in the console panel. Notes from
-choosing a frontend, for when that happens:
-
-- The core hands over its frame as 240 × 160 BGR555 (the palette's own format); converting to
-  RGBA and any LCD colour correction are the frontend's.
-- Chosen: **eframe (egui)** (`frontend.md`), one codebase for native and the browser (WASM);
-  egui gives the console and the picture panels; cpal for audio, later (with a Web Audio
-  backend).
-- On the web: audio can't start without a user gesture; frame pacing (the GBA's ~59.73 frames a
-  second against a 60 Hz display) is best driven by the audio buffer; ROMs and saves come and go
-  as bytes (`Cartridge::with_save`, `Gba::save`, `cartridge.md`).
+- **A setting**, `[debug]` in `config.toml`: `on` (record from start-up) and `[debug.timeline]`
+  with each ring's size (the core's defaults unless overridden, each at least 1).
+- **The `timeline` action** (`Shift+T`): turn tracing on (with the configured rings) or off while
+  running.
+- **The `dump` action** (`Shift+D`): write `<name>.timeline` (`Gba::timeline_dump`, the merged
+  view with each ring's coverage) and, when a replay is being recorded, the
+  `<name>.replay`/`<name>.state` pair, for the runner to replay and for reading.
 
 ## Order of work
 
-1. **The command engine, the REPL and batch mode.** Small, and useful at once, even before the
-   PPU draws: the CPU, timers, DMA and keypad are all inspectable now. Golden-transcript tests
-   for the commands themselves.
-2. **The PNG dumps**, with the PPU, as its visual check.
-3. **The GDB stub**, if homebrew debugging with symbols becomes interesting.
-4. **The console panel**, with the GUI frontend.
+1. **The headless runner** — **done** (`headless.md`): the stub's packets, every monitor command,
+   and the small Python client (`tools/gba_rsp.py`), which is also the stub's integration test.
+2. **The mGBA suite as a regression baseline**: its current scores and failing entries checked
+   in, a test that runs it through the runner and compares.
+3. **The timeline toggle and dump** — **done**: `[debug]` (`on`, `[debug.timeline]`), and the
+   `timeline` and `dump` actions writing `<name>.timeline` (and a recording's pair).
+4. **Input logs** — **done** (`gba-core/src/input_log.rs`, `gba-core/src/replay.rs`,
+   `gba-frontend/src/session.rs`, `gba-headless/src/executor.rs`): `InputLog::record` and the
+   cycle-stamped text form, attached to a console with `Gba::attach_input` so the run loop
+   applies each change as it reaches the cycle — breakpoints and watchpoints still stop and
+   resume. `Gba::start_recording` seeds the log with the keys held and `set_keys` appends each
+   change once (the same change it records to the timeline's `input` ring); `stop_recording`
+   returns it. `Recording` keeps the start state and header; `file(&log)` and `state` are the
+   pair, written by the `replay` action (`F7` by default in `[input.hotkeys]`; `frontend.md`,
+   step 3). `replay` loads a pair and runs it to the recording's end.
+5. **Save states on disk** — **done** (`savestate.md`): `Gba::save_state` / `load_state`, and
+   the runner's `state save` / `state load` slots. A log's start state is the frontend's
+   `.state` file, seen through the same form.
 
 ## Open
 
-- The command syntax in detail (gdb-like, or simpler); how addresses, ranges and symbols are
-  written.
-- Where PNG encoding comes from: a small dependency in the debug crate (the core stays without),
-  or a hand-written minimal encoder (uncompressed PNG is simple).
-- Whether batch mode's transcripts become the main way of writing integration tests, alongside
-  the Rust tests.
+- Whether to translate to BizHawk's input log. Its GBA movies are per-frame; our cycle stamps
+  are finer, so exchange is a mapping (coarsen to whole frames) rather than a shared layout.
+- Running with the official BIOS (a dump from the user's console), to separate real failures
+  from Cult-of-GBA differences in the suites.

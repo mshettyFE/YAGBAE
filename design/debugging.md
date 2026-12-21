@@ -10,10 +10,10 @@ keeps internals from leaking out piecemeal.
 |---|---|---|
 | 1 | `run` returns why it stopped (`Stop`) | `FrameDone`, `Breakpoint(addr)`, `Watchpoint(hit)`, `StepLimit` |
 | 2 | Side-effect-free inspection (`peek` / `poke`, pure IO reads) | **done** |
-| 3 | Snapshots instead of leaked internals (`CpuState`, per-device views) | **done**: CPU, PPU, interrupts, wait states, scheduler, timers, keypad |
+| 3 | Snapshots instead of leaked internals (`CpuState`, per-device views) | **done**: CPU, PPU, interrupts, wait states, scheduler, timers, keypad, DMA |
 | 4 | Hot-path hooks that cost nothing when unused (watchpoints) | **done**: one check per access when none are set |
 | 5 | Tracing as a runtime feature (CPU steps, events, IO accesses, one merged timeline) | **done**; ROM harness dumps it on failure |
-| 6 | All state `Clone`, later serializable (save states, rewind) | **`Clone` done**, with a fork test; serialization later |
+| 6 | All state `Clone`, later serializable (save states, rewind) | **done**: `Clone` with a fork test, and `MachineState` serializable (`savestate.md`) |
 | 7 | Disassembler (checked by reassembling with `as`) | **done**: in every CPU step of the timeline |
 
 ## What to see
@@ -51,7 +51,8 @@ keeps internals from leaking out piecemeal.
 
 ## Comparison and replay
 
-- Save states and "rewind a few frames" (needs all state `Clone` / serializable).
+- Save states and "rewind a few frames" — **ready**: `Gba::machine` / `restore` (ROM-free) and
+  `save_state` / `load_state` (`savestate.md`).
 - Deterministic replay from an input log (maybe).
 - **Trace diffing** against a reference emulator (maybe)
 
@@ -70,8 +71,9 @@ keeps internals from leaking out piecemeal.
    in every memory access, so they need one "any watchpoints?" check, or a compile-time
    `debugger` feature; that decides how the access path is written.
 5. **Tracing is runtime-toggleable**, not only `cfg(test)`.
-6. **All state is `Clone`**, and later serializable: save states, rewind, "fork the machine
-   to try something". Mostly true already (plain data and boxed slices).
+6. **All state is `Clone`**, and the machine is serializable: save states, rewind, "fork the
+   machine to try something". `Clone` everywhere; `MachineState` (`savestate.md`) serialises the
+   machine to CBOR.
 7. **A disassembler**: `Display` for `ArmInstruction` / `ThumbInstruction`, validated against
    `objdump` the way the decoder was.
 
@@ -334,7 +336,9 @@ held from then on). Recorded by `Hardware::set_keys` **only when the keys change
 sets them every frame, and repeats would fill the ring and bury the presses. A few per second
 at most, so 1024 entries by default is minutes of play. They mark when each press arrived
 relative to the program's `KEYINPUT` reads and the keypad IRQ, which is what replay debugging
-needs. Text form: `          64  input held A+Start` (or `-`).
+needs. Text form: `          64  input held A+Start` (or `-`). The same change is what
+`Gba::set_keys` appends to the replay recording's `InputLog` (`start_recording`), from one
+place.
 
 ### Backup entries
 
@@ -363,7 +367,9 @@ stored 0x30 (not erased first)`.
 - **Bounded**: when a ring is full, its oldest entry goes.
 - **Reading copies**: `Gba::timeline()` returns the merged entries, oldest first, as a `Vec`,
   like a snapshot.
-- **Text dump**: `Display` for entries, one line each.
+- **Text dump**: `Gba::timeline_dump()` — the merged entries, oldest first, one `Display` line
+  each, under a header naming each ring's coverage (the cycle its oldest entry reaches back to).
+  `None` when tracing is off.
 - **Event entries** are stamped with the event's **due** time (it's handled at the next sync
   point, at or after it).
 - The timeline replaces the `cfg(test)` `event_log`: the scheduler equivalence test enables
@@ -378,7 +384,8 @@ stored 0x30 (not erased first)`.
   rather than with frames of zero-filled memory. A tiny synthetic failing ROM checks the dump.
   Each step line includes its disassembly (item 7).
 - Planned: device tests (DMA, timers) print the timeline on failure.
-- Not done: marking where each ring's coverage starts in a dump (the caveat above).
+- The dump marks each ring's coverage (done): `Gba::timeline_dump`'s header names where each
+  ring starts, since the rings cover different spans (the caveat above).
 
 ## 6. Clone
 
@@ -394,9 +401,10 @@ state (breakpoints, timeline). A clone is an independent copy of the whole machi
   purpose, which `strict` rejects.)
 - **Independence test**: poking, breakpointing and running the clone leaves the original
   exactly as it was.
-- **Not yet**: serialization (save states to disk). The core depends on `serde`, so it's
-  deriving `Serialize` / `Deserialize` across the machine plus a format choice; no user yet.
-  In-memory snapshots for rewind need only `Clone`.
+- **Done: serialization** (`savestate.md`). `MachineState` derives `Serialize` / `Deserialize`
+  and saves to CBOR; the ROM, BIOS and debugging state are deliberately outside it. For rewind
+  and state slots, prefer `Gba::machine` / `restore` — it excludes the ROM, where a whole `Gba`
+  clone copies it.
 
 ## 7. Disassembler
 

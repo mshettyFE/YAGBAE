@@ -19,8 +19,9 @@ The interface is a **fixed set of commands**: RSP's packets below, and the monit
 No variables, expressions, loops or callbacks; loops and decisions belong to whatever drives
 it, under that driver's own permissions.
 
-- **Reads** only the files named on its command line (the ROM, the BIOS, a save).
-- **Writes** only inside its output directory, under bare file names (no `/`, no `..`).
+- **Reads** the files named on its command line (the ROM, the BIOS, a save), and bare file
+  names (no `/`, no `..`) inside its directory.
+- **Writes** only inside its directory, under bare file names (no `/`, no `..`).
 - **No processes, no environment, no network.** RSP runs over stdin/stdout.
 
 New abilities arrive as new monitor commands.
@@ -29,7 +30,7 @@ New abilities arrive as new monitor commands.
 
 ```
 gba-headless <rom> [--bios <file> | --no-bios] [--boot] [--save <file>]
-                   [--rtc <YYYY-MM-DDTHH:MM:SS>] [--out <dir>]
+                   [--rtc <YYYY-MM-DDTHH:MM:SS>] [--dir <dir>]
 ```
 
 | Option | Meaning | Default |
@@ -39,7 +40,7 @@ gba-headless <rom> [--bios <file> | --no-bios] [--boot] [--save <file>]
 | `--boot` | start at power-on and let the BIOS boot (`Gba::boot`) | start as the BIOS leaves things (`Gba::with_bios`) |
 | `--save` | backup contents at power-on (`Cartridge::with_save`) | fresh |
 | `--rtc` | enable the RTC, starting at this time (emulated time from then on) | no RTC |
-| `--out` | where `shot` and `save` write; created if missing | `./headless-out` |
+| `--dir` | where the file commands find and write bare names (`shot`, `save`, `replay`); created on first use | `./headless-out` |
 
 Over stdin/stdout, the client starts it as a subprocess (the Python client does; in GDB,
 `target remote | gba-headless game.gba`). Stdout is then the protocol only; anything else goes
@@ -76,6 +77,11 @@ smallest set a debugger needs to attach, plus watchpoints:
 | `D`, `k` | detach / kill: ends the session | |
 | anything else | the empty reply: "not supported" | |
 
+**The size bound.** `qSupported` announces `PacketSize=0x1000` and it is enforced: an `m`/`M`
+longer than that is refused with `E01`, and a frame whose data runs past it — a client ignoring
+the announcement — is dropped with `E01` too, so a request can't make the stub allocate an
+unbounded reply.
+
 **Stop replies**: `T05` (SIGTRAP), with `swbreak:;` for a breakpoint, and `watch:<addr>;`,
 `rwatch:` or `awatch:` for a watchpoint, as GDB expects. `T02` (SIGINT) after an interrupt.
 
@@ -99,8 +105,9 @@ block), matching `org.gnu.gdb.arm.core` exactly.
 ## Monitor commands
 
 `qRcmd` packets: `monitor(…)` in the Python client, `monitor <command>` in GDB or LLDB. Each
-replies with text lines (`O` packets), then `OK`, or `E01` with a message line if the command
-was refused (state unchanged). Numbers are decimal or `0x` hex; addresses and values print as
+replies with text lines (`O` packets), then `OK`; a refusal is one of those lines (state
+unchanged), not an `E01`, because GDB's `rcmd` accepts only `OK` as the terminator and drops the
+connection on an `E`. Numbers are decimal or `0x` hex; addresses and values print as
 `0x` hex, and every address an argument takes is plain numeric — no register or IO-register
 aliases.
 
@@ -180,14 +187,24 @@ three (the settle margin) belongs in `help press`.
 |---|---|
 | `cpu` | everything RSP's ARM register layout leaves out: the banked registers, every mode's `spsr`, the pipeline |
 | `disasm <addr> [n] [arm\|thumb]` | `0x<addr>: <opcode> <text>`, from the core's disassembler; the CPU's current state if not given |
-| `device <name>` | the device's snapshot, one field per line as `path: value` (`timers[0].reload: 0xFFFF`). Names: `ppu irq timers dma keypad sched waits backup` |
+| `device <name>` | the device's snapshot, one field per line as `path: value` (`timers[0].reload: 0xFFFF`). Names: `ppu apu irq timers dma keypad sched waits backup` |
 | `text <bg> [offset <n>]` | a background drawn with an ASCII font, decoded to the visible 30×20 characters (`help text` has the rules) |
-| `shot <name>` | writes the frame as PNG to `<out>/<name>.png`; the line is the path |
+| `shot <name>` | writes the frame as PNG to `<dir>/<name>.png`; the line is the path |
+
+Each snapshot **prints itself**: `Display` for `CpuState`, `PpuState`, `InterruptState`,
+`TimerState`, `DmaState`, `KeypadState`, `SchedulerState`, `WaitState`, `BackupState`,
+`ApuState` in the core (`state.rs`), one field per line as `path: value` (`timers[0].reload:
+0xFFFF`), raw register values next to the decoded fields. `cpu` and `device` are that text —
+`device` names which snapshot (the four `timers` numbered, `TimerState` printing one timer);
+`disasm` is the core's `Gba::disasm`. So the runner adds only which snapshot a name means,
+and the same text is available to any other caller (a failure dump, and the frontend if it
+serves RSP).
 
 `text` exists to get the on-screen text cheaply, as text — no screenshot to post-process and no
 tile map to decode yourself. It is a font decoder, not a tile-map viewer: it assumes the ROM
-draws characters consecutively into a text-mode background, so `character = tile index + offset`
-(`offset` defaults to 32; `help text` has the exact rules). It follows `SCX`/`SCY`, so it
+draws characters consecutively into a text-mode background, so `character = 32 + tile index -
+offset`, where `offset` is the tile that shows ASCII space (`offset` defaults to 32; `help text`
+has the exact rules). It follows `SCX`/`SCY`, so it
 matches `shot`. A non-text-mode background is refused (`E01`); `shot` covers that.
 `disasm` is the same text the timeline prints; GDB users also have GDB's own (`x/i`).
 
@@ -203,11 +220,33 @@ matches `shot`. A non-text-mode background is refused (`E01`); `shot` covers tha
 
 | Command | Does |
 |---|---|
-| `state save <slot>` / `state load <slot>` | a snapshot of the whole machine, in memory (`Clone`); slots are names |
-| `save <name>` | writes the backup's contents to `<out>/<name>.sav` |
+| `state save <slot>` / `state load <slot>` | a snapshot of the whole machine, in memory (`Gba::machine` / `restore`, ROM-free); slots are names |
+| `save <name>` | writes the backup's contents to `<dir>/<name>.sav` |
 
-Full save states on disk wait for serialization (`debugger.md`); `state` covers working in
-memory meanwhile.
+`state` is in memory; whole-state files aren't a `state` subcommand, though the core writes
+them now (`savestate.md`). A `state load` appends a `state load` marker to the timeline rather
+than clearing it, and a refusal (wrong ROM or BIOS, a corrupt file) leaves the target as it was.
+
+### Sound
+
+| Command | Does |
+|---|---|
+| `wav <name> [frames] [solo <source>]` | enables sound, runs `frames` frames (60, at most 3600), and writes `<dir>/<name>.wav` as stereo 16-bit PCM at 48 kHz; `solo ch1..ch4` or `a`/`b` renders one source (a *stem*). Prints the path, then a health line (`<n> frames, <n> dropped`) |
+
+`wav` is the audio analogue of `shot`: a bounded, deterministic capture to inspect offline (a
+spectrum, a waveform, a diff against a reference). `solo` isolates a channel when the mix is
+wrong but the source isn't obvious; the `dropped` count is the transport's crackle canary (zero
+in a normal capture, which drains every frame). The `device apu` snapshot (`apu.md`) shows the
+registers and channels in text.
+
+### Replay
+
+| Command | Does |
+|---|---|
+| `replay <name>` | loads `<dir>/<name>.state`, checks it against the replay's `state crc32=`, and runs `<dir>/<name>.replay` (the input log) to the recording's `end`; a stop line says where it stopped |
+
+A replay is a pair the frontend writes (`debugger.md`): the input log and the start state it
+begins from. `replay` is a running command: breakpoints, watchpoints and `0x03` still stop it.
 
 ## The Python client
 
@@ -223,7 +262,7 @@ no-ack mode, and offers plain functions:
 | `read(addr, length)` | `m`, as bytes |
 | `break_at(addr)`, `watch_write(addr, len)`, `watch_read`, `watch_access` | `Z0`, `Z2`–`Z4` |
 | `cont()`, `step()` | `c`, `s`; the stop reply |
-| `monitor(command)` | `qRcmd`; the output as text; a refusal raises, with its message |
+| `monitor(command)` | `qRcmd`; the output as text (a refusal is text too) |
 | `close()` | `k` |
 
 Run as a program (`python3 -I tools/gba_rsp.py game.gba`), it's interactive: each line is a
@@ -276,8 +315,9 @@ New value = 0
 
 ## Relation to the rest
 
-- **Input movies** (`debugger.md`): a stream of `keys` and `frame` commands is a movie. A
-  `movie` command to replay a recorded file comes with the movie format.
+- **Input logs** (`debugger.md`): a stream of `keys` and `frame` commands is an input log, paired
+  with the state it was recorded from (`<name>.state`). A `replay` command that loads the state
+  and reads the log comes with the format.
 - **The core**: every packet and command wraps something `Gba` already has, except three:
   setting registers (`G`/`P`), the disassembler for `disasm` (`pub(crate)` now), and the
   condition hook for `until` (above).
@@ -287,5 +327,3 @@ New value = 0
 ## Open
 
 - Whether `until`'s default limit of 600 frames (10 seconds) is right.
-- How `device` output is produced: serde into flattened paths needs a small serializer, or
-  `Debug` formatting as a stopgap.

@@ -125,6 +125,12 @@ same"):
   12:00); in 12-hour mode 12 o'clock is `00h`.
 - **Interrupts**: through an inverter to the cartridge's IRQ pin ("wrong" edge). Not modelled.
 - **Detection**: none (game codes starting `U` are Boktai): the host opts in.
+- **In the emulator**: the control's **power-lost bit is never set**, so a game always sees a
+  healthy clock and never shows the "internal battery has run dry" message; the user sets the
+  time instead (`frontend.md`, step 2), and the clock is **frozen between sessions** — it advances
+  in emulated cycles only while playing, never re-synced to host time. That determinism is what
+  save states and input logs (`savestate.md`) rely on, and jumping the date forward is a feature, not
+  a bug: an emulator is meant to give more control than the device.
 
 ### Which chips have state
 
@@ -145,6 +151,14 @@ reads return latched values from the host), rumble (a pin the host reads).
 So **EEPROM is the only chip whose reads have side effects**, and **only EEPROM and the RTC need
 `now`**, both by comparing against it when accessed, never by events. That's what keeps the
 design below small.
+
+**Not machine state: the completed command.** Both Flash and EEPROM keep the last command they
+finished in a `command: Option<BackupCommand>` field — `Flash::write` sets it, `Eeprom::run` sets
+it — purely as a hand-off to the timeline recorder: `take_command` consumes it in the same bus
+access that produced it, so it is `None` between accesses and never reaches a save state
+(`#[serde(skip)]`; `savestate.md`). It is tracing output, not something the next access reads;
+restoring it would be wrong (a stale command would re-report an event the timeline already has),
+and it stays outside `MachineState` exactly as the timeline, profile and watchpoints do.
 
 ## The device: `Cartridge`
 
@@ -312,7 +326,7 @@ impl Gba {
   file IO.
 - **Determinism**: the RTC never reads the host's clock. The host gives the date and time at
   power-on, and the RTC counts emulated cycles from there. The same inputs replay to the same
-  times (movies, rewind, tests), and a frontend that wants wall-clock time passes "now".
+  times (input logs, rewind, tests), and a frontend that wants wall-clock time passes "now".
 
 ## What changes, and what doesn't
 
