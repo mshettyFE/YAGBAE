@@ -128,7 +128,10 @@ impl TextBackground {
     /// split into map block, tile and pixel in the tile.
     pub fn map_position(&self, x: usize, y: usize) -> MapPosition {
         let (width, height) = self.size();
-        let (bg_x, bg_y) = ((x + self.scroll.0) % width, (y + self.scroll.1) % height);
+        // A background is one or two 256-pixel blocks each way, so its size is always a power of
+        // two and wrapping is a mask rather than a division .
+        debug_assert!(width.is_power_of_two() && height.is_power_of_two());
+        let (bg_x, bg_y) = ((x + self.scroll.0) & (width - 1), (y + self.scroll.1) & (height - 1));
         let (tile_x, tile_y) = (bg_x / TILE_SIZE, bg_y / TILE_SIZE);
         // Blocks row by row: SC0 SC1 above SC2 SC3 (two down with one across is SC0 above SC1).
         let block = (tile_y / BLOCK_TILES) * self.blocks.0 + tile_x / BLOCK_TILES;
