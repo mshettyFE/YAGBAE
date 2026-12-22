@@ -129,9 +129,15 @@ impl TextBackground {
     pub fn map_position(&self, x: usize, y: usize) -> MapPosition {
         let (width, height) = self.size();
         // A background is one or two 256-pixel blocks each way, so its size is always a power of
-        // two and wrapping is a mask rather than a division .
+        // two and wrapping is a mask rather than a division.
         debug_assert!(width.is_power_of_two() && height.is_power_of_two());
         let (bg_x, bg_y) = ((x + self.scroll.0) & (width - 1), (y + self.scroll.1) & (height - 1));
+        self.map_position_at(bg_x, bg_y)
+    }
+
+    /// Assumes already-wrapped background coordinates `bg_x`, `bg_y` 
+    /// `map_position` wraps and calls this; the row cache (`fill_row`) has already wrapped.
+    fn map_position_at(&self, bg_x: usize, bg_y: usize) -> MapPosition {
         let (tile_x, tile_y) = (bg_x / TILE_SIZE, bg_y / TILE_SIZE);
         // Blocks row by row: SC0 SC1 above SC2 SC3 (two down with one across is SC0 above SC1).
         let block = (tile_y / BLOCK_TILES) * self.blocks.0 + tile_x / BLOCK_TILES;
@@ -222,6 +228,20 @@ impl MapEntry {
     }
 }
 
+/// A text tile row decoded: one map entry's tile, with its eight pixels as background palette
+/// colours in screen order (flips applied; `None` transparent), and the wrapped line and tile
+/// column it belongs to. 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(super) struct TextRow {
+    /// Whether `colors` holds a fetched row; a fresh cache isn't valid yet.
+    valid: bool,
+    /// The wrapped background line and tile column: a mismatch makes the cache stale.
+    bg_y: usize,
+    tile_x: usize,
+    /// The row's pixels, screen order: the palette colour shown, or `None` transparent.
+    colors: [Option<u16>; TILE_SIZE],
+}
+
 impl Ppu {
     /// Text background `bg`'s visible tiles: one per 8×8 screen cell, 30 across and 20 down,
     /// sampled at the cell's top-left pixel (so `SCX`/`SCY` place it). `None` when `bg` isn't a
@@ -244,16 +264,31 @@ impl Ppu {
         )
     }
 
-    /// Text background `background`'s pixel at screen `x`, `y`: its map entry, the tile pixel
-    /// that entry puts there (flipped), and that pixel's background palette colour, or `None`
-    /// where it's transparent (colour index 0).
-    pub(super) fn text_pixel(&self, background: &TextBackground, x: usize, y: usize) -> Option<u16> {
-        let position = background.map_position(x, y);
+    /// Text background `background`'s pixel at screen `x`, `y`: its tile row's cached colours
+    /// , or `None` where it's transparent (colour index 0).
+    pub(super) fn text_pixel(&self, background: &TextBackground, x: usize, y: usize, row: &mut TextRow) -> Option<u16> {
+        let (width, height) = background.size();
+        let (bg_x, bg_y) = ((x + background.scroll.0) & (width - 1), (y + background.scroll.1) & (height - 1));
+        let tile_x = bg_x / TILE_SIZE;
+        if !row.valid || row.bg_y != bg_y || row.tile_x != tile_x {
+            *row = self.fill_row(background, bg_x, bg_y);
+        }
+        row.colors[bg_x % TILE_SIZE]
+    }
+
+    /// Fetch the tile row `bg_x`, `bg_y` (already wrapped) falls in
+    fn fill_row(&self, background: &TextBackground, bg_x: usize, bg_y: usize) -> TextRow {
+        let position = background.map_position_at(bg_x, bg_y);
         let entry = MapEntry::new(self.video.read(Region::Vram, position.entry as u32));
-        let pixel = background.tile_pixel(entry.tile, entry.flipped(position.in_tile));
-        let byte: u8 = self.video.read(Region::Vram, pixel.byte as u32);
-        let palette_entry = entry.palette_entry(background.colors, pixel.index(byte))?;
-        Some(self.video.read(Region::Palette, palette_entry as u32 * size_of::<u16>() as u32))
+        let mut colors = [None; TILE_SIZE];
+        for px in 0..TILE_SIZE {
+            // Screen in-tile `px` reads the mirrored tile pixel (both flips applied).
+            let pixel = background.tile_pixel(entry.tile, entry.flipped((px, position.in_tile.1)));
+            let byte: u8 = self.video.read(Region::Vram, pixel.byte as u32);
+            colors[px] = entry.palette_entry(background.colors, pixel.index(byte))
+                .map(|palette_entry| self.video.read(Region::Palette, palette_entry as u32 * size_of::<u16>() as u32));
+        }
+        TextRow { valid: true, bg_y, tile_x: bg_x / TILE_SIZE, colors }
     }
 }
 

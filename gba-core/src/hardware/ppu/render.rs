@@ -7,7 +7,7 @@ use super::frame::COLOR_BITS;
 use super::mosaic::Mosaic;
 use super::registers::{AFFINE_BG2, AFFINE_BG3, BLDALPHA, BLDCNT, BLDY, DISPCNT, GREEN_SWAP, MOSAIC, WIN0H, WIN0V, WIN1H, WIN1V, WININ, WINOUT, bgcnt, hofs, vofs};
 use super::window::Windows;
-use super::text::TextBackground;
+use super::text::{TextBackground, TextRow};
 use super::{LINES_PER_FRAME, Ppu, Region, Rendering, VBLANK_START_LINE, bitmap};
 use crate::field::Field;
 
@@ -118,13 +118,19 @@ impl Ppu {
         let green_swap = SWAP_GREEN.flag(self.lcd.stored(GREEN_SWAP));
         let mut candidates = [no_sprite; BACKGROUND_COUNT];
         let candidates = &mut candidates[..order.as_slice().len()];
+        // A tile-row cache a text background (see `TextRow`). Stays valid for entire draw() call
+        let mut text_row = [TextRow::default(); BACKGROUND_COUNT];
         for x in from..to {
             // The pixel's window: a layer it hides is absent here, as if transparent. The OBJ
             // window needs OBJ shown too ("Both DISPCNT Bits 12 and 15 must be set").
             let sprite = self.sprite_line.0[x];
             let window = stretch.windows.at(x, y, obj_shown && sprite.window);
             for (candidate, &layer) in candidates.iter_mut().zip(order.as_slice()) {
-                let color = if window.layers.contains(layer) { self.background_pixel(&stretch, layer, x, y) } else { None };
+                let color = if window.layers.contains(layer) {
+                    self.background_pixel(&stretch, layer, x, y, &mut text_row)
+                } else {
+                    None
+                };
                 *candidate = Candidate { layer, priority: priorities[layer as usize], color };
             }
             let obj = match sprite.entry {
@@ -149,7 +155,7 @@ impl Ppu {
 
     /// Background `layer`'s pixel at screen pixel `x` of this line, `y`, or `None` where it's
     /// transparent. Only for the layers `drawn_backgrounds` lets through.
-    fn background_pixel(&self, stretch: &Stretch, layer: Layer, x: usize, y: usize) -> Option<u16> {
+    fn background_pixel(&self, stretch: &Stretch, layer: Layer, x: usize, y: usize, row: &mut [TextRow; BACKGROUND_COUNT]) -> Option<u16> {
         // With mosaic, the block's top-left pixel instead: for an affine line, its first
         // line's, sampled at the block's left column.
         let mosaic = stretch.bg_mosaic[layer as usize];
@@ -158,7 +164,7 @@ impl Ppu {
         let bitmap = |bitmap| self.bitmap_pixel(bitmap, stretch.second_frame, bg2, x);
         match (stretch.mode, layer) {
             (MODE_0, Layer::Bg0 | Layer::Bg1 | Layer::Bg2 | Layer::Bg3) | (MODE_1, Layer::Bg0 | Layer::Bg1) => {
-                self.text_pixel(&stretch.text[layer as usize], x, y)
+                self.text_pixel(&stretch.text[layer as usize], x, y, &mut row[layer as usize])
             }
             (MODE_1 | MODE_2, Layer::Bg2) => self.affine_tile_pixel(&stretch.affine[AFFINE_BG2], bg2, x),
             (MODE_2, Layer::Bg3) => self.affine_tile_pixel(&stretch.affine[AFFINE_BG3], bg3, x),
