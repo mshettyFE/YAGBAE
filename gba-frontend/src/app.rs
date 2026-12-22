@@ -205,6 +205,8 @@ pub struct Emulator {
     /// Emulated frames actually run since start, for the FPS overlay. Not `Gba::frames`, which a
     /// reset clears, and not `paced`, which counts real frames, not the fast-forward multiple.
     pub ran: u64,
+    /// Paced updates since start: `video.render_every` counts these to skip display frames.
+    pub updates: u64,
     pub texture: Option<TextureHandle>,
 }
 
@@ -257,6 +259,7 @@ impl Emulator {
             started: Instant::now(),
             paced: 0,
             ran: 0,
+            updates: 0,
             texture: None,
         }
     }
@@ -935,12 +938,26 @@ impl Emulator {
             (false, false) => None,
         };
         let run = self.frames_for(self.started.elapsed(), fast_forward, advance);
-        for _ in 0..run {
+        // Only the frame that's shown is drawn: the last of the update (earlier catch-up frames
+        // would be thrown away). Rewind draws every frame, since a snapshot records the picture.
+        let rewind_on = self.rewind.enabled();
+        let shown = run > 0 && (advance || self.show_this_update());
+        for frame in 0..run {
+            self.gba.set_render_enabled(rewind_on || (shown && frame + 1 == run));
             self.rewind.record(&self.gba);
             self.gba.run_frame();
         }
+        if run > 0 {
+            self.updates = self.updates.wrapping_add(1);
+        }
         self.ran += run;
         run
+    }
+
+    /// Whether this update draws (`video.render_every`); every update when it's 1.
+    fn show_this_update(&self) -> bool {
+        let every = self.config.video.render_every;
+        every <= 1 || self.updates % u64::from(every) == 0
     }
 
     /// After the frames ran: hand the audio callback the console's current `SOUNDBIAS` values (a
@@ -950,7 +967,8 @@ impl Emulator {
             audio.set_dac_rate(self.gba.audio_rate());
             audio.set_bias(self.gba.audio_bias());
         }
-        if ran > 0 {
+        // A skipped update keeps the old picture: only update the texture when the last frame drew.
+        if ran > 0 && self.gba.render_enabled() {
             let picture = image(self.gba.frame());
             self.set_texture(ctx, picture);
         }

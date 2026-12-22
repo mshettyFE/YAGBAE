@@ -477,6 +477,16 @@ impl Hardware {
         self.state.ppu.frame(self.state.scheduler.now)
     }
 
+    /// Whether the PPU draws pixels this frame (see `Ppu::set_render_enabled`).
+    pub fn render_enabled(&self) -> bool {
+        self.state.ppu.render_enabled()
+    }
+
+    /// Draw this frame's pixels, or (off) only run the timing. Set between frames.
+    pub fn set_render_enabled(&mut self, render: bool) {
+        self.state.ppu.set_render_enabled(render);
+    }
+
     pub fn interrupt_state(&self) -> InterruptState {
         self.state.interrupts.state()
     }

@@ -142,6 +142,7 @@ fn mistakes() {
         ("[video]\npacing = \"fast\"", "fast"),
         ("[video]\nscale = 17", "video.scale is 17"),
         ("[video]\nslow_motion = 0", "video.slow_motion"),
+        ("[video]\nrender_every = 0", "video.render_every"),
         ("[audio]\nvolume = 200", "audio.volume is 200"),
         ("[rewind]\ninterval = 0", "rewind.interval"),
         ("[rewind]\nsize = 0", "rewind.size"),

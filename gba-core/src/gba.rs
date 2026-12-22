@@ -492,6 +492,17 @@ impl Gba {
         self.hardware.frame()
     }
 
+    /// Draw this frame's pixels, or (off) only run the timing: the guest can't read the
+    /// framebuffer, so a frame the host won't show needn't be rendered. Set between frames.
+    pub fn set_render_enabled(&mut self, render: bool) {
+        self.hardware.set_render_enabled(render);
+    }
+
+    /// Whether the PPU draws pixels this frame.
+    pub fn render_enabled(&self) -> bool {
+        self.hardware.render_enabled()
+    }
+
     /// Whether the debug layer toggles hide `layer` (rendering only).
     pub fn layer_hidden(&self, layer: Layer) -> bool {
         self.hardware.layer_hidden(layer)

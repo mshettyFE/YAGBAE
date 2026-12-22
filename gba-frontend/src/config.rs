@@ -74,11 +74,14 @@ pub struct Video {
     pub fast_forward_toggle: u32,
     /// Run one frame every this many paced frames while slow motion is on (2 is half speed).
     pub slow_motion: u32,
+    /// Draw every this many displayed frames (1 = every frame); the others keep the previous
+    /// picture. Emulation is unaffected. Raise it on a slow host (phone, WebAssembly).
+    pub render_every: u32,
 }
 
 impl Default for Video {
     fn default() -> Video {
-        Video { scale: 0, fullscreen: false, pacing: Pacing::Timer, fast_forward: 4, fast_forward_toggle: 4, slow_motion: 2 }
+        Video { scale: 0, fullscreen: false, pacing: Pacing::Timer, fast_forward: 4, fast_forward_toggle: 4, slow_motion: 2, render_every: 1 }
     }
 }
 
@@ -311,6 +314,9 @@ impl Config {
         }
         if config.video.slow_motion == 0 {
             return Err("video.slow_motion must be at least 1 (2 is half speed)".to_string());
+        }
+        if config.video.render_every == 0 {
+            return Err("video.render_every must be at least 1 (1 draws every frame)".to_string());
         }
         if config.rewind.interval == 0 {
             return Err("rewind.interval must be at least 1".to_string());

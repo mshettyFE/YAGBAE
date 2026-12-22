@@ -48,7 +48,7 @@ impl Ppu {
     /// The per-pixel driver: the next pixel of the line has had its time, so draw it from the
     /// state as it is now (on a visible line), and move on.
     pub(super) fn draw_next_pixel(&mut self) {
-        if self.vcount < VBLANK_START_LINE {
+        if !self.render_off && self.vcount < VBLANK_START_LINE {
             self.draw(self.pixels_drawn, self.pixels_drawn + 1);
         }
         self.pixels_drawn += 1;
@@ -60,7 +60,7 @@ impl Ppu {
     /// `Pixel` events draw), or outside the visible lines.
     ///
     pub(super) fn catch_up(&mut self, now: u64) {
-        if self.rendering != Rendering::CatchUp || self.vcount >= VBLANK_START_LINE {
+        if self.render_off || self.rendering != Rendering::CatchUp || self.vcount >= VBLANK_START_LINE {
             return;
         }
         let due = ((now - self.line_start) / CYCLES_PER_PIXEL as u64).min(WIDTH as u64) as usize;

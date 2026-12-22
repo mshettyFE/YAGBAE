@@ -122,6 +122,10 @@ pub struct Ppu {
     /// Palette RAM, VRAM and OAM.
     video: VideoMemory,
     rendering: Rendering,
+    /// Skip drawing this frame. A host policy, not machine state (`#[serde(skip)]`): off, the
+    /// timing still runs but `draw` and `catch_up` do nothing.
+    #[serde(skip)]
+    render_off: bool,
     /// The renderer's progress: how many pixels of the current line have been drawn, 0 at the
     /// line's start, `WIDTH` from HBlank on. Counted on every line, in both timing modes, by
     /// the handlers. Per pixel it keeps pace with the beam; catch-up lets it lag, then draws
@@ -260,6 +264,16 @@ impl Ppu {
     /// Whether a frame has finished (VBlank started) since the last call.
     pub fn take_frame_done(&mut self) -> bool {
         std::mem::take(&mut self.frame_done)
+    }
+
+    /// Whether pixels are drawn this frame.
+    pub fn render_enabled(&self) -> bool {
+        !self.render_off
+    }
+
+    /// Draw pixels this frame, or only run the timing. Set between frames.
+    pub fn set_render_enabled(&mut self, render: bool) {
+        self.render_off = !render;
     }
 }
 
