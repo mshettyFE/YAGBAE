@@ -71,7 +71,10 @@ impl Mapping {
     /// The device offset `addr` reaches, with mirroring applied. `addr` must be in range.
     pub const fn offset(&self, addr: u32) -> u32 {
         debug_assert!(self.contains(addr));
-        (addr - self.start) % self.period
+        // Every period is a power of two (`entries_are_well_formed`), so mirroring is a mask
+        // rather than a division
+        debug_assert!(self.period.is_power_of_two());
+        (addr - self.start) & (self.period - 1)
     }
 
     /// How many bus accesses an access of `size` takes on this device's bus. A word access to
