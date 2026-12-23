@@ -1121,8 +1121,13 @@ impl eframe::App for Emulator {
         self.remap_window(ui.ctx());
     }
 
-    /// On shutdown: keep the clock's time, so the RTC resumes where it left off (the save is
-    /// deliberately not written on exit).
+    // Specify on_exit for both frontends b/c the call sig is different
+    #[cfg(target_arch = "wasm32")]
+    fn on_exit(&mut self, _gl: Option<&eframe::glow::Context>) {
+        self.write_rtc();
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
     fn on_exit(&mut self) {
         self.write_rtc();
     }

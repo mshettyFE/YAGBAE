@@ -1,7 +1,5 @@
 //! The browser entry: the same `Emulator` `App`, run in a canvas by `eframe`'s `WebRunner`.
-//! Native-only pieces (the command line, `std::fs`, `cpal`) are elsewhere; this supplies a
-//! browser `Store` and a session to start (a placeholder cartridge, opened for real from a
-//! dropped/picked file through `open_rom`).
+//! Gives a browser `Store` and a session to start 
 
 use std::cell::RefCell;
 use std::collections::HashMap;
@@ -16,8 +14,7 @@ use crate::games::Games;
 use crate::session::{Build, Paths, game_code};
 use crate::store::Store;
 
-/// The browser's store: in memory for now (the real one is browser storage, `store.rs`'s second
-/// implementation).
+/// The browser's store: in memory for now 
 #[derive(Default)]
 struct Memory(RefCell<HashMap<PathBuf, Vec<u8>>>);
 
@@ -50,7 +47,10 @@ impl WebHandle {
     /// Start the app on `canvas`. Call once, from JavaScript (after a user gesture, for audio).
     #[wasm_bindgen]
     pub async fn start(&self, canvas: HtmlCanvasElement) -> Result<(), JsValue> {
-        self.runner.start(canvas, eframe::WebOptions::default(), Box::new(|_cc| Ok(Box::new(emulator())))).await
+        // glow (plain WebGL), not wgpu's WebGL fallback: the latter hard-crashes Firefox on
+        // this build. Native keeps the wgpu default.
+        let options = eframe::WebOptions { renderer: eframe::Renderer::Glow, ..Default::default() };
+        self.runner.start(canvas, options, Box::new(|_cc| Ok(Box::new(emulator())))).await
     }
 
     /// Shut the app down and free the canvas.
@@ -63,7 +63,7 @@ impl WebHandle {
 /// browser store. The real ROM arrives as a dropped/picked file (`open_rom`).
 fn emulator() -> Emulator {
     let config = Config::default();
-    let rom = vec![0u8; 0xC0];
+    let rom = include_bytes!(concat!(env!("CARGO_MANIFEST_DIR"), "/../gba-core/tests/roms/ppu-hello.gba")).to_vec();
     let build = Build { rom: rom.clone(), bios: gba_core::BUILT_IN_BIOS.to_vec(), skip_boot: true, backup_type: None, rtc: false };
     Emulator::new(Setup {
         gba: build.console(None, None),

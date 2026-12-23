@@ -12,6 +12,13 @@ gba-core = { path = "gba-core" }
 [profile.release]
 lto = "thin"
 
+# The web build's shape: full LTO (not thin), one codegen unit. For the wasm benchmark:
+# `cargo build --profile wasm-release --target wasm32-unknown-unknown -p wasm-bench`.
+[profile.wasm-release]
+inherits = "release"
+lto = true
+codegen-units = 1
+
 # Test-only random number generation is slow unoptimized; optimize just these dependencies in
 # dev/test builds (our own code stays at opt-level 0 for debugging).
 [profile.dev.package.rand_chacha]
