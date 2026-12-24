@@ -198,6 +198,7 @@ absolute ones; no `~`), and there are no comments to keep.
    | Reset | Ctrl+R | press | **done**: `Build` holds the ROM and BIOS, and `reset` rebuilds the console with the chip's current save and the clock's current time |
    | Slow motion | Shift+S | toggle | **done**: `video.slow_motion` (a divisor below 1x), with the remainder carried between updates |
    | Save state n / load state n | Shift+F1-F9 / F1-F9 | press | **done**: `save_state` / `load_state` to `<rom>.ss<n>` via the `Store` (`savestate.md`) |
+   | Quick save / load (last-used slot) | Ctrl+S / Ctrl+L | press | **done**: `QuickSave`/`QuickLoad`, the most recently used slot; on the web Ctrl+L may be the browser's address bar |
    | Rewind | ` | hold | **done** (opt-in): a ring of `machine()` snapshots (ROM-free) every `rewind.interval` frames, `rewind.size` of them, once `rewind.enabled` or the first request |
    | Rewind on/off | Shift+W | toggle | **done**: flips `rewind.enabled` at run time, starting a fresh ring |
    | Screenshot | F12 | press | **done**: a PNG encoder (shared with the debugger's `dump screen`) |

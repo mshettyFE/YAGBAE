@@ -27,7 +27,7 @@ touch device. `frontend.md` step 7 is the plan this fills in.
 | Pause when hidden | **done** |
 | Default ROM + Open ROM picker | **done** |
 | Touch menu sheet (☰) | **done** (first cut) |
-| Save-state panel (9 slots + thumbnails; native and web) | **done** |
+| Save-state panel (9 slots, thumbnails, timestamps, quick save/load; native and web) | **done** |
 | Bug report capture (trailing window, `report.md`) | **done** (native; web submission pending) |
 | Browser storage (`WebStore`: config, saves, states) | **done** (IndexedDB) |
 | Audio (Web Audio via `cpal`, gesture unlock) | **done** (first cut) |

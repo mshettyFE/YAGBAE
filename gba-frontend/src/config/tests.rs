@@ -242,7 +242,7 @@ mod rebinding {
     #[test]
     fn a_modified_chord_on_a_button_key_is_fine() {
         let mut input = Input::default();
-        let modified = Chord { ctrl: true, shift: false, alt: false, key: egui::Key::S };
+        let modified = Chord { ctrl: true, shift: false, alt: false, key: egui::Key::X };
         assert_eq!(input.rebind_action(Action::Pause, Some(modified)), Ok(()));
         assert_eq!(input.rebind_action(Action::FastForward, None), Ok(()));
         assert_eq!((input.hotkeys.get(Action::Pause), input.hotkeys.get(Action::FastForward)), (Some(modified), None));

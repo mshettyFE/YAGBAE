@@ -817,6 +817,44 @@ fn a_bug_report_writes_the_pair_screenshot_and_manifest() {
     std::fs::remove_dir_all(&dir).ok();
 }
 
+/// Quick save / load target the most recently used slot.
+#[test]
+fn quick_save_and_load_use_the_last_slot() {
+    let dir = std::env::temp_dir().join(format!("gba-frontend-quick-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let mut emulator = emulator(&dir);
+    let ctx = egui::Context::default();
+
+    emulator.gba.run(1000);
+    let saved = emulator.gba.cycles();
+    emulator.last_slot = 3;
+    let _ = emulator.apply(&ctx, Action::QuickSave);
+    assert!(dir.join("game.ss3").exists(), "quick save wrote the last slot");
+
+    emulator.gba.run(1000);
+    assert_ne!(emulator.gba.cycles(), saved, "the machine moved on");
+    let _ = emulator.apply(&ctx, Action::QuickLoad);
+    assert_eq!(emulator.gba.cycles(), saved, "quick load restored the slot");
+    std::fs::remove_dir_all(&dir).ok();
+}
+
+/// Saving a slot records a timestamp beside it, which the panel reads back.
+#[test]
+fn a_saved_slot_records_its_time() {
+    let dir = std::env::temp_dir().join(format!("gba-frontend-time-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let mut emulator = emulator(&dir);
+    let ctx = egui::Context::default();
+
+    emulator.save_state(2).unwrap();
+    let time = std::fs::read_to_string(dir.join("game.ss2.time")).unwrap();
+    assert!(time.contains('-') && time.contains(':'), "a display timestamp: {time}");
+
+    emulator.refresh_slot(&ctx, 2);
+    assert_eq!(emulator.slot_times[1].as_deref(), Some(time.as_str()));
+    std::fs::remove_dir_all(&dir).ok();
+}
+
 /// The touch menu sheet leaves out the actions that do nothing in the browser.
 #[test]
 fn the_sheet_offers_only_valid_actions() {

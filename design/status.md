@@ -40,8 +40,9 @@ the doc that owns it.
   `wasm_mobile_build.md` for the per-piece status. What's left is listed there.
 - **Open ROM (web)** (`frontend.md` Open): the file picker works (a `<label>` opens the input),
   but the **menu's Open ROM** doesn't route to it yet (native uses `rfd`).
-- **Save states**: the slot panel is done (`savestate.md`, `wasm_mobile_build.md`); still open —
-  quick save/load, a per-slot timestamp, and an auto-"resume" state.
+- **Save states**: the slot panel is done, with **thumbnails**, **per-slot timestamps** and
+  **quick save/load** (`QuickSave`/`QuickLoad`, the most recently used slot; `savestate.md`,
+  `wasm_mobile_build.md`). Still open: an auto-"resume" state.
 
 ## Web / mobile (`wasm_mobile_build.md`)
 

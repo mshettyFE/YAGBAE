@@ -16,7 +16,7 @@ use crate::config::{Config, Pacing};
 use crate::games::Games;
 use crate::keys::{Action, ActionKind, Chord, Hotkeys, TOGGLE_LAYERS};
 use crate::rtc;
-use crate::session::{Anchors, Build, Device, Paths, Recording, Rewind, SaveTimer, TouchControls, color, controls, frames_due, game_code, image, keys_held, png, report_ring, scale_down, scale_up, state_slot_path, without_opposites};
+use crate::session::{Anchors, Build, Device, Paths, Recording, Rewind, SaveTimer, TouchControls, color, controls, frames_due, game_code, image, keys_held, png, report_ring, scale_down, scale_up, state_slot_path, state_slot_time_path, timestamp, without_opposites};
 use crate::store::Store;
 use crate::touch::{Fingers, Pad, Side, Touch};
 
@@ -240,6 +240,9 @@ pub struct Emulator {
     pub states_paused_before: Option<bool>,
     slot_present: [bool; 9],
     slot_textures: [Option<TextureHandle>; 9],
+    slot_times: [Option<String>; 9],
+    /// The most recently used save-state slot (1-9): what `QuickSave`/`QuickLoad` target.
+    pub last_slot: u8,
     /// Menu items clicked in `ui`, applied at the start of the next `logic` (so a frame advance
     /// still runs through the frame loop).
     pub menu_actions: Vec<Action>,
@@ -321,6 +324,8 @@ impl Emulator {
             states_paused_before: None,
             slot_present: [false; 9],
             slot_textures: std::array::from_fn(|_| None),
+            slot_times: std::array::from_fn(|_| None),
+            last_slot: 1,
             menu_actions: Vec::new(),
             recording: None,
             rom_crc32,
@@ -671,6 +676,8 @@ impl Emulator {
         let path = state_slot_path(&self.paths.save, slot);
         let bytes = self.gba.save_state();
         self.store.save(&path, &bytes).map_err(|error| error.to_string())?;
+        self.store.save(&state_slot_time_path(&self.paths.save, slot), timestamp().as_bytes()).map_err(|error| error.to_string())?;
+        self.last_slot = slot;
         Ok(format!("Saved state {slot}"))
     }
 
@@ -682,6 +689,7 @@ impl Emulator {
             Some(bytes) => {
                 self.gba.load_state(&bytes).map_err(|error| error.to_string())?;
                 self.anchors.clear();
+                self.last_slot = slot;
                 Ok(format!("Loaded state {slot}"))
             }
             None => Err(format!("No state in slot {slot}")),
@@ -974,6 +982,14 @@ impl Emulator {
                 let result = self.load_state(slot);
                 self.report(result);
             }
+            Action::QuickSave => {
+                let result = self.save_state(self.last_slot);
+                self.report(result);
+            }
+            Action::QuickLoad => {
+                let result = self.load_state(self.last_slot);
+                self.report(result);
+            }
             Action::OpenRom => match self.rom_dialog {
                 None => self.notify_error("No ROM picker; drop a file on the window"),
                 Some(dialog) => {
@@ -1248,6 +1264,11 @@ impl Emulator {
         let index = usize::from(slot) - 1;
         let bytes = self.store.load(&state_slot_path(&self.paths.save, slot)).ok().flatten();
         self.slot_present[index] = bytes.is_some();
+        self.slot_times[index] = if bytes.is_some() {
+            self.store.load(&state_slot_time_path(&self.paths.save, slot)).ok().flatten().and_then(|bytes| String::from_utf8(bytes).ok())
+        } else {
+            None
+        };
         let image = bytes.as_deref().and_then(Thumbnail::from_state).map(|thumbnail| {
             egui::ColorImage::new([thumbnail.width(), thumbnail.height()], thumbnail.pixels().map(color).collect())
         });
@@ -1279,6 +1300,9 @@ impl Emulator {
                             }
                         }
                         ui.strong(format!("Slot {slot}"));
+                        if let Some(time) = &self.slot_times[index] {
+                            ui.small(time);
+                        }
                         ui.horizontal(|ui| {
                             if ui.button("Save").clicked() {
                                 requested = Some(SlotRequest { slot, action: SlotAction::Save });
@@ -1641,7 +1665,7 @@ fn should_start_web_audio(web: bool, started: bool, interacted: bool) -> bool {
 /// The actions the touch menu sheet offers: the ones a phone without a keyboard can use. The
 /// actions that do nothing in the browser (`web_unavailable`) are left out.
 fn sheet_actions(web: bool) -> Vec<Action> {
-    [Action::Reset, Action::Report, Action::FastForwardToggle, Action::SlowMotion, Action::RewindToggle, Action::Mute, Action::VolumeUp, Action::VolumeDown]
+    [Action::Reset, Action::Report, Action::QuickSave, Action::QuickLoad, Action::FastForwardToggle, Action::SlowMotion, Action::RewindToggle, Action::Mute, Action::VolumeUp, Action::VolumeDown]
         .into_iter()
         .filter(|action| !(web && action.web_unavailable()))
         .collect()
@@ -1663,6 +1687,8 @@ fn menubar(ui: &mut egui::Ui, hotkeys: &Hotkeys, checked: &dyn Fn(Action) -> boo
                     states = true;
                     ui.close();
                 }
+                item(ui, &mut clicked, Action::QuickSave, false, hotkeys);
+                item(ui, &mut clicked, Action::QuickLoad, false, hotkeys);
                 ui.separator();
                 item(ui, &mut clicked, Action::Screenshot, false, hotkeys);
                 item(ui, &mut clicked, Action::Report, false, hotkeys);

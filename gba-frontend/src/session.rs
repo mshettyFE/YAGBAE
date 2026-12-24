@@ -354,6 +354,18 @@ pub fn state_slot_path(save_path: &Path, slot: u8) -> PathBuf {
     save_path.with_extension(format!("ss{slot}"))
 }
 
+/// Where a slot's saved-at time goes: the slot path plus `.time` (`game.ss3.time`), beside the
+/// state it describes. Frontend metadata, not part of the (deterministic) state.
+pub fn state_slot_time_path(save_path: &Path, slot: u8) -> PathBuf {
+    state_slot_path(save_path, slot).with_extension(format!("ss{slot}.time"))
+}
+
+/// The system clock as a short display string for a slot, `YYYY-MM-DD HH:MM` (UTC).
+pub fn timestamp() -> String {
+    let now = now();
+    format!("{:04}-{:02}-{:02} {:02}:{:02}", now.year, now.month, now.day, now.hour, now.minute)
+}
+
 /// Where `rom`'s replay goes: `<rom name>.replay`, beside the save.
 pub fn replay_path(rom: &Path, directory: Option<&Path>) -> PathBuf {
     let name = rom.file_stem().map(|stem| stem.to_os_string()).unwrap_or_else(|| "game".into());

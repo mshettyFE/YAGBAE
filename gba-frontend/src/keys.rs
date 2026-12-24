@@ -218,6 +218,10 @@ pub enum Action {
     /// Save / load a save-state slot (1-9).
     SaveState(u8),
     LoadState(u8),
+    /// Save / load the **most recently used** slot, without opening the slot panel (a phone's
+    /// one-tap access). Unbound by default; the touch sheet and menu offer it.
+    QuickSave,
+    QuickLoad,
 }
 
 /// The layers the debug toggles can hide: the four backgrounds and OBJ, in bit order.
@@ -280,6 +284,8 @@ const FIXED: &[Fixed] = &[
     Fixed { action: Action::RewindToggle, name: "rewind_toggle", label: "Rewind on/off", kind: ActionKind::Toggle, default: Some(Chord::shift(egui::Key::W)) },
     Fixed { action: Action::Screenshot, name: "screenshot", label: "Screenshot", kind: ActionKind::Press, default: Some(Chord::key(egui::Key::F12)) },
     Fixed { action: Action::Report, name: "report", label: "Report a bug", kind: ActionKind::Press, default: Some(Chord::shift(egui::Key::B)) },
+    Fixed { action: Action::QuickSave, name: "quick_save", label: "Quick save", kind: ActionKind::Press, default: Some(Chord::ctrl(egui::Key::S)) },
+    Fixed { action: Action::QuickLoad, name: "quick_load", label: "Quick load", kind: ActionKind::Press, default: Some(Chord::ctrl(egui::Key::L)) },
     Fixed { action: Action::ReplayRecord, name: "replay", label: "Replay", kind: ActionKind::Toggle, default: Some(Chord::shift(egui::Key::R)) },
     Fixed { action: Action::TimelineToggle, name: "timeline", label: "Timeline", kind: ActionKind::Toggle, default: Some(Chord::shift(egui::Key::T)) },
     Fixed { action: Action::Dump, name: "dump", label: "Dump", kind: ActionKind::Press, default: Some(Chord::shift(egui::Key::D)) },

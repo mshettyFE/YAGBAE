@@ -49,8 +49,9 @@ fn the_default_hotkeys_are_distinct() {
     let mut chords: Vec<Chord> = hotkeys.bindings().into_iter().map(|(chord, _)| chord).collect();
     chords.sort_by_key(|chord| chord.to_string());
     chords.dedup();
-    assert_eq!(chords.len(), Action::all().count(), "no two actions share a chord");
-    assert_eq!(Hotkeys::default().bindings().len(), Action::all().count(), "all bound by default");
+    assert_eq!(chords.len(), hotkeys.bindings().len(), "no two actions share a chord");
+    let with_default = Action::all().filter(|action| action.info().default.is_some()).count();
+    assert_eq!(hotkeys.bindings().len(), with_default, "every action with a default is bound");
 }
 
 /// Fullscreen is a toggle on `F11` by default: the chord doesn't clash with the state slots
