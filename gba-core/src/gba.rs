@@ -224,8 +224,12 @@ impl Gba {
 
     /// The machine as bytes: a fixed header (magic, format version, ROM and BIOS CRC-32)
     /// followed by the `MachineState` as a CBOR item. See `design/savestate.md`.
-    pub fn save_state(&self) -> Vec<u8> {
-        crate::save::save(self)
+    /// The whole machine as save-state bytes, including a small preview of the current picture for
+    /// a slot grid (`Thumbnail::from_state` reads it back). Catches the PPU up first, so it needs
+    /// `&mut`.
+    pub fn save_state(&mut self) -> Vec<u8> {
+        let thumbnail = crate::save::Thumbnail::of(self.frame());
+        crate::save::save(self, thumbnail)
     }
 
     /// Load a state written by `save_state`, keeping this console's ROM and BIOS (checked

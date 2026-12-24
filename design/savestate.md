@@ -244,7 +244,11 @@ so distinct machines can share one, and snapshot equality is necessary but never
 
 - Whether loading a state should also be able to **leave the save data alone** (mGBA has a
   flag for it): useful to try something from a state without touching progress.
-- A screenshot with the state, for slot previews: in the frontend's file, or in the state.
+- ~~A screenshot with the state, for slot previews: in the frontend's file, or in the state.~~
+  **Done, in the state**: `StateFile::thumbnail`, a half-size BGR555 `Thumbnail`, **mandatory**
+  (format version 2; a version-1 state has none and is refused — a deliberate break). `Gba::save_state`
+  captures it, so it takes `&mut` (it catches the PPU up); `Thumbnail::from_state` reads it back
+  without loading the machine. The slot grid is `File ▸ Save states…` (`frontend.md`).
 - Compression: a state is mostly memory (about 400 KB: 256 KB EWRAM, 96 KB VRAM, the backup);
   CBOR doesn't compress. Measure before adding one.
 - Converting older formats and non-additive changes, once states are kept long enough for it to

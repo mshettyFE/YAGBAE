@@ -472,6 +472,9 @@ fn save_and_load_state_slots() {
     let cycle = emulator.gba.cycles();
     let _ = emulator.save_state(2);
     assert!(dir.join("game.ss2").exists(), "the slot was written");
+    let slot = std::fs::read(dir.join("game.ss2")).unwrap();
+    let thumbnail = gba_core::Thumbnail::from_state(&slot).expect("the slot carries a preview");
+    assert_eq!(thumbnail.pixels().count(), thumbnail.width() * thumbnail.height(), "a full thumbnail");
     emulator.gba.run(1000);
     assert_ne!(emulator.gba.cycles(), cycle, "the machine moved on");
     let _ = emulator.load_state(2);
@@ -747,6 +750,27 @@ fn the_web_starts_audio_on_the_first_gesture_only() {
     assert!(!should_start_web_audio(true, true, true), "only once");
     assert!(!should_start_web_audio(true, false, false), "a gesture is required");
     assert!(!should_start_web_audio(false, false, true), "native starts at construction");
+}
+
+/// The slot panel: a Save or a Load runs straight away (no confirm) and closes the panel.
+#[test]
+fn a_slot_action_runs_and_closes_the_panel() {
+    let dir = std::env::temp_dir().join(format!("gba-frontend-slots-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let mut emulator = emulator(&dir);
+    let ctx = egui::Context::default();
+    emulator.open_states(&ctx);
+    assert!(emulator.states_open, "the panel is open");
+    assert_eq!(emulator.slot_present, [false; 9], "nothing saved yet");
+
+    emulator.execute_slot(&ctx, SlotRequest { slot: 2, action: SlotAction::Save });
+    assert!(emulator.slot_present[1], "the slot now holds a state");
+    assert!(!emulator.states_open, "the panel closes after a save");
+
+    emulator.open_states(&ctx);
+    emulator.execute_slot(&ctx, SlotRequest { slot: 2, action: SlotAction::Load });
+    assert!(!emulator.states_open, "the panel closes after a load");
+    std::fs::remove_dir_all(&dir).ok();
 }
 
 /// The touch menu sheet leaves out the actions that do nothing in the browser.

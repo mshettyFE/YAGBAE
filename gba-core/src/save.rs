@@ -7,7 +7,9 @@
 
 use std::fmt;
 
+use crate::Frame;
 use crate::gba::{Gba, MachineState};
+use crate::{SCREEN_HEIGHT, SCREEN_WIDTH};
 
 /// The whole file: one CBOR item.
 #[derive(serde::Serialize, serde::Deserialize)]
@@ -21,14 +23,68 @@ struct StateFile {
     /// What the BIOS is (`none` / `built-in` / `dump`), and the CRC-32 of its bytes.
     bios_kind: u8,
     bios_crc: u32,
+    /// A small preview of the picture, for a slot grid. Always present.
+    thumbnail: Thumbnail,
     /// The mutable machine.
     machine: MachineState,
 }
 
+/// The thumbnail's size: the 240×160 picture at half, nearest-neighbour.
+const THUMBNAIL_WIDTH: usize = SCREEN_WIDTH / 2;
+const THUMBNAIL_HEIGHT: usize = SCREEN_HEIGHT / 2;
+
+/// A small preview of the picture, stored in a save state (`StateFile::thumbnail`) for a slot
+/// grid. BGR555, `THUMBNAIL_WIDTH` × `THUMBNAIL_HEIGHT`, as little-endian `u16` pairs.
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct Thumbnail {
+    #[serde(with = "serde_bytes")]
+    pixels: Vec<u8>,
+}
+
+impl Thumbnail {
+    /// `frame` downscaled to the thumbnail size (every other pixel).
+    pub fn of(frame: &Frame) -> Thumbnail {
+        let source = frame.pixels();
+        let mut pixels = Vec::with_capacity(THUMBNAIL_WIDTH * THUMBNAIL_HEIGHT * 2);
+        for y in 0..THUMBNAIL_HEIGHT {
+            for x in 0..THUMBNAIL_WIDTH {
+                let pixel = source[(2 * y) * SCREEN_WIDTH + (2 * x)];
+                pixels.extend_from_slice(&pixel.to_le_bytes());
+            }
+        }
+        Thumbnail { pixels }
+    }
+
+    /// The preview in a state's bytes, if it has one: a state saved without a preview, or bytes
+    /// that aren't a state, give `None`. For a slot grid, without loading the machine.
+    pub fn from_state(bytes: &[u8]) -> Option<Thumbnail> {
+        #[derive(serde::Deserialize)]
+        struct Preview {
+            magic: [u8; 4],
+            thumbnail: Thumbnail,
+        }
+        let preview: Preview = ciborium::from_reader(std::io::Cursor::new(bytes)).ok()?;
+        (preview.magic == MAGIC).then_some(preview.thumbnail)
+    }
+
+    pub fn width(&self) -> usize {
+        THUMBNAIL_WIDTH
+    }
+
+    pub fn height(&self) -> usize {
+        THUMBNAIL_HEIGHT
+    }
+
+    /// The BGR555 pixels, row-major, one `u16` each.
+    pub fn pixels(&self) -> impl Iterator<Item = u16> + '_ {
+        self.pixels.chunks_exact(2).map(|pair| u16::from_le_bytes([pair[0], pair[1]]))
+    }
+}
+
 /// `StateFile::magic`.
 const MAGIC: [u8; 4] = *b"GBAR";
-/// `StateFile::version`.
-const VERSION: u16 = 1;
+/// `StateFile::version`. 2: the thumbnail is mandatory (a 1 state has none and is refused).
+const VERSION: u16 = 2;
 /// The whole file is rejected before decoding past this, so a corrupt or hostile state can't
 /// drive an unbounded allocation.
 const MAX_STATE_BYTES: usize = 8 * 1024 * 1024;
@@ -94,14 +150,15 @@ fn bios_kind(bios: &[u8]) -> u8 {
     }
 }
 
-/// The `StateFile`, as bytes.
-pub(crate) fn save(gba: &Gba) -> Vec<u8> {
+/// The `StateFile`, as bytes: `thumbnail` is a preview of the picture.
+pub(crate) fn save(gba: &Gba, thumbnail: Thumbnail) -> Vec<u8> {
     let file = StateFile {
         magic: MAGIC,
         version: VERSION,
         rom_crc: crc32(gba.rom()),
         bios_kind: bios_kind(gba.bios()),
         bios_crc: crc32(gba.bios()),
+        thumbnail,
         machine: gba.machine(),
     };
     let mut out = Vec::new();
@@ -203,6 +260,23 @@ mod tests {
         bytes
     }
 
+    /// A state carries a downscaled picture of the frame, readable without loading the machine.
+    #[test]
+    fn a_preview_round_trips_in_a_state() {
+        let mut gba = Gba::with_bios(ROM.to_vec(), BUILT_IN_BIOS);
+        for _ in 0..2 {
+            gba.run_frame();
+        }
+        let bytes = gba.save_state();
+        let thumbnail = Thumbnail::from_state(&bytes).expect("the state has a preview");
+        assert_eq!((thumbnail.width(), thumbnail.height()), (SCREEN_WIDTH / 2, SCREEN_HEIGHT / 2));
+        assert_eq!(thumbnail.pixels().count(), (SCREEN_WIDTH / 2) * (SCREEN_HEIGHT / 2));
+
+        // The preview is metadata: the machine still loads.
+        let mut loaded = Gba::with_bios(ROM.to_vec(), BUILT_IN_BIOS);
+        loaded.load_state(&bytes).unwrap();
+    }
+
     /// `save_state(load_state(bytes)) == bytes`, and the machine is the one that was saved.
     #[test]
     fn byte_round_trip() {
@@ -246,8 +320,8 @@ mod tests {
         assert_eq!(gba.load_state(&encode(&file)), Err(StateError::NotAState), "wrong magic");
 
         let mut file = decode(&good);
-        file.version = 2;
-        assert_eq!(gba.load_state(&encode(&file)), Err(StateError::Version { found: 2, expected: 1 }), "another version");
+        file.version = VERSION + 1;
+        assert_eq!(gba.load_state(&encode(&file)), Err(StateError::Version { found: VERSION + 1, expected: VERSION }), "another version");
 
         assert_eq!(gba.load_state(&good[..good.len() - 1]), Err(StateError::NotAState), "truncated");
 

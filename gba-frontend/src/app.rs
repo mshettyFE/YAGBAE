@@ -9,14 +9,14 @@ use web_time::Instant;
 
 use eframe::egui::{self, Color32, Rect, TextureHandle, TextureOptions, pos2, vec2};
 use gba_core::state::{Button, Keys};
-use gba_core::{Gba, SCREEN_HEIGHT, SCREEN_WIDTH};
+use gba_core::{Gba, Thumbnail, SCREEN_HEIGHT, SCREEN_WIDTH};
 
 use crate::audio::{Audio, QUEUE};
 use crate::config::{Config, Pacing};
 use crate::games::Games;
 use crate::keys::{Action, ActionKind, Chord, Hotkeys, TOGGLE_LAYERS};
 use crate::rtc;
-use crate::session::{Build, Device, Paths, Recording, Rewind, SaveTimer, TouchControls, controls, frames_due, game_code, image, keys_held, png, scale_down, scale_up, state_slot_path, without_opposites};
+use crate::session::{Build, Device, Paths, Recording, Rewind, SaveTimer, TouchControls, color, controls, frames_due, game_code, image, keys_held, png, scale_down, scale_up, state_slot_path, without_opposites};
 use crate::store::Store;
 use crate::touch::{Fingers, Pad, Side, Touch};
 
@@ -78,6 +78,21 @@ pub struct Remap {
 pub enum RemapTarget {
     Button(Button),
     Action(Action),
+}
+
+/// A save-state action requested from the slot panel.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum SlotAction {
+    Save,
+    Load,
+}
+
+/// A slot action waiting for a confirm: an overwrite (Save over an occupied slot) or a Load (which
+/// throws away progress since the state).
+#[derive(Clone, Copy, Debug)]
+struct SlotRequest {
+    slot: u8,
+    action: SlotAction,
 }
 
 /// The last action's confirmation, shown briefly at the bottom of the picture (a "toast").
@@ -217,6 +232,12 @@ pub struct Emulator {
     /// The touch menu sheet (the ☰): whether it's open, and the player's pause state while it is.
     pub sheet_open: bool,
     pub sheet_paused_before: Option<bool>,
+    /// The save-state panel (slots + thumbnails): whether it's open, the player's pause state while
+    /// it is, and each slot's cached preview and whether it holds a state.
+    pub states_open: bool,
+    pub states_paused_before: Option<bool>,
+    slot_present: [bool; 9],
+    slot_textures: [Option<TextureHandle>; 9],
     /// Menu items clicked in `ui`, applied at the start of the next `logic` (so a frame advance
     /// still runs through the frame loop).
     pub menu_actions: Vec<Action>,
@@ -291,6 +312,10 @@ impl Emulator {
             remap: Remap::default(),
             sheet_open: false,
             sheet_paused_before: None,
+            states_open: false,
+            states_paused_before: None,
+            slot_present: [false; 9],
+            slot_textures: std::array::from_fn(|_| None),
             menu_actions: Vec::new(),
             recording: None,
             rom_crc32,
@@ -1135,6 +1160,105 @@ impl Emulator {
         }
     }
 
+    /// Hold the game paused while the save-state panel is open (like the remap window and sheet).
+    fn sync_states_pause(&mut self) {
+        if self.states_open {
+            if self.states_paused_before.is_none() {
+                self.states_paused_before = Some(self.controls.paused);
+            }
+            self.controls.paused = true;
+        } else if let Some(paused) = self.states_paused_before.take() {
+            self.controls.paused = paused;
+        }
+    }
+
+    /// Open the save-state panel, reading every slot's preview.
+    fn open_states(&mut self, ctx: &egui::Context) {
+        self.states_open = true;
+        self.refresh_slots(ctx);
+    }
+
+    /// Read each slot through the `Store`: whether it holds a state, and its thumbnail as a texture.
+    fn refresh_slots(&mut self, ctx: &egui::Context) {
+        for slot in 1..=9 {
+            self.refresh_slot(ctx, slot);
+        }
+    }
+
+    /// Read one slot's bytes and cache its preview (empty, saved-without-preview, or a thumbnail).
+    fn refresh_slot(&mut self, ctx: &egui::Context, slot: u8) {
+        let index = usize::from(slot) - 1;
+        let bytes = self.store.load(&state_slot_path(&self.paths.save, slot)).ok().flatten();
+        self.slot_present[index] = bytes.is_some();
+        let image = bytes.as_deref().and_then(Thumbnail::from_state).map(|thumbnail| {
+            egui::ColorImage::new([thumbnail.width(), thumbnail.height()], thumbnail.pixels().map(color).collect())
+        });
+        self.slot_textures[index] = image.map(|image| ctx.load_texture(format!("slot-{slot}"), image, TextureOptions::NEAREST));
+    }
+
+    /// The save-state panel (`File ▸ Save states…` / the touch sheet): a 3×3 grid of slots, each
+    /// with its preview and Save / Load. An overwrite or a load waits for a confirm.
+    fn states_window(&mut self, ctx: &egui::Context) {
+        if !self.states_open {
+            return;
+        }
+        let mut open = self.states_open;
+        let mut requested = None;
+        egui::Window::new("Save states").open(&mut open).resizable(false).show(ctx, |ui| {
+            egui::Grid::new("save-states").num_columns(3).spacing([8.0, 8.0]).show(ui, |ui| {
+                for slot in 1..=9u8 {
+                    let index = usize::from(slot) - 1;
+                    ui.vertical(|ui| {
+                        match &self.slot_textures[index] {
+                            Some(texture) => {
+                                ui.image((texture.id(), egui::vec2(120.0, 80.0)));
+                            }
+                            None => {
+                                let (rect, _) = ui.allocate_exact_size(egui::vec2(120.0, 80.0), egui::Sense::hover());
+                                ui.painter().rect_filled(rect, 4.0, Color32::from_black_alpha(80));
+                                let text = if self.slot_present[index] { "no preview" } else { "empty" };
+                                ui.painter().text(rect.center(), egui::Align2::CENTER_CENTER, text, egui::FontId::proportional(13.0), Color32::from_gray(160));
+                            }
+                        }
+                        ui.strong(format!("Slot {slot}"));
+                        ui.horizontal(|ui| {
+                            if ui.button("Save").clicked() {
+                                requested = Some(SlotRequest { slot, action: SlotAction::Save });
+                            }
+                            if self.slot_present[index] && ui.button("Load").clicked() {
+                                requested = Some(SlotRequest { slot, action: SlotAction::Load });
+                            }
+                        });
+                    });
+                    if slot % 3 == 0 {
+                        ui.end_row();
+                    }
+                }
+            });
+        });
+        self.states_open = open;
+        if let Some(request) = requested {
+            self.execute_slot(ctx, request);
+        }
+    }
+
+    /// Run a slot action: save or load, then close the panel (which unpauses, via
+    /// `sync_states_pause`). A save refreshes that slot's cached preview first.
+    fn execute_slot(&mut self, ctx: &egui::Context, request: SlotRequest) {
+        match request.action {
+            SlotAction::Save => {
+                let result = self.save_state(request.slot);
+                self.report(result);
+                self.refresh_slot(ctx, request.slot);
+            }
+            SlotAction::Load => {
+                let result = self.load_state(request.slot);
+                self.report(result);
+            }
+        }
+        self.states_open = false;
+    }
+
     /// Hold the game paused while the remap window is open, and put back the player's pause
     /// state when it closes (a game already paused stays paused).
     fn sync_remap_pause(&mut self) {
@@ -1233,6 +1357,9 @@ impl Emulator {
         if clicks.remap {
             self.remap.open = true;
         }
+        if clicks.states {
+            self.open_states(ui.ctx());
+        }
         self.picture_panel(ui);
     }
 
@@ -1320,6 +1447,10 @@ impl Emulator {
                         }
                     });
                     ui.separator();
+                    if ui.add_sized([ui.available_width(), 40.0], egui::Button::new("Save states")).clicked() {
+                        self.sheet_open = false;
+                        self.open_states(ctx);
+                    }
                     if ui.add_sized([ui.available_width(), 40.0], egui::Button::new("Close")).clicked() {
                         self.sheet_open = false;
                     }
@@ -1392,6 +1523,7 @@ impl eframe::App for Emulator {
         self.gba.set_keys(intent.held);
         self.sync_remap_pause();
         self.sync_sheet_pause();
+        self.sync_states_pause();
 
         // Hidden (a backgrounded tab, a minimized window): run nothing, and keep the pacing clock
         // in step so the hidden time isn't owed as catch-up when it returns.
@@ -1418,6 +1550,7 @@ impl eframe::App for Emulator {
             Device::Touch => self.ui_touch(ui),
         }
         self.remap_window(ui.ctx());
+        self.states_window(ui.ctx());
     }
 
     // Specify on_exit for both frontends b/c the call sig is different
@@ -1438,6 +1571,7 @@ impl eframe::App for Emulator {
 struct MenuClicks {
     actions: Vec<Action>,
     remap: bool,
+    states: bool,
 }
 
 /// Whether the web build should start sound on this update: once, on the first user gesture (the
@@ -1462,23 +1596,17 @@ fn sheet_actions(web: bool) -> Vec<Action> {
 fn menubar(ui: &mut egui::Ui, hotkeys: &Hotkeys, checked: &dyn Fn(Action) -> bool) -> MenuClicks {
     let mut clicked = Vec::new();
     let mut remap = false;
+    let mut states = false;
     egui::Panel::top("menubar").show(ui, |ui| {
         egui::MenuBar::new().ui(ui, |ui| {
             ui.menu_button("File", |ui| {
                 item(ui, &mut clicked, Action::OpenRom, false, hotkeys);
+                if ui.button("Save states…").clicked() {
+                    states = true;
+                    ui.close();
+                }
                 ui.separator();
                 item(ui, &mut clicked, Action::Screenshot, false, hotkeys);
-                ui.separator();
-                ui.menu_button("Save state", |ui| {
-                    for slot in 1..=9 {
-                        item(ui, &mut clicked, Action::SaveState(slot), false, hotkeys);
-                    }
-                });
-                ui.menu_button("Load state", |ui| {
-                    for slot in 1..=9 {
-                        item(ui, &mut clicked, Action::LoadState(slot), false, hotkeys);
-                    }
-                });
                 ui.separator();
                 item(ui, &mut clicked, Action::Quit, false, hotkeys);
             });
@@ -1519,7 +1647,7 @@ fn menubar(ui: &mut egui::Ui, hotkeys: &Hotkeys, checked: &dyn Fn(Action) -> boo
             });
         });
     });
-    MenuClicks { actions: clicked, remap }
+    MenuClicks { actions: clicked, remap, states }
 }
 
 /// One menu item: `✓` when `checked`, the action's chord shown on the right. Pushes the action
