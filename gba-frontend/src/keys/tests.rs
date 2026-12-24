@@ -122,7 +122,7 @@ fn every_action_has_one_unique_name() {
 #[test]
 fn web_unavailable_actions() {
     let unavailable = [
-        Action::Quit, Action::Fullscreen, Action::ScaleUp, Action::ScaleDown, Action::Screenshot,
+        Action::Quit, Action::Fullscreen, Action::ScaleUp, Action::ScaleDown, Action::Screenshot, Action::Report,
         Action::ReplayRecord, Action::TimelineToggle, Action::Dump, Action::Overlay, Action::FrameAdvance,
         Action::ToggleLayer(Layer::Bg0), Action::SaveState(1), Action::LoadState(9),
     ];

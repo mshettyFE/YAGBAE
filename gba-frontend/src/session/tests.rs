@@ -186,6 +186,32 @@ fn rewind_records_on_its_interval() {
 }
 
 #[test]
+fn the_report_ring_covers_the_window() {
+    assert_eq!(report_ring(5, 30), (300, 6), "6 anchors of 5s cover 30s");
+    assert_eq!(report_ring(0, 0), (60, 1), "clamped to at least one");
+}
+
+#[test]
+fn anchors_keep_the_window() {
+    let rom = 0xEAFF_FFFEu32.to_le_bytes().to_vec();
+    let mut gba = Gba::new(rom);
+    let mut anchors = Anchors::new(2, 3);
+    let mut taken = 0;
+    for _ in 0..10 {
+        if anchors.record(&mut gba) {
+            taken += 1;
+        }
+        gba.run_frame();
+    }
+    assert_eq!(taken, 5, "one every 2 frames: 0, 2, 4, 6, 8");
+    assert_eq!(anchors.len(), 3, "at most `size` kept");
+    assert!(anchors.oldest().is_some());
+
+    anchors.clear();
+    assert_eq!(anchors.len(), 0);
+}
+
+#[test]
 fn a_recording_captures_a_state_and_writes_a_pair() {
     let state = vec![1u8, 2, 3, 4];
     let a: Keys = [Button::A].into_iter().collect();

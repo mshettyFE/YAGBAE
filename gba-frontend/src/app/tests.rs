@@ -773,6 +773,50 @@ fn a_slot_action_runs_and_closes_the_panel() {
     std::fs::remove_dir_all(&dir).ok();
 }
 
+/// A bug report pairs the oldest anchor's state with the input history from its cycle: the
+/// `<state>` + `<replay>` pair a replay needs.
+#[test]
+fn capturing_a_report_pairs_an_anchor_with_the_input_log() {
+    let dir = std::env::temp_dir().join(format!("gba-frontend-report-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let mut emulator = emulator(&dir);
+    assert!(emulator.capture_report().is_none(), "nothing run yet: no anchor");
+
+    emulator.gba.set_keys([Button::A].into_iter().collect());
+    emulator.gba.run_frame();
+    emulator.anchors.record(&mut emulator.gba);
+
+    let (state, replay) = emulator.capture_report().unwrap();
+    assert!(!state.is_empty(), "the anchor's state bytes");
+    assert!(replay.starts_with("rom crc32=12345678 code=TEST\n"), "{replay}");
+    assert!(replay.contains("state crc32=") && replay.contains("\n---\n"), "{replay}");
+    let body = replay.split("\n---\n").nth(1).expect("the log body");
+    assert!(body.chars().next().is_some_and(|c| c.is_ascii_digit()), "stamped with a cycle: {body}");
+    assert!(body.ends_with(" A"), "the input history from the anchor's cycle: {body}");
+    std::fs::remove_dir_all(&dir).ok();
+}
+
+/// The report action writes the pair, the screenshot, and the manifest through the store.
+#[test]
+fn a_bug_report_writes_the_pair_screenshot_and_manifest() {
+    let dir = std::env::temp_dir().join(format!("gba-frontend-writereport-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let mut emulator = emulator(&dir);
+    emulator.gba.set_keys([Button::A].into_iter().collect());
+    emulator.gba.run_frame();
+    emulator.anchors.record(&mut emulator.gba);
+
+    let notice = emulator.write_report().unwrap();
+    assert!(notice.contains("Bug report"), "{notice}");
+    assert!(std::fs::metadata(&emulator.paths.state).unwrap().len() > 0, "the state");
+    assert!(std::fs::metadata(&emulator.paths.screenshot).unwrap().len() > 0, "the screenshot");
+    let replay = std::fs::read_to_string(&emulator.paths.replay).unwrap();
+    assert!(replay.starts_with("rom crc32=12345678 code=TEST\n"), "{replay}");
+    let manifest = std::fs::read_to_string(&emulator.paths.report).unwrap();
+    assert!(manifest.contains("format = 1") && manifest.contains("code = \"TEST\""), "{manifest}");
+    std::fs::remove_dir_all(&dir).ok();
+}
+
 /// The touch menu sheet leaves out the actions that do nothing in the browser.
 #[test]
 fn the_sheet_offers_only_valid_actions() {

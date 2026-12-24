@@ -5,7 +5,8 @@ What's left across the project, gathered from the code and the per-doc "Order of
 exceptions), bus and memory, cartridge (SRAM, Flash, EEPROM, RTC), PPU (every mode, layer,
 effect, window and mosaic), APU (PSG, Direct Sound, mixer, host output), DMA, timers,
 interrupts, halt/stop, keypad, scheduler and BIOS all work and are tested. What remains is
-mostly verification, deliberate stubs, and platform work. Each item names the doc that owns it.
+mostly verification, deliberate stubs, platform/polish work, and the items below. Each names
+the doc that owns it.
 
 ## Core (`gba-core`)
 
@@ -32,23 +33,48 @@ mostly verification, deliberate stubs, and platform work. Each item names the do
 
 ## Frontend (`frontend.md`)
 
-- **Open ROM (web)** (`frontend.md` Open): native has the `rfd` picker; wasm still needs a
-  browser file input (a dropped file works there too).
 - **LCD colour correction** (step 4): not started.
 - **Audio-buffer pacing** (step 5): deferred; the ring absorbs drift, a fill-trim is the fix.
 - **In-place debugging** (step 6, optional): serve RSP from a running frontend.
-- **Browser (WASM) + mobile** (step 7): the crate is already a library with a wasm `web.rs`
-  (`WebRunner`) entry and builds for `wasm32-unknown-unknown`; what's left is the browser
-  `Store` (browser storage), the pickers and mobile UI, storage-backed configuration and saves,
-  touch controls, portrait/landscape layouts, non-integer "fill" scaling, an in-app settings
-  view, the page-lifecycle pause, and verifying `cpal`'s Web Audio path (after a user gesture).
+- **Browser (WASM) + mobile** (step 7): **largely done** — see the section below and
+  `wasm_mobile_build.md` for the per-piece status. What's left is listed there.
+- **Open ROM (web)** (`frontend.md` Open): the file picker works (a `<label>` opens the input),
+  but the **menu's Open ROM** doesn't route to it yet (native uses `rfd`).
+- **Save states**: the slot panel is done (`savestate.md`, `wasm_mobile_build.md`); still open —
+  quick save/load, a per-slot timestamp, and an auto-"resume" state.
+
+## Web / mobile (`wasm_mobile_build.md`)
+
+Done: the wasm build (glow renderer, static output, `wasm-opt`), on-the-fly device detection and
+the desktop/touch layout split, touch controls (multi-touch + mouse fallback), web keybindings
+(the meaningless actions unbound/refused), baked-in BIOS and oversized-ROM refusal, pause when
+hidden, the default ROM + Open ROM picker, the touch menu sheet, the save-state panel with
+thumbnails, browser storage (IndexedDB `WebStore`), and Web Audio (gesture-unlocked).
+
+Left: **"fill" (non-integer) scaling**; an **in-app settings view** (edit the config in-app);
+**export/import** for saves/states/reports (browser storage is clearable); **route the menu's
+Open ROM** to the picker; polish (safe areas, auto-hiding chrome, haptics); and the **persist the
+ROM** decision (resume, off by default).
 
 ## Save states / rewind
 
 - **Rewind snapshots** (`frontend.md`): the ring clones a full `Gba::machine` (about 0.5 MB)
   every `interval` frames. A delta or compressed snapshot would make it cheaper and deeper.
 - **Load leaving save data alone** (`savestate.md`): mGBA has the flag. Also open: state
-  compression, slot-preview screenshots, and format evolution.
+  compression and format evolution/conversion.
+- **Slot-preview screenshots**: **done** — a half-size `Thumbnail` inside the state (mandatory;
+  `savestate.md`), shown in the slot panel.
+
+## Bug reports (`report.md`)
+
+The **capture mechanism** is in the tree: a bounded, always-on input log (`Gba::history`), a coarse
+anchor ring (`session::Anchors`, `[report]` on by default), and `Action::Report` (`Shift+B`) writing
+the `<state>` + `<replay>` pair, a PNG and a minimal manifest through the `Store` (so it persists on
+the web via `WebStore`, though there's no way to get the files *out* of the browser yet). It's
+`web_unavailable` for that reason. Still to do: the runner's **`report` / `report check`**;
+**submission** (the email + zip plan, or a hosted endpoint); `missing_hardware`, notes and the
+timeline option in the manifest; **auto-capture on panic** (native hook, web pre-stash); and a
+single-file bundle.
 
 ## Configuration (`frontend.md` Open)
 
@@ -56,4 +82,15 @@ mostly verification, deliberate stubs, and platform work. Each item names the do
 - **Physical gamepads (`gilrs`)**: not planned; `[input]` would gain a pad table beside
   `[input.buttons]`.
 
+## Goals / stretch (`goals.md`)
 
+- **JIT recompiler**: a stretch goal, not started.
+- **HLE BIOS**: `goals.md` lists it as a secondary goal, but `bios.md` says it isn't planned —
+  worth reconciling.
+- **Fuzz test** for the ROM/BIOS/save parsing boundary (a boundary the frontend now feeds
+  untrusted bytes into).
+
+## Stashed work
+
+- `stash@{0} Load rom on web functionality`, and two old rewind-compression stashes are unapplied
+  local work. (The bug-reporting stash was applied and dropped.)

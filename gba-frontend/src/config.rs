@@ -28,6 +28,8 @@ pub struct Config {
     pub debug: Debug,
     /// The recent-frame snapshots the `rewind` action walks back through.
     pub rewind: Rewind,
+    /// What a bug report falls back to: the recent machine snapshots and input history.
+    pub report: Report,
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq)]
@@ -232,6 +234,26 @@ impl Default for Rewind {
     }
 }
 
+/// What a bug report captures (`design/report.md`): the recent machine snapshots
+/// (`session::Anchors`) and input history a report replays from. **On by default**, unlike rewind:
+/// coarse (every `anchor` seconds) and cheap, so a bug seen once can still be reported.
+#[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct Report {
+    /// Whether to keep snapshots at all.
+    pub enabled: bool,
+    /// Seconds of history the ring keeps (with `anchor`, how many snapshots).
+    pub window: u64,
+    /// Seconds between snapshots.
+    pub anchor: u64,
+}
+
+impl Default for Report {
+    fn default() -> Report {
+        Report { enabled: true, window: 30, anchor: 5 }
+    }
+}
+
 /// The timeline's ring sizes (`[debug.timeline]`): the most entries each kind of history keeps.
 #[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
@@ -352,6 +374,12 @@ impl Config {
         }
         if config.rewind.size == 0 {
             return Err("rewind.size must be at least 1".to_string());
+        }
+        if config.report.anchor == 0 {
+            return Err("report.anchor must be at least 1 second".to_string());
+        }
+        if config.report.window == 0 {
+            return Err("report.window must be at least 1 second".to_string());
         }
         for (name, size) in config.debug.timeline.sizes() {
             if size == 0 {

@@ -276,6 +276,65 @@ impl Rewind {
     }
 }
 
+/// The anchor ring's `(interval frames, snapshots)` for `anchor`/`window` seconds: one snapshot
+/// every `anchor` seconds, enough to cover `window` seconds. ~59.73 frames a second; the coarse
+/// ring doesn't need exactness.
+pub fn report_ring(anchor: u64, window: u64) -> (u64, usize) {
+    let anchor = anchor.max(1);
+    let window = window.max(1);
+    (anchor * 60, window.div_ceil(anchor).max(1) as usize)
+}
+
+/// The recent machine snapshots a bug report falls back to (`design/report.md`): a `save_state`
+/// every `interval` frames, the oldest dropped once `size` are kept. Coarse and **on by default**
+/// (unlike `Rewind`): a few snapshots cover the trailing window cheaply, so a bug seen once can
+/// still be reported. Each snapshot's cycle pairs with `Gba::input_since` for the replay.
+pub struct Anchors {
+    states: VecDeque<(u64, Vec<u8>)>,
+    interval: u64,
+    size: usize,
+    /// The frame count at which to take the next snapshot.
+    next: u64,
+}
+
+impl Anchors {
+    pub fn new(interval: u64, size: usize) -> Anchors {
+        Anchors { states: VecDeque::new(), interval: interval.max(1), size: size.max(1), next: 0 }
+    }
+
+    /// Before running a frame: snapshot `gba` if its frame count reached the next mark, and say
+    /// whether it did (so the caller can trim the core's input history to the same window).
+    pub fn record(&mut self, gba: &mut Gba) -> bool {
+        if gba.frames() < self.next {
+            return false;
+        }
+        while self.states.len() >= self.size {
+            self.states.pop_front();
+        }
+        let cycle = gba.cycles();
+        let state = gba.save_state();
+        self.states.push_back((cycle, state));
+        self.next = gba.frames().saturating_add(self.interval);
+        true
+    }
+
+    /// The oldest snapshot held: its cycle and state bytes, what a report replays from.
+    pub fn oldest(&self) -> Option<(u64, &[u8])> {
+        self.states.front().map(|(cycle, state)| (*cycle, state.as_slice()))
+    }
+
+    /// Forget the history (a reset, a new ROM, a loaded state: the snapshots belong to the old run).
+    pub fn clear(&mut self) {
+        self.states.clear();
+        self.next = 0;
+    }
+
+    /// How many snapshots are held, for the overlay.
+    pub fn len(&self) -> usize {
+        self.states.len()
+    }
+}
+
 /// The game code in `rom`'s header (four letters and digits), if it has one.
 pub fn game_code(rom: &[u8]) -> Option<String> {
     let code = rom.get(GAME_CODE_OFFSET..GAME_CODE_OFFSET + GAME_CODE_LENGTH)?;
@@ -309,6 +368,13 @@ pub fn state_path(rom: &Path, directory: Option<&Path>) -> PathBuf {
     directory.join(name).with_extension("state")
 }
 
+/// Where a bug report's manifest goes: `<rom name>.report.toml`, beside the save.
+pub fn report_path(rom: &Path, directory: Option<&Path>) -> PathBuf {
+    let name = rom.file_stem().map(|stem| stem.to_os_string()).unwrap_or_else(|| "game".into());
+    let directory = directory.or_else(|| rom.parent()).unwrap_or(Path::new(""));
+    directory.join(name).with_extension("report.toml")
+}
+
 /// Where a screenshot goes: `<rom name>.png`, beside the save.
 pub fn screenshot_path(rom: &Path, directory: Option<&Path>) -> PathBuf {
     let name = rom.file_stem().map(|stem| stem.to_os_string()).unwrap_or_else(|| "game".into());
@@ -332,6 +398,8 @@ pub struct Paths {
     pub replay: PathBuf,
     pub screenshot: PathBuf,
     pub timeline: PathBuf,
+    /// The bug report's manifest, `<rom name>.report.toml`.
+    pub report: PathBuf,
     /// The clock file, when the game has an RTC; `None` otherwise.
     pub rtc: Option<PathBuf>,
 }
@@ -346,6 +414,7 @@ impl Paths {
             replay: replay_path(rom, directory),
             screenshot: screenshot_path(rom, directory),
             timeline: timeline_path(rom, directory),
+            report: report_path(rom, directory),
             rtc: rtc.then(|| crate::rtc::path(rom, directory)),
         }
     }

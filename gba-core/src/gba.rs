@@ -55,6 +55,9 @@ pub struct Gba {
     input_cursor: usize,
     /// An input log being recorded (`start_recording`) for a replay
     recording: Option<InputLog>,
+    /// Every input change this session, oldest first, for a bug report's trailing window
+    /// (`input_since` / `trim_history`). Always on: a change is small and rare.
+    history: InputLog,
 }
 
 /// The mutable portions of GBA. This is the unit a save state is built from.
@@ -116,7 +119,7 @@ impl Gba {
         hardware.insert(cartridge);
         let mut cpu = CPU::default();
         cpu.reset(&mut hardware);
-        Gba { cpu, hardware, breakpoints: BTreeSet::new(), took_interrupt: false, input: InputLog::new(), input_cursor: 0, recording: None }
+        Gba { cpu, hardware, breakpoints: BTreeSet::new(), took_interrupt: false, input: InputLog::new(), input_cursor: 0, recording: None, history: InputLog::new() }
     }
 
     /// `new`, with the hardware's timers and PPU filling the scheduler as `timing` says: for
@@ -132,7 +135,7 @@ impl Gba {
         let mut cpu = CPU::default();
         hardware.skip_bios();
         cpu.skip_bios(&mut hardware);
-        Gba { cpu, hardware, breakpoints: BTreeSet::new(), took_interrupt: false, input: InputLog::new(), input_cursor: 0, recording: None }
+        Gba { cpu, hardware, breakpoints: BTreeSet::new(), took_interrupt: false, input: InputLog::new(), input_cursor: 0, recording: None, history: InputLog::new() }
     }
 
     /// Run until something stops it: the end of a frame, a breakpoint, a watchpoint, or
@@ -381,10 +384,11 @@ impl Gba {
     pub fn set_keys(&mut self, keys: Keys) {
         // The hardware records the change to the timeline (if tracing); record the same change to
         // the replay log (if recording)
-        if let Some((cycle, held)) = self.hardware.set_keys(keys)
-            && let Some(recording) = &mut self.recording
-        {
-            recording.record(cycle, held);
+        if let Some((cycle, held)) = self.hardware.set_keys(keys) {
+            self.history.record(cycle, held);
+            if let Some(recording) = &mut self.recording {
+                recording.record(cycle, held);
+            }
         }
     }
 
@@ -419,6 +423,23 @@ impl Gba {
     /// The input recorded so far, if recording.
     pub fn recording(&self) -> Option<&InputLog> {
         self.recording.as_ref()
+    }
+
+    /// Every input change this session, oldest first: the live history a bug report slices.
+    pub fn history(&self) -> &InputLog {
+        &self.history
+    }
+
+    /// The input history from `cycle` on: the set held then and every change after. What a report
+    /// pairs with an anchor so the run can be replayed from it.
+    pub fn input_since(&self, cycle: u64) -> InputLog {
+        self.history.since(cycle)
+    }
+
+    /// Drop history before the last change at or before `before`, bounding it to the report window
+    /// (the kept change still establishes the set held there).
+    pub fn trim_history(&mut self, before: u64) {
+        self.history.trim(before);
     }
 
     /// Apply every attached change whose cycle the run has reached.

@@ -9,14 +9,14 @@ use web_time::Instant;
 
 use eframe::egui::{self, Color32, Rect, TextureHandle, TextureOptions, pos2, vec2};
 use gba_core::state::{Button, Keys};
-use gba_core::{Gba, Thumbnail, SCREEN_HEIGHT, SCREEN_WIDTH};
+use gba_core::{Gba, Header, Replay, Thumbnail, SCREEN_HEIGHT, SCREEN_WIDTH};
 
 use crate::audio::{Audio, QUEUE};
 use crate::config::{Config, Pacing};
 use crate::games::Games;
 use crate::keys::{Action, ActionKind, Chord, Hotkeys, TOGGLE_LAYERS};
 use crate::rtc;
-use crate::session::{Build, Device, Paths, Recording, Rewind, SaveTimer, TouchControls, color, controls, frames_due, game_code, image, keys_held, png, scale_down, scale_up, state_slot_path, without_opposites};
+use crate::session::{Anchors, Build, Device, Paths, Recording, Rewind, SaveTimer, TouchControls, color, controls, frames_due, game_code, image, keys_held, png, report_ring, scale_down, scale_up, state_slot_path, without_opposites};
 use crate::store::Store;
 use crate::touch::{Fingers, Pad, Side, Touch};
 
@@ -220,6 +220,8 @@ pub struct Emulator {
     pub controls: Controls,
     /// The recent-frame snapshots the `rewind` action walks back through.
     pub rewind: Rewind,
+    /// The recent machine snapshots a bug report falls back to (`design/report.md`).
+    pub anchors: Anchors,
     /// The fractional part of a slow-motion frame not yet run (see `frames_for`).
     pub speed_carry: u64,
     /// The integer scale the picture last fit its window at (what `scale_up`/`down` step from
@@ -275,6 +277,8 @@ impl Emulator {
         let save_timer = save_timer(config.saves.write_after_ms);
         let timeline_capacity = config.debug.capacity();
         let rewind = Rewind::new(config.rewind.interval, config.rewind.size, config.rewind.enabled);
+        let (anchor_interval, anchor_size) = report_ring(config.report.anchor, config.report.window);
+        let anchors = Anchors::new(anchor_interval, anchor_size);
         Emulator {
             gba,
             device,
@@ -306,6 +310,7 @@ impl Emulator {
             save_timer,
             controls: Controls::default(),
             rewind,
+            anchors,
             speed_carry: 0,
             fit_scale: DEFAULT_WINDOW_SCALE,
             notice: None,
@@ -498,6 +503,7 @@ impl Emulator {
         }
         self.recording = None;
         self.rewind.clear();
+        self.anchors.clear();
         self.reset_pacing();
     }
 
@@ -614,6 +620,7 @@ impl Emulator {
         self.game_code = code;
         self.recording = None;
         self.rewind.clear();
+        self.anchors.clear();
         self.save_timer = save_timer(self.config.saves.write_after_ms);
         self.texture = None;
         self.controls.paused = false;
@@ -674,10 +681,49 @@ impl Emulator {
         match self.store.load(&path).map_err(|error| error.to_string())? {
             Some(bytes) => {
                 self.gba.load_state(&bytes).map_err(|error| error.to_string())?;
+                self.anchors.clear();
                 Ok(format!("Loaded state {slot}"))
             }
             None => Err(format!("No state in slot {slot}")),
         }
+    }
+
+    /// Package the recent past into a bug report (`design/report.md`): the oldest anchor's state
+    /// bytes and the input history from its cycle to now, as the `<name>.state` and
+    /// `<name>.replay` pair. `None` if no anchor is held (the ring is off, or nothing has run).
+    fn capture_report(&self) -> Option<(Vec<u8>, String)> {
+        let (cycle, state) = self.anchors.oldest()?;
+        let header = Header { rom_crc32: self.rom_crc32, game_code: self.game_code.clone(), state_crc32: gba_core::crc32(state) };
+        let replay = Replay { header, end: Some(self.gba.cycles()), log: self.gba.input_since(cycle) };
+        Some((state.to_vec(), replay.to_string()))
+    }
+
+    /// Write a bug report beside the save (`design/report.md`): the state + replay pair, the
+    /// current frame as a PNG, and the manifest. `Err` is why it couldn't (no anchor yet, or a
+    /// write failure).
+    fn write_report(&mut self) -> Result<String, String> {
+        let Some((state, replay)) = self.capture_report() else {
+            return Err("No report yet: nothing has run".to_string());
+        };
+        let frame = png(self.gba.frame()).map_err(|error| error.to_string())?;
+        let manifest = self.report_manifest();
+        self.store.save(&self.paths.state, &state).map_err(|error| error.to_string())?;
+        self.store.save(&self.paths.replay, replay.as_bytes()).map_err(|error| error.to_string())?;
+        self.store.save(&self.paths.screenshot, &frame).map_err(|error| error.to_string())?;
+        self.store.save(&self.paths.report, manifest.as_bytes()).map_err(|error| error.to_string())?;
+        Ok(format!("Bug report saved ({} KB state)", state.len() / 1024))
+    }
+
+    /// The report's manifest (`design/report.md`), minimal for now.
+    fn report_manifest(&self) -> String {
+        let bios = if self.web || self.config.system.bios.is_none() { "built-in" } else { "dump" };
+        format!(
+            "format = 1\nemulator = \"{}\"\n\n[rom]\ncrc32 = \"{:08x}\"\ncode = \"{}\"\n\n[bios]\nkind = \"{bios}\"\n\n[end]\ncycle = {}\n",
+            env!("CARGO_PKG_VERSION"),
+            self.rom_crc32,
+            self.game_code.as_deref().unwrap_or("-"),
+            self.gba.cycles(),
+        )
     }
 
     /// The current frame as a PNG beside the save (`screenshot`).
@@ -883,6 +929,10 @@ impl Emulator {
             }
             Action::Screenshot => {
                 let result = self.screenshot();
+                self.report(result);
+            }
+            Action::Report => {
+                let result = self.write_report();
                 self.report(result);
             }
             Action::ReplayRecord => {
@@ -1107,6 +1157,14 @@ impl Emulator {
         for frame in 0..run {
             self.gba.set_render_enabled(rewind_on || (shown && frame + 1 == run));
             self.rewind.record(&self.gba);
+            // The report anchor ring: coarse and on by default. Trim the core's input history to
+            // the same window when an anchor is taken, so it stays bounded.
+            if self.config.report.enabled && self.anchors.record(&mut self.gba) {
+                let oldest = self.anchors.oldest().map(|(cycle, _)| cycle);
+                if let Some(cycle) = oldest {
+                    self.gba.trim_history(cycle);
+                }
+            }
             self.gba.run_frame();
         }
         if run > 0 {
@@ -1583,7 +1641,7 @@ fn should_start_web_audio(web: bool, started: bool, interacted: bool) -> bool {
 /// The actions the touch menu sheet offers: the ones a phone without a keyboard can use. The
 /// actions that do nothing in the browser (`web_unavailable`) are left out.
 fn sheet_actions(web: bool) -> Vec<Action> {
-    [Action::Reset, Action::FastForwardToggle, Action::SlowMotion, Action::RewindToggle, Action::Mute, Action::VolumeUp, Action::VolumeDown]
+    [Action::Reset, Action::Report, Action::FastForwardToggle, Action::SlowMotion, Action::RewindToggle, Action::Mute, Action::VolumeUp, Action::VolumeDown]
         .into_iter()
         .filter(|action| !(web && action.web_unavailable()))
         .collect()
@@ -1607,6 +1665,7 @@ fn menubar(ui: &mut egui::Ui, hotkeys: &Hotkeys, checked: &dyn Fn(Action) -> boo
                 }
                 ui.separator();
                 item(ui, &mut clicked, Action::Screenshot, false, hotkeys);
+                item(ui, &mut clicked, Action::Report, false, hotkeys);
                 ui.separator();
                 item(ui, &mut clicked, Action::Quit, false, hotkeys);
             });

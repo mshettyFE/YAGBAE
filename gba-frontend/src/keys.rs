@@ -203,6 +203,8 @@ pub enum Action {
     /// Turn rewind's snapshot-taking on or off at run time (`[rewind] enabled`).
     RewindToggle,
     Screenshot,
+    /// Package the recent past (an anchor + the input log) into a bug report (`design/report.md`).
+    Report,
     ReplayRecord,
     TimelineToggle,
     Dump,
@@ -277,6 +279,7 @@ const FIXED: &[Fixed] = &[
     Fixed { action: Action::Rewind, name: "rewind", label: "Rewind", kind: ActionKind::Hold, default: Some(Chord::key(egui::Key::Backtick)) },
     Fixed { action: Action::RewindToggle, name: "rewind_toggle", label: "Rewind on/off", kind: ActionKind::Toggle, default: Some(Chord::shift(egui::Key::W)) },
     Fixed { action: Action::Screenshot, name: "screenshot", label: "Screenshot", kind: ActionKind::Press, default: Some(Chord::key(egui::Key::F12)) },
+    Fixed { action: Action::Report, name: "report", label: "Report a bug", kind: ActionKind::Press, default: Some(Chord::shift(egui::Key::B)) },
     Fixed { action: Action::ReplayRecord, name: "replay", label: "Replay", kind: ActionKind::Toggle, default: Some(Chord::shift(egui::Key::R)) },
     Fixed { action: Action::TimelineToggle, name: "timeline", label: "Timeline", kind: ActionKind::Toggle, default: Some(Chord::shift(egui::Key::T)) },
     Fixed { action: Action::Dump, name: "dump", label: "Dump", kind: ActionKind::Press, default: Some(Chord::shift(egui::Key::D)) },
@@ -373,6 +376,7 @@ impl Action {
                 | Action::ScaleUp
                 | Action::ScaleDown
                 | Action::Screenshot
+                | Action::Report
                 | Action::ReplayRecord
                 | Action::TimelineToggle
                 | Action::Dump

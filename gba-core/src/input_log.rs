@@ -47,6 +47,27 @@ impl InputLog {
         }
         self.changes.push(InputChange { cycle, buttons });
     }
+
+    /// A copy of the log from `cycle` on: the latest change at or before `cycle` (the set held
+    /// then) and every change after it. What a bug report's trailing window needs, so a replay can
+    /// start at an anchor without the whole session.
+    pub fn since(&self, cycle: u64) -> InputLog {
+        let start = self.last_at_or_before(cycle).unwrap_or(0);
+        InputLog { changes: self.changes[start..].to_vec() }
+    }
+
+    /// Drop changes before the last one at or before `before`, so the log stays bounded to the
+    /// window a report keeps. The kept first change still establishes the set held at `before`.
+    pub fn trim(&mut self, before: u64) {
+        if let Some(start) = self.last_at_or_before(before) {
+            self.changes.drain(..start);
+        }
+    }
+
+    /// The index of the last change at or before `cycle`, if any.
+    fn last_at_or_before(&self, cycle: u64) -> Option<usize> {
+        self.changes.iter().rposition(|change| change.cycle <= cycle)
+    }
 }
 
 /// The log's body: one `[+]<cycles> <buttons>` line per change, oldest first. The first line
@@ -165,6 +186,51 @@ mod tests {
             "gaps since the previous change, the first line absolute"
         );
         assert_eq!(text.parse::<InputLog>().unwrap(), log);
+    }
+
+    /// `since` starts at the change that establishes the set held at the cycle, then everything
+    /// after it.
+    #[test]
+    fn since_keeps_the_set_held_at_the_cycle() {
+        let mut log = InputLog::new();
+        log.record(0, Keys::default());
+        log.record(100, keys(&[Button::A]));
+        log.record(200, keys(&[Button::B]));
+        log.record(300, keys(&[Button::A, Button::B]));
+        assert_eq!(
+            log.since(250).changes(),
+            &[InputChange { cycle: 200, buttons: keys(&[Button::B]) }, InputChange { cycle: 300, buttons: keys(&[Button::A, Button::B]) }],
+            "B is held at 250, then A+B"
+        );
+    }
+
+    /// `trim` drops all but the change at the bound, so the set held there is still known.
+    #[test]
+    fn trim_drops_all_but_the_change_at_the_bound() {
+        let mut log = InputLog::new();
+        log.record(0, Keys::default());
+        log.record(100, keys(&[Button::A]));
+        log.record(200, keys(&[Button::B]));
+        log.trim(150);
+        assert_eq!(log.changes(), &[InputChange { cycle: 100, buttons: keys(&[Button::A]) }, InputChange { cycle: 200, buttons: keys(&[Button::B]) }]);
+    }
+
+    /// The console keeps its live input history, and `input_since` slices it from an anchor.
+    #[test]
+    fn the_console_records_its_input_history() {
+        use crate::gba::Gba;
+        let mut gba = Gba::new(ROM.to_vec());
+        gba.set_keys(Keys::default());
+        gba.run(20_000);
+        let at = gba.cycles();
+        gba.set_keys(keys(&[Button::A]));
+        gba.run(20_000);
+        gba.set_keys(Keys::default());
+        let since = gba.input_since(at);
+        assert_eq!(since.changes().first().map(|change| change.buttons), Some(keys(&[Button::A])), "the set held at the anchor");
+        assert_eq!(since.changes().len(), 2, "A, then released");
+        gba.trim_history(at);
+        assert_eq!(gba.history().changes().first().map(|change| change.buttons), Some(keys(&[Button::A])), "trimmed to the anchor's change");
     }
 
     /// A held set is one change, however many frames it spans.
