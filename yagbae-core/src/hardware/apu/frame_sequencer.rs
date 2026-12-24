@@ -40,7 +40,7 @@ impl SoundFrameSequencer {
     pub fn tick(&mut self) -> Tick {
         let step = self.step;
         self.step = (self.step + 1) % STEPS;
-        Tick { length: step % 2 == 0, sweep: step == 2 || step == 6, envelope: step == ENVELOPE_STEP }
+        Tick { length: step.is_multiple_of(2), sweep: step == 2 || step == 6, envelope: step == ENVELOPE_STEP }
     }
 }
 

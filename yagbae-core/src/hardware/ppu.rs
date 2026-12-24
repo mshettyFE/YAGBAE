@@ -347,7 +347,7 @@ impl Clocked for Ppu {
     fn poll(&mut self, scheduler: &mut Scheduler) {
         self.poll_dot += 1;
         // Pixel x's time is the end of its cycles: dots 4, 8, ..., 960.
-        if self.rendering == Rendering::PerPixel && self.poll_dot % CYCLES_PER_PIXEL == 0 && self.poll_dot <= HBLANK_START_DOT {
+        if self.rendering == Rendering::PerPixel && self.poll_dot.is_multiple_of(CYCLES_PER_PIXEL) && self.poll_dot <= HBLANK_START_DOT {
             scheduler.push(PpuEvent::Pixel.into(), scheduler.now);
         }
         if self.poll_dot == HBLANK_START_DOT {

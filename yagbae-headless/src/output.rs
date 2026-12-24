@@ -77,7 +77,7 @@ fn png(frame: &Frame) -> Result<Vec<u8>, png::EncodingError> {
 pub fn wav(path: &Path, sample_rate: u32, samples: &[i16]) -> Result<(), Refusal> {
     let block_align = 4u16; // two channels, 16 bits each
     let byte_rate = sample_rate * u32::from(block_align);
-    let data_len = (samples.len() * size_of::<i16>()) as u32;
+    let data_len = std::mem::size_of_val(samples) as u32;
     let mut bytes = Vec::with_capacity(44 + data_len as usize);
     bytes.extend_from_slice(b"RIFF");
     bytes.extend_from_slice(&(36 + data_len).to_le_bytes());

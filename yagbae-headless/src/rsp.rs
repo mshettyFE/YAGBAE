@@ -347,7 +347,7 @@ fn hex_word(bytes: &[u8]) -> Option<u32> {
 /// An even-length run of hex, as raw bytes. The caller decides their meaning (endianness and
 /// so on).
 fn hex_bytes(bytes: &[u8]) -> Option<Vec<u8>> {
-    if bytes.len() % 2 != 0 {
+    if !bytes.len().is_multiple_of(2) {
         return None;
     }
     let mut decoded = Vec::with_capacity(bytes.len() / 2);

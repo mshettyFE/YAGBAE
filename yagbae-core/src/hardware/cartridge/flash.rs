@@ -164,7 +164,7 @@ impl Flash {
                 self.bytes.fill(ERASED);
                 (FlashStep::Ready, Some(C::FlashEraseChip))
             }
-            (FlashStep::Unlocked { erase: true }, sector, ERASE_SECTOR) if sector as usize % SECTOR_SIZE == 0 => {
+            (FlashStep::Unlocked { erase: true }, sector, ERASE_SECTOR) if (sector as usize).is_multiple_of(SECTOR_SIZE) => {
                 let start = self.index(sector);
                 self.bytes[start..][..SECTOR_SIZE].fill(ERASED);
                 (FlashStep::Ready, Some(C::FlashEraseSector { offset: start as u32 }))

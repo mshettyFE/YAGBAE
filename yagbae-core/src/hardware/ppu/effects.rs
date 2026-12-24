@@ -87,8 +87,8 @@ impl Effects {
         match self.effect {
             Effect::None => top.color,
             Effect::Alpha => under_is_second.map_or(top.color, |under| blend(top.color, under.color, self.eva, self.evb)),
-            Effect::Brighten => per_channel(top.color, |c| c + ((CHANNEL_MAX - c) * self.evy >> SIXTEENTHS)),
-            Effect::Darken => per_channel(top.color, |c| c - (c * self.evy >> SIXTEENTHS)),
+            Effect::Brighten => per_channel(top.color, |c| c + (((CHANNEL_MAX - c) * self.evy) >> SIXTEENTHS)),
+            Effect::Darken => per_channel(top.color, |c| c - ((c * self.evy) >> SIXTEENTHS)),
         }
     }
 }

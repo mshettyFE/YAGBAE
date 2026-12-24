@@ -890,11 +890,10 @@ impl Emulator {
             }
         } else if released {
             synthetic.push(Touch { id: POINTER, phase: egui::TouchPhase::End, pos: pos.unwrap_or(egui::Pos2::ZERO) });
-        } else if down {
-            if let Some(pos) = pos {
+        } else if down
+            && let Some(pos) = pos {
                 synthetic.push(Touch { id: POINTER, phase: egui::TouchPhase::Move, pos });
             }
-        }
         synthetic
     }
 
@@ -1201,7 +1200,7 @@ impl Emulator {
     /// Whether this update draws (`video.render_every`); every update when it's 1.
     fn show_this_update(&self) -> bool {
         let every = self.config.video.render_every;
-        every <= 1 || self.updates % u64::from(every) == 0
+        every <= 1 || self.updates.is_multiple_of(u64::from(every))
     }
 
     /// After the frames ran: hand the audio callback the console's current `SOUNDBIAS` values (a

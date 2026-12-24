@@ -375,11 +375,10 @@ impl Action {
         if let Some(slot) = slot(name, "load_state_") {
             return Some(Action::LoadState(slot));
         }
-        if let Some(name) = name.strip_prefix("toggle_") {
-            if let Some(&layer) = TOGGLE_LAYERS.iter().find(|&&layer| layer_names(layer).0 == name) {
+        if let Some(name) = name.strip_prefix("toggle_")
+            && let Some(&layer) = TOGGLE_LAYERS.iter().find(|&&layer| layer_names(layer).0 == name) {
                 return Some(Action::ToggleLayer(layer));
             }
-        }
         None
     }
 

@@ -146,10 +146,7 @@ const BY_TOP_BYTE: [Option<usize>; 256] = {
 /// The entry `addr` falls in, or `None` if it's unmapped.
 /// One table lookup plus a range check
 pub fn decode(addr: u32) -> Option<&'static Mapping> {
-    let index = match BY_TOP_BYTE[(addr >> 24) as usize] {
-        Some(index) => index,
-        None => return None, // nothing lives in this 16 MB block
-    };
+    let index = BY_TOP_BYTE[(addr >> 24) as usize]?;
     let m = &GBA_MEMORY_MAP[index];
     m.contains(addr).then_some(m)
 }

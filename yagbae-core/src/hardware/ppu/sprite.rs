@@ -187,7 +187,7 @@ impl Sprite {
         let row_start = OBJ_TILES + tile * TILE_NUMBER_BYTES + (row % TILE_SIZE) * self.colors.row_bytes();
         let x = col % TILE_SIZE;
         let pixel = match self.colors {
-            TileColors::Sixteen => TilePixel { byte: row_start + x / 2, half: Some(if x % 2 == 0 { Half::Low } else { Half::High }) },
+            TileColors::Sixteen => TilePixel { byte: row_start + x / 2, half: Some(if x.is_multiple_of(2) { Half::Low } else { Half::High }) },
             TileColors::TwoFiftySix => TilePixel { byte: row_start + x, half: None },
         };
         (pixel, tile)

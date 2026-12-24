@@ -172,11 +172,10 @@ impl Input {
             if let Some((_, other)) = self.hotkeys.bindings().into_iter().find(|&(bound, other)| bound == chord && other != action) {
                 return Err(KeyTaken { chord, by: KeyUse::Action(other) });
             }
-            if !(chord.ctrl || chord.shift || chord.alt) {
-                if let Some((_, button)) = self.buttons.bindings().into_iter().find(|&(bound, _)| bound == chord.key) {
+            if !(chord.ctrl || chord.shift || chord.alt)
+                && let Some((_, button)) = self.buttons.bindings().into_iter().find(|&(bound, _)| bound == chord.key) {
                     return Err(KeyTaken { chord, by: KeyUse::Button(button) });
                 }
-            }
         }
         self.hotkeys.set(action, chord);
         Ok(())

@@ -370,7 +370,7 @@ impl DateTime {
 }
 
 fn is_leap(year: u16) -> bool {
-    year % 4 == 0 && (year % 100 != 0 || year % 400 == 0)
+    year.is_multiple_of(4) && (!year.is_multiple_of(100) || year.is_multiple_of(400))
 }
 
 fn days_in_year(year: u16) -> u64 {
@@ -398,7 +398,7 @@ fn weekday_of(days: u64) -> u64 {
 
 /// `value` (0–99) as two BCD digits.
 fn bcd(value: u8) -> u8 {
-    (value / 10) << 4 | value % 10
+    ((value / 10) << 4) | (value % 10)
 }
 
 /// Two BCD digits as their value, or `None` if a digit isn't 0–9.
