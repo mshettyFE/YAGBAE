@@ -82,3 +82,4 @@ MIT — see [`LICENSE`](LICENSE).
 
 The built-in BIOS is the [Cult-of-GBA BIOS](https://github.com/Cult-of-GBA/BIOS) (MIT)
 The test ROMs under `gba-core/tests/roms/` are from [jsmolka/gba-tests](https://github.com/jsmolka/gba-tests) (MIT)
+The bundled UI fonts (via `eframe`/`epaint`) are Ubuntu-Light under the Ubuntu Font Licence 1.0 and Hack under the SIL Open Font License 1.1
