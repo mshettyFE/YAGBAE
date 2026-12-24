@@ -1,9 +1,10 @@
 //! The browser entry: the same `Emulator` `App`, run in a canvas by `eframe`'s `WebRunner`.
-//! Gives a browser `Store` and a session to start 
+//! Gives a browser `Store` (IndexedDB, hydrated at start) and a session to start.
 
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
+use std::rc::Rc;
 
 use wasm_bindgen::prelude::*;
 use web_sys::HtmlCanvasElement;
@@ -12,22 +13,7 @@ use crate::app::{Emulator, PendingRom, Setup};
 use crate::config::Config;
 use crate::games::Games;
 use crate::session::{Build, Device, Paths, device_override, game_code};
-use crate::store::Store;
-
-/// The browser's store: in memory for now 
-#[derive(Default)]
-struct Memory(RefCell<HashMap<PathBuf, Vec<u8>>>);
-
-impl Store for Memory {
-    fn load(&self, key: &Path) -> Result<Option<Vec<u8>>, String> {
-        Ok(self.0.borrow().get(key).cloned())
-    }
-
-    fn save(&self, key: &Path, bytes: &[u8]) -> Result<(), String> {
-        self.0.borrow_mut().insert(key.to_path_buf(), bytes.to_vec());
-        Ok(())
-    }
-}
+use crate::store::{Store, WebStore};
 
 /// The handle JavaScript uses to start the app: `new WebHandle().start(canvas)`.
 #[wasm_bindgen]
@@ -49,12 +35,15 @@ impl WebHandle {
     /// Start the app on `canvas`. Call once, from JavaScript (after a user gesture, for audio).
     #[wasm_bindgen]
     pub async fn start(&self, canvas: HtmlCanvasElement) -> Result<(), JsValue> {
+        // Hydrate browser storage before the app is built: `Store` is synchronous, so the app
+        // reads its files from memory (written back in the background).
+        let files = crate::store::hydrate().await;
         // glow (plain WebGL), not wgpu's WebGL fallback: the latter hard-crashes Firefox on
         // this build. Native keeps the wgpu default.
         let options = eframe::WebOptions { renderer: eframe::Renderer::Glow, ..Default::default() };
         let pending = self.pending.clone();
         self.runner.start(canvas, options, Box::new(move |_cc| {
-            let mut emulator = emulator();
+            let mut emulator = emulator(&files);
             emulator.web_rom = Some(pending.clone());
             Ok(Box::new(emulator))
         })).await
@@ -86,10 +75,34 @@ fn device() -> Device {
     if coarse || touch { Device::Touch } else { Device::Desktop }
 }
 
-/// A session to show before a ROM is opened: the built-in BIOS, a placeholder cartridge, and the
-/// browser store. The real ROM arrives as a dropped/picked file (`open_rom`).
-fn emulator() -> Emulator {
-    let config = Config::web_default();
+/// A stored file's text, or `None` (missing, or not UTF-8).
+fn text(store: &WebStore, key: &Path) -> Option<String> {
+    store.load(key).ok().flatten().and_then(|bytes| String::from_utf8(bytes).ok())
+}
+
+/// A session to start with: the browser store, the configuration and per-game overrides read from
+/// it, the built-in BIOS, and a tiny placeholder ROM. `main.js` swaps in `default.gba` (fetched)
+/// or a picked ROM; with neither, the placeholder runs.
+fn emulator(files: &Rc<RefCell<HashMap<String, Vec<u8>>>>) -> Emulator {
+    let store = WebStore::new(files.clone());
+    let config_path = PathBuf::from("config.toml");
+    let config = match text(&store, &config_path) {
+        Some(text) => Config::parse_web(&text).unwrap_or_else(|error| {
+            log::error!("config: {error}; using the defaults");
+            Config::web_default()
+        }),
+        None => Config::web_default(),
+    };
+    let games = match text(&store, &crate::games::path(&config_path)) {
+        Some(text) => Games::parse(&text).unwrap_or_else(|error| {
+            log::error!("games: {error}; using none");
+            Games::default()
+        }),
+        None => Games::default(),
+    };
+
+    // A real (tiny) placeholder, not an empty ROM: with `skip_boot`, an empty Game Pak reads open
+    // bus and the CPU executes into the BIOS.
     let rom = include_bytes!(concat!(env!("CARGO_MANIFEST_DIR"), "/../gba-core/tests/roms/ppu-hello.gba")).to_vec();
     let build = Build { rom: rom.clone(), bios: gba_core::BUILT_IN_BIOS.to_vec(), skip_boot: true, backup_type: None, rtc: false };
     Emulator::new(Setup {
@@ -98,13 +111,13 @@ fn emulator() -> Emulator {
         web: true,
         audio: None,
         config,
-        config_path: PathBuf::from("config.toml"),
-        store: Box::<Memory>::default(),
+        config_path,
+        store: Box::new(store),
         paths: Paths::new(Path::new("game.gba"), None, false),
         build,
         rom_crc32: gba_core::crc32(&rom),
         game_code: game_code(&rom),
-        games: Games::default(),
+        games,
         rom_dialog: None,
     })
 }

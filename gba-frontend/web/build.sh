@@ -13,6 +13,10 @@ root="$(dirname "$(dirname "$web_dir")")"
 cd "$root"
 
 cargo build --profile wasm-release --target wasm32-unknown-unknown -p gba-frontend --lib
+
+# Clean first: wasm-bindgen only adds to `pkg`, so a snippet from an earlier build (e.g. a moved
+# `inline_js` block) would otherwise linger, unused.
+rm -rf "$web_dir/pkg"
 wasm-bindgen --target web --no-typescript \
   --out-dir "$web_dir/pkg" \
   "target/wasm32-unknown-unknown/wasm-release/gba_frontend.wasm"

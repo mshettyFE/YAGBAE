@@ -271,10 +271,12 @@ impl From<TimelineCapacity> for Timeline {
 impl Config {
     /// The defaults as a table: what a file is merged onto.
     pub fn defaults() -> Table {
-        match Value::try_from(Config::default()) {
-            Ok(Value::Table(table)) => table,
-            other => unreachable!("the defaults serialize to a table, not {other:?}"),
-        }
+        table_of(&Config::default())
+    }
+
+    /// The browser's defaults as a table (see `parse_web`).
+    pub fn web_defaults() -> Table {
+        table_of(&Config::web_default())
     }
 
     /// The defaults as a file (what `--write-config` writes). Settings that are `None` by
@@ -314,8 +316,18 @@ impl Config {
     /// The configuration a file's `text` gives: its tables merged onto the defaults, then
     /// checked. Syntax errors have their line; the rest name the key.
     pub fn parse(text: &str) -> Result<Config, String> {
+        Config::parse_onto(text, Config::defaults())
+    }
+
+    /// Like `parse`, but onto the **web** defaults: the browser unbinds the actions that do
+    /// nothing there, so a stored file doesn't silently re-bind them.
+    pub fn parse_web(text: &str) -> Result<Config, String> {
+        Config::parse_onto(text, Config::web_defaults())
+    }
+
+    /// `text` merged onto `table`, then checked.
+    fn parse_onto(text: &str, mut table: Table) -> Result<Config, String> {
         let file: Table = text.parse().map_err(|error: toml::de::Error| error.to_string())?;
-        let mut table = Config::defaults();
         merge(&mut table, file);
         Config::from_table(table)
     }
@@ -348,6 +360,14 @@ impl Config {
         }
         config.input.check()?;
         Ok(config)
+    }
+}
+
+/// A configuration as a table (the defaults are what a file is merged onto).
+fn table_of(config: &Config) -> Table {
+    match Value::try_from(config.clone()) {
+        Ok(Value::Table(table)) => table,
+        other => unreachable!("a configuration serializes to a table, not {other:?}"),
     }
 }
 

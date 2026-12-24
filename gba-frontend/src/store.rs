@@ -39,5 +39,11 @@ impl Store for Files {
     }
 }
 
+/// The browser store: IndexedDB, hydrated into memory (see `web.rs`).
+#[cfg(target_arch = "wasm32")]
+mod web;
+#[cfg(target_arch = "wasm32")]
+pub use web::{WebStore, hydrate};
+
 #[cfg(test)]
 mod tests;

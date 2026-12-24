@@ -40,6 +40,16 @@ fn the_web_defaults() {
     assert_eq!(config.checked(), Ok(config.clone()));
 }
 
+/// A stored file parsed on the web keeps the web defaults: the actions that do nothing there stay
+/// unbound, with the file's changes merged on top.
+#[test]
+fn the_web_parse_keeps_the_web_defaults() {
+    assert_eq!(Config::parse_web(""), Ok(Config::web_default()));
+    let config = Config::parse_web("[video]\nscale = 4\n").unwrap();
+    assert_eq!(config.video.scale, 4);
+    assert_eq!(config.input.hotkeys.get(Action::Quit), None, "Quit stays unbound on the web");
+}
+
 #[test]
 fn the_debug_table_sets_the_timeline() {
     let config = Config::parse("[debug]\non = true\n\n[debug.timeline]\nevents = 8\n").unwrap();

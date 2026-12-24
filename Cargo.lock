@@ -1440,6 +1440,7 @@ dependencies = [
  "eframe",
  "egui",
  "gba-core",
+ "js-sys",
  "log",
  "png",
  "rfd",
