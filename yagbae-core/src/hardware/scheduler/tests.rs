@@ -69,8 +69,7 @@ fn cancel_and_next_due() {
 /// are due straight away.
 #[test]
 fn past_events_are_due_immediately() {
-    let mut s = Scheduler::default();
-    s.now = 100;
+    let mut s = Scheduler { now: 100, ..Scheduler::default() };
     s.schedule(HBLANK_START, 60);
     s.schedule(LINE_END, 100);
     assert_eq!(s.drain_due(), [(60, HBLANK_START), (100, LINE_END)]);

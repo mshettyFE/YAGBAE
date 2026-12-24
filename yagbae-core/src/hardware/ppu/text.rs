@@ -278,11 +278,11 @@ impl Ppu {
         let position = background.map_position_at(bg_x, bg_y);
         let entry = MapEntry::new(self.video.read(Region::Vram, position.entry as u32));
         let mut colors = [None; TILE_SIZE];
-        for px in 0..TILE_SIZE {
+        for (px, color) in colors.iter_mut().enumerate() {
             // Screen in-tile `px` reads the mirrored tile pixel (both flips applied).
             let pixel = background.tile_pixel(entry.tile, entry.flipped((px, position.in_tile.1)));
             let byte: u8 = self.video.read(Region::Vram, pixel.byte as u32);
-            colors[px] = entry
+            *color = entry
                 .palette_entry(background.colors, pixel.index(byte))
                 .map(|palette_entry| self.video.read(Region::Palette, palette_entry as u32 * size_of::<u16>() as u32));
         }

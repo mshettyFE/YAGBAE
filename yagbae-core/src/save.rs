@@ -199,7 +199,7 @@ pub(crate) fn load(gba: &mut Gba, bytes: &[u8]) -> Result<(), StateError> {
 pub(crate) mod byte_slice {
     use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
-    pub fn serialize<S: Serializer>(value: &Box<[u8]>, serializer: S) -> Result<S::Ok, S::Error> {
+    pub fn serialize<S: Serializer>(value: &[u8], serializer: S) -> Result<S::Ok, S::Error> {
         serde_bytes::Bytes::new(value).serialize(serializer)
     }
 
@@ -212,7 +212,7 @@ pub(crate) mod byte_slice {
 pub(crate) mod boxed_array {
     use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
-    pub fn serialize<S: Serializer, T: Serialize, const N: usize>(value: &Box<[T; N]>, serializer: S) -> Result<S::Ok, S::Error> {
+    pub fn serialize<S: Serializer, T: Serialize, const N: usize>(value: &[T; N], serializer: S) -> Result<S::Ok, S::Error> {
         value.as_slice().serialize(serializer)
     }
 

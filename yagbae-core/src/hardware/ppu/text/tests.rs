@@ -380,8 +380,8 @@ mod drawing {
             hw.poke(BACKDROP, BACKDROP_COLOR);
             write_tile4(&mut hw, 1, index1);
             write_tile4(&mut hw, 2, index2);
-            for n in 0..4 {
-                hw.poke(bgcnt(n), priorities[n] | screen_base(n));
+            for (n, &priority) in priorities.iter().enumerate() {
+                hw.poke(bgcnt(n), priority | screen_base(n));
                 fill_map(&mut hw, n, 1);
             }
             hw.poke(DISPCNT, shown.iter().fold(mode, |dispcnt, n| dispcnt | 1 << (8 + n)));

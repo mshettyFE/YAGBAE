@@ -259,6 +259,11 @@ impl Rewind {
         self.states.len()
     }
 
+    /// Whether no snapshots are held.
+    pub fn is_empty(&self) -> bool {
+        self.states.is_empty()
+    }
+
     /// Whether snapshots are being kept.
     pub fn enabled(&self) -> bool {
         self.enabled
@@ -328,6 +333,11 @@ impl Anchors {
     /// How many snapshots are held, for the overlay.
     pub fn len(&self) -> usize {
         self.states.len()
+    }
+
+    /// Whether no snapshots are held.
+    pub fn is_empty(&self) -> bool {
+        self.states.is_empty()
     }
 }
 

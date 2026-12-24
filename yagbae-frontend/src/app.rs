@@ -133,6 +133,9 @@ fn dropped_rom(ctx: &egui::Context) -> Option<(PathBuf, Vec<u8>)> {
 /// supplies one (`rfd`); the web and tests have none, and a dropped file works everywhere.
 pub type RomDialog = fn() -> Result<Option<(PathBuf, Vec<u8>)>, String>;
 
+/// The native picker's thread result: the chosen ROM's path and bytes, or `None` if cancelled.
+pub type PickedRom = Result<Option<(PathBuf, Vec<u8>)>, String>;
+
 /// A ROM the web picker handed over, waiting for the next `logic` to open it: the browser picker
 /// is asynchronous, so it can't call `open_rom` directly. Native never sets one.
 pub type PendingRom = std::rc::Rc<std::cell::RefCell<Option<(String, Vec<u8>)>>>;
@@ -200,7 +203,7 @@ pub struct Emulator {
     pub rom_dialog: Option<RomDialog>,
     /// The running picker's thread, while it's open: `logic` polls it each frame (the dialog
     /// blocks its own thread, not the UI's).
-    pending_rom: Option<Receiver<Result<Option<(PathBuf, Vec<u8>)>, String>>>,
+    pending_rom: Option<Receiver<PickedRom>>,
     /// The player's pause state when the picker opened, put back once it closes (the game is
     /// held paused while choosing a ROM).
     paused_before_rom: Option<bool>,
@@ -890,10 +893,9 @@ impl Emulator {
             }
         } else if released {
             synthetic.push(Touch { id: POINTER, phase: egui::TouchPhase::End, pos: pos.unwrap_or(egui::Pos2::ZERO) });
-        } else if down
-            && let Some(pos) = pos {
-                synthetic.push(Touch { id: POINTER, phase: egui::TouchPhase::Move, pos });
-            }
+        } else if down && let Some(pos) = pos {
+            synthetic.push(Touch { id: POINTER, phase: egui::TouchPhase::Move, pos });
+        }
         synthetic
     }
 

@@ -233,7 +233,6 @@ mod tests {
     const ALL_MODES: [Mode; 7] = [Mode::User, Mode::Fiq, Mode::Irq, Mode::Supervisor, Mode::Abort, Mode::Undefined, Mode::System];
 
     /// Which physical register `(mode, reg)` refers to, written straight from the ARM7TDMI manual
-
     fn physical_register(mode: Mode, reg: Reg) -> (&'static str, u32) {
         let r = reg as u32;
         let bank = match (mode, r) {

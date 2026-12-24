@@ -120,8 +120,11 @@ fn a_lone_terminate_is_accepted() {
     assert!(write_byte(&mut flash, 0, 0x42), "and the next command works");
 }
 
+/// One `unexpected_writes` case: a label, a chip size, and its writes.
+type WriteCase = (&'static str, FlashSize, Vec<(u32, u8)>);
+
 /// Writes whose last no command expects, on a chip of the given size.
-fn unexpected_writes() -> [(&'static str, FlashSize, Vec<(u32, u8)>); 6] {
+fn unexpected_writes() -> [WriteCase; 6] {
     let unlock = |command: u8| vec![(0x5555, 0xAA), (0x2AAA, 0x55), (0x5555, command)];
     [
         ("data, as if SRAM", FlashSize::K64, vec![(0x10, 0x00)]),

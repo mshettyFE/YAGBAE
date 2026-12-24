@@ -352,6 +352,7 @@ fn equivalent(a: u32, b: u32, thumb: bool) -> bool {
 /// - `adds rd, rd, #imm` (format 2) -> `adds rd, #imm` (format 3), likewise `subs`;
 /// - a high-register-format CMP of two low registers -> the ALU format's CMP;
 /// - `ldmia rb, {rb}` (one register, no writeback) -> `ldr rb, [rb]`;
+///
 /// and BX's should-be-zero Rd field (only a comment) cleared.
 fn normalized_thumb(opcode: u16) -> ThumbInstruction {
     use ThumbInstruction as T;
@@ -382,11 +383,14 @@ fn normalized(opcode: u32) -> ArmInstruction {
                 // `as` treats `add rd, pc, #x` as an address calculation and, for large x, writes
                 // `sub rd, pc, #-x` instead: the same value modulo 2^32, and without S no flags
                 // to tell them apart. So such an ADD compares as that SUB.
-                if i.op == AluOp::Add && i.rn == Reg::PC && !i.set_flags
-                    && let Some(negated) = encodable(imm.rotated().wrapping_neg()) {
-                        i.op = AluOp::Sub;
-                        *imm = negated;
-                    }
+                if i.op == AluOp::Add
+                    && i.rn == Reg::PC
+                    && !i.set_flags
+                    && let Some(negated) = encodable(imm.rotated().wrapping_neg())
+                {
+                    i.op = AluOp::Sub;
+                    *imm = negated;
+                }
             }
             match i.op {
                 AluOp::Tst | AluOp::Teq | AluOp::Cmp | AluOp::Cmn => i.rd = Reg::R0,

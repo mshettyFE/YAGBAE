@@ -60,6 +60,7 @@ impl VideoMemory {
     /// - palette RAM and background VRAM, on a 16-bit bus, can't write a single byte: a byte
     ///   write lands in both bytes of its halfword;
     /// - object VRAM and OAM ignore byte writes.
+    ///
     /// `bitmap_mode`: `DISPCNT` is in a bitmap mode (3–5), so object VRAM starts later.
     pub fn write<T: Width>(&mut self, region: Region, offset: u32, data: T, bitmap_mode: bool) {
         match region {

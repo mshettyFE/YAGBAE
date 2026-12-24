@@ -67,7 +67,6 @@ impl Control {
 
     /// One output: each enabled PSG channel scaled by the shared gain, then each enabled FIFO
     /// at its share, summed, lifted by the bias and clipped.
-
     fn mix_output(&self, output: &OutputMix, sources: Sources) -> u16 {
         let mut sum: Level = 0;
         for (channel, &level) in sources.psg.iter().enumerate() {

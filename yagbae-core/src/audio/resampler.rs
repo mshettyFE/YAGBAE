@@ -97,6 +97,7 @@ impl Resampler {
 
     /// The next output sample, or `None` while the kernel's look-ahead isn't buffered yet (push
     /// more and ask again). Never blocks.
+    #[allow(clippy::should_implement_trait, reason = "a push-driven pull API, not a collection iterator")]
     pub fn next(&mut self) -> Option<Sample> {
         let len = self.buffer.len();
         if self.position + self.half >= len as f64 {

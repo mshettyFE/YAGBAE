@@ -81,7 +81,6 @@ pub enum Source {
 /// increasing counts (never wrapped), so `written - read` is the length and `count & mask`
 /// indexes the slot; the difference also distinguishes full from empty without a spare slot.
 ///
-
 /// The length is always far below half the range, so a wrapping difference is the true length;
 struct Inner {
     slots: Box<[AtomicU32]>,

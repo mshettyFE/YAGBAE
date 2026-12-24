@@ -524,8 +524,8 @@ impl Apu {
     /// the non-empty case (and the half-empty DMA request); repeating is the modelling choice,
     /// the alternatives being silence or a mute.
     pub fn timer_overflow(&mut self, timer: usize, dma: &mut Dma) {
-        for channel in 0..2 {
-            if FIFO_TIMER[channel].get(self.stored[SOUNDCNT_H_AT]) as usize != timer {
+        for (channel, &fifo_timer) in FIFO_TIMER.iter().enumerate() {
+            if fifo_timer.get(self.stored[SOUNDCNT_H_AT]) as usize != timer {
                 continue;
             }
             let fifo = if channel == 0 { &mut self.fifo_a } else { &mut self.fifo_b };

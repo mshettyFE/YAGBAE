@@ -48,7 +48,7 @@ fn is_arm_data_processing(op: u32) -> bool {
         // bits 7 and 4 both set with a register operand: multiply, swap, halfword transfer
         && !(!immediate && bit(op, 7) && bit(op, 4))
         // compare opcodes without S: MRS, MSR, BX
-        && !(compare_opcode && !set_flags)
+        && (!compare_opcode || set_flags)
 }
 
 /// ARM class 1, data processing. Every combination of the class-determining bits

@@ -47,8 +47,8 @@ impl CPU {
         let pc_changed = registers[15] != self.pc();
         let refetch = pc_changed || new.thumb != old.thumb;
 
-        for index in 0..15 {
-            self.registers.write(Reg::from_index(index as u32), mode, registers[index]);
+        for (index, register) in registers.iter().enumerate().take(15) {
+            self.registers.write(Reg::from_index(index as u32), mode, *register);
         }
         self.set_status_register(new);
 
