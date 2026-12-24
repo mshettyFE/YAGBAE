@@ -250,8 +250,9 @@ absolute ones; no `~`), and there are no comments to keep.
      text in browser storage under a key each, no paths; save files in browser storage
      (IndexedDB for bytes), keyed by ROM name or hash, no atomic write needed, plus export /
      import buttons since a browser can clear its storage; a picked BIOS kept the same way;
-     `--write-config`, `--licenses` and exit codes become a settings view, an about panel, and
-     errors in the UI or the console.
+     `--write-config`, `--licenses` and exit codes become a settings view, an about panel (**done**:
+     `Help ▸ About`, showing the version and the built-in BIOS's licence), and errors in the UI or
+     the console.
    - **Time** (done): `std::time::Instant::now()` panics on `wasm32-unknown-unknown`, so
      `main.rs` and `app.rs` use `web-time`'s `Instant` (the same as `std`'s natively). The
      pacing maths is unchanged.

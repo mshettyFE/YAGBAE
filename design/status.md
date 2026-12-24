@@ -50,7 +50,9 @@ Done: the wasm build (glow renderer, static output, `wasm-opt`), on-the-fly devi
 the desktop/touch layout split, touch controls (multi-touch + mouse fallback), web keybindings
 (the meaningless actions unbound/refused), baked-in BIOS and oversized-ROM refusal, pause when
 hidden, the default ROM + Open ROM picker, the touch menu sheet, the save-state panel with
-thumbnails, browser storage (IndexedDB `WebStore`), and Web Audio (gesture-unlocked).
+thumbnails (plus quick save/load and per-slot timestamps), browser storage (IndexedDB `WebStore`),
+Web Audio (gesture-unlocked), and an **About** panel (`Help ▸ About`) with the built-in BIOS's
+licence.
 
 Left: **"fill" (non-integer) scaling**; an **in-app settings view** (edit the config in-app);
 **export/import** for saves/states/reports (browser storage is clearable); **route the menu's

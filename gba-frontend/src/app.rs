@@ -238,6 +238,8 @@ pub struct Emulator {
     /// it is, and each slot's cached preview and whether it holds a state.
     pub states_open: bool,
     pub states_paused_before: Option<bool>,
+    /// The About window (`Help ▸ About` / the touch sheet): the version and the BIOS licence.
+    pub about_open: bool,
     slot_present: [bool; 9],
     slot_textures: [Option<TextureHandle>; 9],
     slot_times: [Option<String>; 9],
@@ -322,6 +324,7 @@ impl Emulator {
             sheet_paused_before: None,
             states_open: false,
             states_paused_before: None,
+            about_open: false,
             slot_present: [false; 9],
             slot_textures: std::array::from_fn(|_| None),
             slot_times: std::array::from_fn(|_| None),
@@ -1354,6 +1357,28 @@ impl Emulator {
         }
     }
 
+    /// The About window (`Help ▸ About` / the touch sheet): the version, what the app is, and the
+    /// built-in BIOS's licence.
+    fn about_window(&mut self, ctx: &egui::Context) {
+        if !self.about_open {
+            return;
+        }
+        let mut open = self.about_open;
+        egui::Window::new("About").open(&mut open).resizable(false).show(ctx, |ui| {
+            ui.set_max_width(460.0);
+            ui.heading(format!("gba-redux {}", env!("CARGO_PKG_VERSION")));
+            ui.label("A Game Boy Advance emulator. Because we definitely needed another one of these.");
+            ui.separator();
+            ui.label("The built-in BIOS is the Cult-of-GBA BIOS (MIT):");
+            ui.hyperlink_to("github.com/Cult-of-GBA/BIOS", "https://github.com/Cult-of-GBA/BIOS");
+            ui.add_space(4.0);
+            egui::ScrollArea::vertical().max_height(220.0).show(ui, |ui| {
+                ui.add(egui::Label::new(egui::RichText::new(gba_core::BUILT_IN_BIOS_LICENSE).monospace().size(11.0)).wrap());
+            });
+        });
+        self.about_open = open;
+    }
+
     /// The key-remap window (`Input ▸ Remap keys…`): every button and action with its binding,
     /// each clickable to arm the next key press. Changes go through the same `Input` checks the
     /// file does, so an inconsistency is refused with a message rather than kept.
@@ -1441,6 +1466,9 @@ impl Emulator {
         }
         if clicks.states {
             self.open_states(ui.ctx());
+        }
+        if clicks.about {
+            self.about_open = true;
         }
         self.picture_panel(ui);
     }
@@ -1532,6 +1560,10 @@ impl Emulator {
                     if ui.add_sized([ui.available_width(), 40.0], egui::Button::new("Save states")).clicked() {
                         self.sheet_open = false;
                         self.open_states(ctx);
+                    }
+                    if ui.add_sized([ui.available_width(), 40.0], egui::Button::new("About")).clicked() {
+                        self.sheet_open = false;
+                        self.about_open = true;
                     }
                     if ui.add_sized([ui.available_width(), 40.0], egui::Button::new("Close")).clicked() {
                         self.sheet_open = false;
@@ -1633,6 +1665,7 @@ impl eframe::App for Emulator {
         }
         self.remap_window(ui.ctx());
         self.states_window(ui.ctx());
+        self.about_window(ui.ctx());
     }
 
     // Specify on_exit for both frontends b/c the call sig is different
@@ -1654,6 +1687,7 @@ struct MenuClicks {
     actions: Vec<Action>,
     remap: bool,
     states: bool,
+    about: bool,
 }
 
 /// Whether the web build should start sound on this update: once, on the first user gesture (the
@@ -1679,6 +1713,7 @@ fn menubar(ui: &mut egui::Ui, hotkeys: &Hotkeys, checked: &dyn Fn(Action) -> boo
     let mut clicked = Vec::new();
     let mut remap = false;
     let mut states = false;
+    let mut about = false;
     egui::Panel::top("menubar").show(ui, |ui| {
         egui::MenuBar::new().ui(ui, |ui| {
             ui.menu_button("File", |ui| {
@@ -1730,9 +1765,15 @@ fn menubar(ui: &mut egui::Ui, hotkeys: &Hotkeys, checked: &dyn Fn(Action) -> boo
                     }
                 });
             });
+            ui.menu_button("Help", |ui| {
+                if ui.button("About gba-redux…").clicked() {
+                    about = true;
+                    ui.close();
+                }
+            });
         });
     });
-    MenuClicks { actions: clicked, remap, states }
+    MenuClicks { actions: clicked, remap, states, about }
 }
 
 /// One menu item: `✓` when `checked`, the action's chord shown on the right. Pushes the action
