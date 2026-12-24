@@ -1,9 +1,10 @@
-# Web frontend (display spike)
+# Web frontend
 
-The wasm build of the frontend, run in a browser by `eframe`'s `WebRunner`. This is a spike:
-it embeds a visual test ROM (`ppu-hello.gba`, which draws "Hello world!") so the browser shows
-pixels with no file picker, storage or audio yet — but it does have the **touch-controls** layer
-and the **desktop/touch layout** split.
+The wasm build of the frontend, run in a browser by `eframe`'s `WebRunner`. It has the
+**touch-controls** layer and the **desktop/touch layout** split, browser storage (IndexedDB),
+Web Audio (gesture-unlocked), the ROM picker (a `default.gba` fetch or the **Open ROM** button),
+the touch menu sheet, and the save-state panel with thumbnails. What's left is tracked in
+`design/status.md` and `design/wasm_mobile_build.md`.
 
 ## Prerequisites
 
@@ -20,8 +21,9 @@ gba-frontend/web/build.sh   # cargo build + wasm-bindgen into ./pkg
 gba-frontend/web/serve.sh   # http://localhost:8000
 ```
 
-Open <http://localhost:8000> and you should see "Hello world!". The browser console (and the
-page, on failure) shows errors.
+Open <http://localhost:8000>; the wasm's built-in placeholder ROM runs until a game is opened.
+Drop a `default.gba` next to the page (or in `pkg/`) to boot straight into it, or use the
+**Open ROM** button. The browser console (and the page, on failure) shows errors.
 
 ## Forcing the layout
 
@@ -54,8 +56,9 @@ actions that have no place on the web, and the rebind path refuses them:
 - `Quit`, `Fullscreen` — window commands eframe's web backend ignores (`Window.close` can't close
 a tab; fullscreen would need the Fullscreen API);
 - `ScaleUp` / `ScaleDown` — the browser owns zoom, and the canvas fills the viewport;
-- `Screenshot`, `Dump`, `ReplayRecord`, save/load state — they write host files, and the web has
-  no file model yet (save states return once browser storage and export exist);
+- `Screenshot`, `Dump`, `ReplayRecord`, and the `F`-key save-state slots — they write host files
+  the web can't reach yet (the save-state *panel* and quick save/load do work, over browser
+  storage);
 - `TimelineToggle`, `ToggleLayer`, `Overlay`, `FrameAdvance` — debug tooling, and the web build is
   for playing.
 

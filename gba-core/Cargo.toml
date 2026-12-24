@@ -2,6 +2,8 @@
 name = "gba-core"
 version.workspace = true
 edition.workspace = true
+license.workspace = true
+description = "An accurate Game Boy Advance emulator core."
 
 [dependencies]
 # Serializing the core's plain value types (`BackupType`, ...): a frontend's configuration, a

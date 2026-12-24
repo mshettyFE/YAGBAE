@@ -370,7 +370,9 @@ impl Action {
     /// - actions that write host files with no web file model (`Screenshot`, `Dump`, the replay
     ///   pair, and the save-state slots);
     /// - debug tooling when the web build is for playing (`TimelineToggle`, the layer toggles,
-    ///   the overlay, frame advance).
+    ///   the overlay, frame advance);
+    /// - actions whose entry point is the browser's own UI rather than the app's (`OpenRom`: the
+    ///   corner **Open ROM** `<label>`, so the menu item and hotkey have no place).
     ///
     /// `Config::web_default` unbinds these, and the rebind path refuses them. Remove an entry
     /// once the web side supports it (e.g. save states once browser storage and export exist).
@@ -381,6 +383,7 @@ impl Action {
                 | Action::Fullscreen
                 | Action::ScaleUp
                 | Action::ScaleDown
+                | Action::OpenRom
                 | Action::Screenshot
                 | Action::Report
                 | Action::ReplayRecord

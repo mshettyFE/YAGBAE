@@ -2,6 +2,8 @@
 name = "gba-frontend"
 version.workspace = true
 edition.workspace = true
+license.workspace = true
+description = "The native and browser frontend for the GBA Redux emulator."
 
 # The shared app and its pieces. The native binary (`src/main.rs`) and the wasm entry
 # (`src/web.rs`, via `WebRunner`) both use it. `cdylib` is what `wasm-bindgen` consumes.

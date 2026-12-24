@@ -81,8 +81,10 @@ names them and `Config::web_default` unbinds them; the rebind path refuses them.
 - `TimelineToggle`, `ToggleLayer`, `Overlay`, `FrameAdvance` — debug tooling, and the web build is
   for playing.
 
-Everything else (fast-forward, pause, reset, open ROM, slow motion, rewind, mute, volume) keeps
-its native binding. The actions still appear in the menu, unbound; hiding them is separate.
+Everything else (fast-forward, pause, reset, slow motion, rewind, mute, volume) keeps its native
+binding. The actions still appear in the menu, unbound; hiding them is separate. **`OpenRom` is
+the exception**: it is `web_unavailable` (the browser's own picker stands in), so its File-menu
+item is left out and `Ctrl+O` is unbound.
 
 ## ROM upload: threat model
 
@@ -138,8 +140,9 @@ immediately. At deploy time a `default.gba` next to the page (`main.js` fetches 
 "no-cache"`) replaces the placeholder — one file, no rebuild. The user's own ROMs come from a
 small corner **Open ROM** label (`<label for="rom">`, safe-area inset, always available): a real
 label so the browser opens the picker natively, since Safari blocks a programmatic `.click()` on a
-hidden input. The desktop menu's Open ROM and the mobile menu sheet can point at the same input
-later. A "Recent" list is still open, and needs `WebStore`.
+hidden input. On the web the desktop menu's **Open ROM** is left out and `Ctrl+O` unbound
+(`Action::OpenRom` is `web_unavailable`), so the corner label is the single web entry point. A
+"Recent" list is still open, and needs `WebStore`.
 
 **Playing.** Full-bleed picture + reserved control bands + one floating menu button (translucent,
 auto-fading) and a pause button, both inset by `env(safe-area-inset-*)`:

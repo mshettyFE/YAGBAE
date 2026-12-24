@@ -2,6 +2,8 @@
 name = "gba-headless"
 version.workspace = true
 edition.workspace = true
+license.workspace = true
+description = "A windowless GBA runner driven over GDB's Remote Serial Protocol."
 
 [[bin]]
 name = "gba-headless"

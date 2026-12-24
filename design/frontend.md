@@ -206,7 +206,7 @@ absolute ones; no `~`), and there are no comments to keep.
    | Scale up / down | Ctrl+= / Ctrl+- | press | **done**: `video.scale`, written back, stepping from the window's fit |
    | FPS / speed overlay | F10 | toggle | **done**: an egui overlay (rate, volume, underruns, dropped samples, rewind depth) |
    | Layer toggles (BG0-3, OBJ) | Ctrl+1-5 | toggle | **done**: `Gba::set_layer_hidden` (a PPU view switch), under Debug ▸ Layers |
-   | Open ROM | Ctrl+O | press | **done**: `rfd` natively (`rom_dialog`); a dropped file opens a ROM everywhere |
+   | Open ROM | Ctrl+O | press | **done**: `rfd` natively (`rom_dialog`), and a dropped file opens a ROM everywhere; on the web the corner **Open ROM** `<label>`/`<input>` is the entry point, and the action is `web_unavailable` (no menu item or hotkey) |
    | Quit | Ctrl+Q | press | **done**: closes the window (`ViewportCommand::Close`) |
    | Replay record on/off | Shift+R | toggle | **done**: capture the state + log; write `<rom>.replay` + `<rom>.state` (`debugger.md`); F7 is a state slot |
    | Timeline toggle | Shift+T | toggle | **done**: tracing on/off (`debugger.md`) |
@@ -288,9 +288,11 @@ absolute ones; no `~`), and there are no comments to keep.
 
 ## Open
 
-- A **browser file input** for Open ROM on the web: native uses `rfd` (`rom_dialog`), but wasm
-  still only opens a dropped file. `open_rom` takes the ROM's bytes and a name, so the web picker
-  just supplies those.
+- ~~A **browser file input** for Open ROM on the web~~ — **done**: a corner `<label for="rom">`
+  **Open ROM** button opens a hidden `<input type="file">`, and `main.js` hands the bytes to
+  `WebHandle::open_rom` (`wasm_mobile_build.md`). It is the only web entry point: `Action::OpenRom`
+  is `web_unavailable` (the File menu drops it and `Ctrl+O` is unbound, since `rom_dialog` is
+  `None` on the web).
 - Whether `missing_hardware()` should be reported at exit, as a hint about what a game used
   that isn't emulated.
 - A per-game key by ROM hash, for hacks and revisions sharing a game code.

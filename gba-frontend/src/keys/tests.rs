@@ -119,19 +119,20 @@ fn every_action_has_one_unique_name() {
 }
 
 /// The browser build has no place for the window commands, the native scaling, the host-file
-/// writes and the debug tooling; gameplay and run-control actions do make sense.
+/// writes, the debug tooling and the Open ROM menu/hotkey (the browser's own picker stands in);
+/// gameplay and run-control actions do make sense.
 #[test]
 fn web_unavailable_actions() {
     let unavailable = [
         Action::Quit, Action::Fullscreen, Action::ScaleUp, Action::ScaleDown, Action::Screenshot, Action::Report,
         Action::ReplayRecord, Action::TimelineToggle, Action::Dump, Action::Overlay, Action::FrameAdvance,
-        Action::ToggleLayer(Layer::Bg0), Action::SaveState(1), Action::LoadState(9),
+        Action::ToggleLayer(Layer::Bg0), Action::SaveState(1), Action::LoadState(9), Action::OpenRom,
     ];
     for action in unavailable {
         assert!(action.web_unavailable(), "{action:?}");
     }
     let available = [
-        Action::FastForward, Action::FastForwardToggle, Action::Pause, Action::Reset, Action::OpenRom,
+        Action::FastForward, Action::FastForwardToggle, Action::Pause, Action::Reset,
         Action::SlowMotion, Action::Rewind, Action::RewindToggle, Action::Mute, Action::VolumeUp, Action::VolumeDown,
     ];
     for action in available {

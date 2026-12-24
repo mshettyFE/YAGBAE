@@ -38,8 +38,10 @@ the doc that owns it.
 - **In-place debugging** (step 6, optional): serve RSP from a running frontend.
 - **Browser (WASM) + mobile** (step 7): **largely done** — see the section below and
   `wasm_mobile_build.md` for the per-piece status. What's left is listed there.
-- **Open ROM (web)** (`frontend.md` Open): the file picker works (a `<label>` opens the input),
-  but the **menu's Open ROM** doesn't route to it yet (native uses `rfd`).
+- **Open ROM (web)** (`frontend.md` Open): **done** — the corner **Open ROM** `<label>` opens a
+  hidden `<input type="file">` and `main.js` hands the bytes to `WebHandle::open_rom`. That is the
+  only web entry point: `Action::OpenRom` is `web_unavailable` (no menu item, no `Ctrl+O`), since
+  `rom_dialog` is `None` on the web.
 - **Save states**: the slot panel is done, with **thumbnails**, **per-slot timestamps** and
   **quick save/load** (`QuickSave`/`QuickLoad`, the most recently used slot; `savestate.md`,
   `wasm_mobile_build.md`). Still open: an auto-"resume" state.
@@ -56,8 +58,8 @@ licence.
 
 Left: **"fill" (non-integer) scaling**; an **in-app settings view** (edit the config in-app); the
 **browser download/pick plumbing** for export/import (the bundle format itself is done — see
-below); **route the menu's Open ROM** to the picker; polish (safe areas, auto-hiding chrome,
-haptics); and the **persist the ROM** decision (resume, off by default).
+below); polish (safe areas, auto-hiding chrome, haptics); and the **persist the ROM** decision
+(resume, off by default).
 
 **Export/import** (`store::bundle`): a game's files as one flat, uncompressed **CBOR** item with a
 fixed magic/version and a **whitelist** of the game's own keys — an imported file can only write the

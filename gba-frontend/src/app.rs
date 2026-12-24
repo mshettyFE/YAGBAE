@@ -1469,7 +1469,7 @@ impl Emulator {
     fn ui_desktop(&mut self, ui: &mut egui::Ui) {
         let clicks = {
             let checked = |action: Action| self.checked(action);
-            menubar(ui, &self.hotkeys, &checked)
+            menubar(ui, &self.hotkeys, self.web, &checked)
         };
         self.menu_actions.extend(clicks.actions);
         if clicks.remap {
@@ -1719,8 +1719,9 @@ fn sheet_actions(web: bool) -> Vec<Action> {
 /// The top menu bar: the implemented actions as menu items, grouped the way a person looks for
 /// them. `checked` answers whether an action's ✓ is shown (the emulator's state, in one place).
 /// Returns the items clicked this frame, for `logic` to apply, so a menu item and its hotkey run
-/// the same code (and menus work on a phone with no keyboard).
-fn menubar(ui: &mut egui::Ui, hotkeys: &Hotkeys, checked: &dyn Fn(Action) -> bool) -> MenuClicks {
+/// the same code (and menus work on a phone with no keyboard). On the web the **Open ROM** item
+/// is left out: the browser's corner **Open ROM** `<label>` is that entry point.
+fn menubar(ui: &mut egui::Ui, hotkeys: &Hotkeys, web: bool, checked: &dyn Fn(Action) -> bool) -> MenuClicks {
     let mut clicked = Vec::new();
     let mut remap = false;
     let mut states = false;
@@ -1728,7 +1729,9 @@ fn menubar(ui: &mut egui::Ui, hotkeys: &Hotkeys, checked: &dyn Fn(Action) -> boo
     egui::Panel::top("menubar").show(ui, |ui| {
         egui::MenuBar::new().ui(ui, |ui| {
             ui.menu_button("File", |ui| {
-                item(ui, &mut clicked, Action::OpenRom, false, hotkeys);
+                if !web {
+                    item(ui, &mut clicked, Action::OpenRom, false, hotkeys);
+                }
                 if ui.button("Save states…").clicked() {
                     states = true;
                     ui.close();
