@@ -459,3 +459,11 @@ fn backup_types_by_name() {
     let unknown: StrDeserializer<Error> = "flash".into_deserializer();
     assert!(BackupType::deserialize(unknown).is_err());
 }
+
+/// A ROM longer than the addressable 32 MB is truncated rather than panicking; the extra bytes
+/// can't be read anyway.
+#[test]
+fn an_oversized_rom_is_truncated_not_a_panic() {
+    let (rom, _) = Cartridge::new(vec![0xAB; MAX_ROM_SIZE as usize + 1]).into_parts();
+    assert_eq!(rom.len(), MAX_ROM_SIZE as usize);
+}

@@ -20,7 +20,9 @@ pub(super) use eeprom::BUSY_CYCLES;
 use crate::bits::{bits, lane, repeat_byte};
 use crate::bus::{Size, Width};
 
-const MAX_ROM_SIZE: u32 = 32 * MB;
+/// The most a Game Pak can hold: 32 MB, the span of the bus's ROM windows. A longer host image is
+/// truncated (see [`Cartridge::new`]) rather than panicking — the extra bytes are unaddressable.
+pub const MAX_ROM_SIZE: u32 = 32 * MB;
 /// "SRAM 32 Kbytes (256Kbit)". The 64 KB area sees it twice (*verify*).
 const SRAM_SIZE: usize = 32 * KB as usize;
 /// What a new SRAM, and the padding of a short save file, holds: jsmolka's `save/sram.asm`
@@ -380,9 +382,11 @@ impl Default for Cartridge {
 
 impl Cartridge {
     /// A cartridge holding `rom`, with the backup type its ID string says and an empty backup.
-    /// Panics if the ROM is larger than 32 MB.
+    /// A `rom` longer than the addressable 32 MB (an overdump, or the wrong file) is truncated:
+    /// the extra bytes can't be read, so this degrades rather than panicking.
     pub fn new(rom: Vec<u8>) -> Cartridge {
-        assert!(rom.len() <= MAX_ROM_SIZE as usize, "ROM is {} bytes; at most {MAX_ROM_SIZE}", rom.len());
+        let mut rom = rom;
+        rom.truncate(MAX_ROM_SIZE as usize);
         let kind = BackupType::detect(&rom);
         Cartridge {
             rom: rom.into_boxed_slice(),

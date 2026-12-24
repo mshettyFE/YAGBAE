@@ -557,6 +557,22 @@ fn opening_another_rom_switches_the_session() {
     std::fs::remove_dir_all(&dir).ok();
 }
 
+/// A file bigger than the bus can address is refused with its size, not run truncated, and the
+/// session goes on unchanged.
+#[test]
+fn an_oversized_rom_is_refused() {
+    let dir = std::env::temp_dir().join(format!("gba-frontend-toobig-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let mut emulator = emulator(&dir);
+    let ctx = egui::Context::default();
+
+    let too_big = vec![0u8; gba_core::MAX_ROM_SIZE as usize + 1];
+    let error = emulator.open_rom(&ctx, &dir.join("huge.gba"), &too_big).unwrap_err();
+    assert!(error.contains("at most 32 MB"), "{error}");
+    assert_eq!(emulator.game_code.as_deref(), Some("TEST"), "the session is unchanged");
+    std::fs::remove_dir_all(&dir).ok();
+}
+
 /// A stand-in for the native picker: a fixed ROM (game code `BPEE`).
 fn picked_rom() -> Result<Option<(PathBuf, Vec<u8>)>, String> {
     let mut rom = 0xEAFF_FFFEu32.to_le_bytes().to_vec();

@@ -181,10 +181,12 @@ impl Hardware {
         hardware
     }
 
-    /// Copy a BIOS image in. Panics if it's larger than 16 KB.
+    /// Copy a BIOS image in. Only the addressable 16 KB is used, so a longer image (a bad dump) is
+    /// truncated rather than panicking, and a shorter one leaves the rest zeroed.
     pub fn load_bios(&mut self, image: &[u8]) {
-        assert!(image.len() <= BIOS_SIZE as usize, "BIOS is {} bytes; at most {BIOS_SIZE}", image.len());
-        self.bios[..image.len()].copy_from_slice(image);
+        self.bios.fill(0);
+        let kept = image.len().min(BIOS_SIZE as usize);
+        self.bios[..kept].copy_from_slice(&image[..kept]);
     }
 
     /// Insert `cartridge` (or a ROM, with its backup detected). 

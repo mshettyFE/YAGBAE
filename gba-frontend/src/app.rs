@@ -483,12 +483,23 @@ impl Emulator {
     /// its save and clock, build a fresh console, and keep the session's settings (tracing, sound,
     /// the configuration). 
     fn open_rom(&mut self, ctx: &egui::Context, name: &Path, rom: &[u8]) -> Result<(), String> {
+        // A GBA ROM is at most 32 MB (the bus's ROM windows). A bigger file is an overdump or the
+        // wrong file: refuse it with its size rather than silently running a truncated game. (The
+        // core truncates too, as a safety net, but the frontend never reaches it oversized.)
+        if rom.len() > gba_core::MAX_ROM_SIZE as usize {
+            return Err(format!("{} is {:.1} MB; a GBA ROM is at most 32 MB", file_name(name), rom.len() as f64 / (1024.0 * 1024.0)));
+        }
         let code = game_code(rom);
         let rom_crc32 = gba_core::crc32(rom);
         let game = self.games.game(code.as_deref());
-        let bios = match &self.config.system.bios {
-            Some(bios_path) => std::fs::read(bios_path).map_err(|error| format!("couldn't read the BIOS {}: {error}", bios_path.display()))?,
-            None => gba_core::BUILT_IN_BIOS.to_vec(),
+        // The web build always uses the built-in Cult-of-GBA BIOS: no filesystem, no picker.
+        let bios = if self.web {
+            gba_core::BUILT_IN_BIOS.to_vec()
+        } else {
+            match &self.config.system.bios {
+                Some(bios_path) => std::fs::read(bios_path).map_err(|error| format!("couldn't read the BIOS {}: {error}", bios_path.display()))?,
+                None => gba_core::BUILT_IN_BIOS.to_vec(),
+            }
         };
         let build = Build { rom: rom.to_vec(), bios, skip_boot: self.config.system.skip_boot, backup_type: game.backup_type, rtc: game.rtc == Some(true) };
         let paths = Paths::new(name, self.config.saves.directory.as_deref(), build.rtc);

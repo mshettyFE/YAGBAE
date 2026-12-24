@@ -285,6 +285,9 @@ impl Config {
     /// session can't accidentally take a binding it can't use.
     pub fn web_default() -> Config {
         let mut config = Config::default();
+        // The browser has no filesystem and no BIOS picker: the built-in Cult-of-GBA BIOS is
+        // always the one used (`open_rom` ignores `system.bios` on the web).
+        config.system.bios = None;
         for action in Action::all().filter(|action| action.web_unavailable()) {
             config.input.hotkeys.set(action, None);
         }

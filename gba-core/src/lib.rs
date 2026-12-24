@@ -45,7 +45,7 @@ pub use cpu::disassemble;
 pub use gba::{Gba, MachineState, Stop};
 pub use input_log::{InputChange, InputLog, InputLogError};
 pub use save::{crc32, StateError};
-pub use hardware::cartridge::{BackupType, Cartridge, DateTime, RtcSettings};
+pub use hardware::cartridge::{BackupType, Cartridge, DateTime, MAX_ROM_SIZE, RtcSettings};
 pub use hardware::ppu::Frame;
 pub use replay::{Header, Replay, ReplayError};
 #[cfg(any(test, feature = "test-rng"))]

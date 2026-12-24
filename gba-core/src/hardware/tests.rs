@@ -695,3 +695,16 @@ mod dma {
         assert_eq!(hw.save().map(|save| &save[16..24]), Some(&DATA.to_be_bytes()[..]), "block 2, 512-byte chip");
     }
 }
+
+/// A BIOS longer than the addressable 16 KB is truncated rather than panicking; a shorter one
+/// zeroes the rest (so a reload can't leave a stale tail).
+#[test]
+fn a_bios_is_truncated_to_16_kb_not_a_panic() {
+    let mut hw = Hardware::default();
+    hw.load_bios(&vec![0x11; BIOS_SIZE as usize + 1]);
+    assert!(hw.bios.iter().all(|&byte| byte == 0x11), "the first 16 KB is kept, the extra dropped");
+
+    hw.load_bios(&[0x22, 0x33]);
+    assert_eq!((hw.bios[0], hw.bios[1]), (0x22, 0x33));
+    assert!(hw.bios[2..].iter().all(|&byte| byte == 0), "the rest is zeroed");
+}
