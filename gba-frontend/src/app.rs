@@ -115,6 +115,10 @@ fn dropped_rom(ctx: &egui::Context) -> Option<(PathBuf, Vec<u8>)> {
 /// supplies one (`rfd`); the web and tests have none, and a dropped file works everywhere.
 pub type RomDialog = fn() -> Result<Option<(PathBuf, Vec<u8>)>, String>;
 
+/// A ROM the web picker handed over, waiting for the next `logic` to open it: the browser picker
+/// is asynchronous, so it can't call `open_rom` directly. Native never sets one.
+pub type PendingRom = std::rc::Rc<std::cell::RefCell<Option<(String, Vec<u8>)>>>;
+
 /// What a caller supplies to start a session: the constructed console and sink, the settings and
 /// where they live, where the game's files go, and the ROM's identity. `Emulator::new` derives
 /// everything else, so a new derived field doesn't have to touch every caller.
@@ -148,6 +152,9 @@ pub struct Emulator {
     pub device: Device,
     /// Whether this is the browser build (the web-meaningless actions are unbound and refused).
     pub web: bool,
+    /// A ROM the web picker handed over, waiting for `logic` (the picker is asynchronous). Native
+    /// never sets one.
+    pub web_rom: Option<PendingRom>,
     /// The on-screen touch controls' rectangles, from the last frame's layout.
     pub touch_pad: Pad,
     /// Which finger is on which control (multi-touch).
@@ -245,6 +252,7 @@ impl Emulator {
             gba,
             device,
             web,
+            web_rom: None,
             touch_pad: Pad::default(),
             fingers: Fingers::default(),
             touch_seen: false,
@@ -449,6 +457,15 @@ impl Emulator {
             self.paced = due + skipped;
         }
         self.speed_carry = 0;
+    }
+
+    /// Open a ROM the web picker handed over between frames (the browser picker is asynchronous,
+    /// so it can't call `open_rom` directly). Native has no such slot.
+    fn poll_web_rom(&mut self, ctx: &egui::Context) {
+        let Some(slot) = self.web_rom.clone() else { return };
+        let Some((name, rom)) = slot.borrow_mut().take() else { return };
+        let result = self.open_rom(ctx, Path::new(&name), &rom).map(|()| format!("Opened {name}"));
+        self.report(result);
     }
 
     /// Whether the game is paused because the window/tab is hidden (`video.pause_when_hidden`).
@@ -1258,6 +1275,7 @@ impl eframe::App for Emulator {
         //   keys and pause -> run the frames due -> show the result -> per-update bookkeeping.
         // A picker that finished since last frame opens before this frame's input settles.
         self.poll_rom_dialog(ctx);
+        self.poll_web_rom(ctx);
         let intent = self.read_intent(ctx);
         let advance = self.apply_actions(ctx, &intent.actions);
 

@@ -8,7 +8,7 @@ use std::path::{Path, PathBuf};
 use wasm_bindgen::prelude::*;
 use web_sys::HtmlCanvasElement;
 
-use crate::app::{Emulator, Setup};
+use crate::app::{Emulator, PendingRom, Setup};
 use crate::config::Config;
 use crate::games::Games;
 use crate::session::{Build, Device, Paths, device_override, game_code};
@@ -33,6 +33,8 @@ impl Store for Memory {
 #[wasm_bindgen]
 pub struct WebHandle {
     runner: eframe::WebRunner,
+    /// ROMs the JS picker hands over, opened by the app on its next `logic`.
+    pending: PendingRom,
 }
 
 #[wasm_bindgen]
@@ -41,7 +43,7 @@ impl WebHandle {
     pub fn new() -> Self {
         // Send `log` to the browser console, and catch panics.
         eframe::WebLogger::init(log::LevelFilter::Debug).ok();
-        Self { runner: eframe::WebRunner::new() }
+        Self { runner: eframe::WebRunner::new(), pending: Default::default() }
     }
 
     /// Start the app on `canvas`. Call once, from JavaScript (after a user gesture, for audio).
@@ -50,7 +52,19 @@ impl WebHandle {
         // glow (plain WebGL), not wgpu's WebGL fallback: the latter hard-crashes Firefox on
         // this build. Native keeps the wgpu default.
         let options = eframe::WebOptions { renderer: eframe::Renderer::Glow, ..Default::default() };
-        self.runner.start(canvas, options, Box::new(|_cc| Ok(Box::new(emulator())))).await
+        let pending = self.pending.clone();
+        self.runner.start(canvas, options, Box::new(move |_cc| {
+            let mut emulator = emulator();
+            emulator.web_rom = Some(pending.clone());
+            Ok(Box::new(emulator))
+        })).await
+    }
+
+    /// JavaScript hands the picked ROM here (its bytes and name). The app opens it on its next
+    /// `logic`; the browser's picker is asynchronous, so it can't call the app directly.
+    #[wasm_bindgen]
+    pub fn open_rom(&self, name: String, bytes: Vec<u8>) {
+        *self.pending.borrow_mut() = Some((name, bytes));
     }
 
     /// Shut the app down and free the canvas.

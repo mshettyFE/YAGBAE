@@ -718,3 +718,24 @@ fn the_game_pauses_when_the_viewport_is_hidden() {
     assert!(!emulator.backgrounded(&ctx), "a visible viewport runs");
     std::fs::remove_dir_all(&dir).ok();
 }
+
+/// The web picker's callback: a ROM left in the pending slot is opened on the next poll.
+#[test]
+fn the_web_picker_opens_the_handed_rom() {
+    let dir = std::env::temp_dir().join(format!("gba-frontend-picked-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let mut emulator = emulator(&dir);
+    let slot: PendingRom = Default::default();
+    emulator.web_rom = Some(slot.clone());
+    let ctx = egui::Context::default();
+
+    let mut rom = 0xEAFF_FFFEu32.to_le_bytes().to_vec();
+    rom.resize(0xC0, 0);
+    rom[0xAC..0xB0].copy_from_slice(b"BPEE");
+    *slot.borrow_mut() = Some(("emerald.gba".to_string(), rom.clone()));
+
+    emulator.poll_web_rom(&ctx);
+    assert_eq!(emulator.game_code.as_deref(), Some("BPEE"));
+    assert_eq!(emulator.build.rom, rom);
+    std::fs::remove_dir_all(&dir).ok();
+}
