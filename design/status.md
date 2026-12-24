@@ -8,7 +8,7 @@ interrupts, halt/stop, keypad, scheduler and BIOS all work and are tested. What 
 mostly verification, deliberate stubs, platform/polish work, and the items below. Each names
 the doc that owns it.
 
-## Core (`gba-core`)
+## Core (`yagbae-core`)
 
 - **Serial / link port** (`serial.rs`): a stub. The registers follow GBATEK, but a transfer
   completes at once and nothing is attached. Link cable is a non-goal (`goals.md`), so this

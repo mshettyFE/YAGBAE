@@ -1,6 +1,6 @@
 # RSP testing
 
-How the headless stub and its Python client (`tools/gba_rsp.py`) are checked, what the checking
+How the headless stub and its Python client (`tools/yagbae_rsp.py`) are checked, what the checking
 found, and what is deliberately left out. `headless.md` describes the protocol; this is only its
 verification.
 
@@ -24,7 +24,7 @@ that need no GDB. The differential was the discovery apparatus; it is not carrie
 
 ## What the differential found
 
-**The client** (`tools/gba_rsp.py`), all fixed:
+**The client** (`tools/yagbae_rsp.py`), all fixed:
 
 - `QStartNoAckMode` was assumed to have succeeded. Its reply is now checked, and a refusal raises.
 - `qSupported` was never sent and `PacketSize` never read, so `read()` could ask for more than one
@@ -36,7 +36,7 @@ that need no GDB. The differential was the discovery apparatus; it is not carrie
 - `close()` could block forever; it waits with a timeout and kills now.
 - A lone trailing `}` escape raised `IndexError`; it raises `GbaError` now.
 
-**The stub** (`gba-headless`), both fixed:
+**The stub** (`yagbae-headless`), both fixed:
 
 - `dispatch::watchpoint` built `addr..=addr + length.max(1) - 1` (`dispatch.rs`). `addr + length`
   overflowed in debug, so `Z2,ffffffff,1` — any range reaching past `2**32` — panicked the process.
@@ -51,7 +51,7 @@ Also learned: GDB stays in **ack mode** for this stub, because `qSupported` does
 
 ## The harness now
 
-`tools/gba_rsp_check.py` runs four checks — `escape`, `refusal`, `cli`, `read`; the Cargo tests run
+`tools/yagbae_rsp_check.py` runs four checks — `escape`, `refusal`, `cli`, `read`; the Cargo tests run
 the client against the built stub plus the fake-stub handshake. No GDB. `escape` and `refusal` use
 a spec-written fake stub (`tools/rspcheck/wire.py`), so the oracle is an independent
 implementation, not a restatement of the client. Together the harness is ~330 lines.
@@ -70,14 +70,14 @@ was brittle by construction:
 - GDB runs in ack mode and the client in no-ack, so the raw streams do not match at the `+` layer;
 - a slow run reads as a failure (timeouts as verdicts).
 
-A mutation campaign (mutate `gba_rsp.py`, run the harness) reached ~90% detection, with every
+A mutation campaign (mutate `yagbae_rsp.py`, run the harness) reached ~90% detection, with every
 survivor an equivalent mutant. That is the evidence the client is consistent enough to stop
 probing; the differential is discovery, not regression, so it is not carried.
 
 ## Open
 
 - To re-check GDB/LLDB interop, the version to rebuild is the **wire-tap**: a proxy between GDB and
-  the stub (`target remote | python3 -I tap.py <log> -- gba-headless …`) that logs the raw RSP both
+  the stub (`target remote | python3 -I tap.py <log> -- yagbae-headless …`) that logs the raw RSP both
   ways, then replays GDB's request stream through the client and compares packet payloads byte for
   byte. It drops the text scraping and the ack/lockstep workarounds; it does not reproduce GDB's
   *semantic* interpretation, which would need a second emulator.

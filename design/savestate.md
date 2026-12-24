@@ -227,7 +227,7 @@ so distinct machines can share one, and snapshot equality is necessary but never
 
 1. `MachineState` (the mutable half of `Gba`) — **done**: `HardwareState`, `Save`, and
    `Gba::machine` / `Gba::restore`.
-2. Serde derives and the file — **done** (`gba-core/src/save.rs`): `MachineState` and
+2. Serde derives and the file — **done** (`yagbae-core/src/save.rs`): `MachineState` and
    `StateFile` derive `Serialize`/`Deserialize` through the core's types, and
    `Gba::save_state` / `load_state` stage, verify (magic, version, ROM and BIOS CRCs) and swap.
    Fields added later carry `#[serde(default)]`; none has yet.

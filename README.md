@@ -1,12 +1,12 @@
-# GBA Redux
+# YAGBAE
 
 ## What's here
 
 | Crate | What it is |
 |---|---|
-| `gba-core` | The emulator guts |
-| `gba-frontend` | The playable app, as a native desktop binary and a browser build. |
-| `gba-headless` | A windowless runner driven over GDB's Remote Serial Protocol. |
+| `yagbae-core` | The emulator guts |
+| `yagbae-frontend` | The playable app, as a native desktop binary and a browser build. |
+| `yagbae-headless` | A windowless runner driven over GDB's Remote Serial Protocol. |
 
 ## Building
 
@@ -24,10 +24,10 @@ extra on macOS/Windows (I'm using cross platform libraries, but I dont have a bo
 ### Native
 
 ```sh
-cargo run --profile play -p gba-frontend -- path/to/game.gba
+cargo run --profile play -p yagbae-frontend -- path/to/game.gba
 
 # Write a default configuration (and exit):
-cargo run -p gba-frontend -- --write-config
+cargo run -p yagbae-frontend -- --write-config
 ```
 
 Default keyboard bindings (rebindable in-app via **Input ▸ Remap keys…**):
@@ -46,20 +46,22 @@ bug, `F11` fullscreen, `M` mute, `Ctrl+Q` quit. See the menus and the config fil
 ```sh
 rustup target add wasm32-unknown-unknown
 cargo install wasm-bindgen-cli --version 0.2.130   # must match the wasm-bindgen crate
-gba-frontend/web/build.sh                          # cargo build + wasm-bindgen into ./pkg
-gba-frontend/web/serve.sh                          # http://localhost:8000
+yagbae-frontend/web/build.sh                          # cargo build + wasm-bindgen into ./pkg
+yagbae-frontend/web/serve.sh                          # http://localhost:8000
 ```
 
-Optional: `wasm-opt` (from [binaryen](https://github.com/WebAssembly/binaryen/releases)) on
-`PATH` for a smaller/faster wasm. Deploy a `default.gba` next to the page to boot straight into a
+Optional: `wasm-opt` on `PATH` for a smaller/faster wasm — from a
+[binaryen release](https://github.com/WebAssembly/binaryen/releases), `apt install binaryen`, or
+`cargo install wasm-opt --locked` (builds Binaryen from source; needs a C++20 compiler). Deploy a
+`default.gba` next to the page to boot straight into a
 game; otherwise use the **Open ROM** button.
 
 ### Headless (GDB stub)
 
 ```sh
-gba-headless path/to/game.gba          
+yagbae-headless path/to/game.gba          
 # In GDB:
-#   target remote | gba-headless game.gba
+#   target remote | yagbae-headless game.gba
 #   monitor help
 ```
 
@@ -81,5 +83,5 @@ The core is mostly feature-complete. noticable gaps:
 MIT — see [`LICENSE`](LICENSE).
 
 The built-in BIOS is the [Cult-of-GBA BIOS](https://github.com/Cult-of-GBA/BIOS) (MIT)
-The test ROMs under `gba-core/tests/roms/` are from [jsmolka/gba-tests](https://github.com/jsmolka/gba-tests) (MIT)
+The test ROMs under `yagbae-core/tests/roms/` are from [jsmolka/gba-tests](https://github.com/jsmolka/gba-tests) (MIT)
 The bundled UI fonts (via `eframe`/`epaint`) are Ubuntu-Light under the Ubuntu Font Licence 1.0 and Hack under the SIL Open Font License 1.1

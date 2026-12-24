@@ -1,6 +1,6 @@
 # Frontend
 
-The program a person plays with: `gba-frontend <rom> [--config <file>]`. A window showing the
+The program a person plays with: `yagbae-frontend <rom> [--config <file>]`. A window showing the
 game, the keyboard as the pad, saves kept on disk. The core does no IO; everything here is the
 frontend's. The debugger (`debugger.md`) is separate, and its interface is the **headless
 runner**, not here: a console panel would duplicate that command set with less scriptability,
@@ -45,7 +45,7 @@ so the frontend has none. (Debugging a *live* session, if ever wanted, is the fr
   game writing over several frames is written once), atomically (a temporary file renamed over
   the old), so a crash never leaves half a save. **Not on exit**: a change made in the last
   `write_after_ms` before closing is lost.
-- **Development builds**: `cargo run --profile play -p gba-frontend -- <rom>`, a dev build with
+- **Development builds**: `cargo run --profile play -p yagbae-frontend -- <rom>`, a dev build with
   the core optimized; unoptimized it can't keep full speed. Dev and test builds keep the core
   at opt-level 0 for debugging.
 
@@ -68,7 +68,7 @@ absolute ones; no `~`), and there are no comments to keep.
 
 - **Where**: `--config <file>`, else the platform's per-user config directory
   (`$XDG_CONFIG_HOME`/`~/.config` on Linux, `~/Library/Application Support` on macOS, `%APPDATA%`
-  on Windows), then `gba-redux/config.toml`. None there: the defaults, and start-up says where it
+  on Windows), then `yagbae/config.toml`. None there: the defaults, and start-up says where it
   looked. A file named with `--config` must exist.
 - **Settings only**: what the emulator produces (saves, later the RTC's settings and save
   states) lives beside the ROM, not in the configuration.
@@ -124,7 +124,7 @@ absolute ones; no `~`), and there are no comments to keep.
 
 - the crate is a **library** (`lib.rs`: `app`, `audio`, `config`, `games`, `keys`, `rtc`,
   `session`, `store`) with two entry points: `native.rs` (the command line, `std::fs` for the
-  ROM and BIOS, `cpal`, `eframe::run_native`; the `gba-frontend` binary is a thin wrapper over
+  ROM and BIOS, `cpal`, `eframe::run_native`; the `yagbae-frontend` binary is a thin wrapper over
   it) and, on wasm, `web.rs` (`eframe::WebRunner` over a canvas, started from JavaScript, with a
   browser `Store`). The same app runs under both.
 - `config.rs`: the file's structure, parsing and checking, writing it, the default file.
@@ -231,14 +231,14 @@ absolute ones; no `~`), and there are no comments to keep.
      completing step 3).
 4. **LCD colour correction.**
 5. **Sound** — **done** except pacing: the core queues DAC samples (`audio::Queue`), the
-   frontend resamples and plays them (`cpal`, `gba-frontend/src/audio.rs`), with mute/volume
+   frontend resamples and plays them (`cpal`, `yagbae-frontend/src/audio.rs`), with mute/volume
    and the `F10` health overlay. **Pacing by the audio buffer** is deferred: the ring absorbs
    drift, and a fill-trim (nudging the resampler ratio from the buffer level) is the smaller fix
    if glitches show.
 6. **In-place debugging (optional).** The debugger's interface is the headless runner
    (`debugger.md`), not a frontend panel: the same command set in a window is less scriptable
    for no new reach. If debugging a live, pictured session is ever wanted, the frontend
-   **serves RSP** (the runner's stub) so GDB or `tools/gba_rsp.py` attaches to the running game;
+   **serves RSP** (the runner's stub) so GDB or `tools/yagbae_rsp.py` attaches to the running game;
    input logs + save states already cover "reproduce it headlessly".
 7. **The browser** (WASM, `wasm32-unknown-unknown`, the same eframe `App` in a canvas).
    - **Unchanged**: the core (no IO; serde is fine); `config.rs`, `keys.rs` and `games.rs`,
@@ -281,8 +281,8 @@ absolute ones; no `~`), and there are no comments to keep.
    - **Prepared natively** (done): stored data goes through `store.rs`'s `Store` (load / save
      a key's bytes); the web needs a second implementation over browser storage, the same
      keys as names. The crate is a library plus two entries — native `native.rs` (the command
-     line, `std::fs`, `cpal`) behind the `gba-frontend` binary, and a wasm `web.rs`
-     (`eframe::WebRunner` over a canvas, started from JavaScript) — and `gba-frontend` builds
+     line, `std::fs`, `cpal`) behind the `yagbae-frontend` binary, and a wasm `web.rs`
+     (`eframe::WebRunner` over a canvas, started from JavaScript) — and `yagbae-frontend` builds
      for `wasm32-unknown-unknown` in that shape. What's left for the browser is the storage
      impl, the pickers, touch/layout, and verifying `cpal`'s Web Audio path.
 

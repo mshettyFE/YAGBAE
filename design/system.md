@@ -14,7 +14,7 @@ hooks. Builds on `meta.md` (the `GBA { CPU, Hardware }` split); the scheduler ha
   otherwise the failing test's number.
 - The ROM test: `Gba::new(rom)`, run a fixed number of frames, check the register. Same API
   the frontend uses; nothing is instrumented.
-- ROMs (MIT, ~10 KB each) copied into `gba-core/tests/roms/` so the check runs on every
+- ROMs (MIT, ~10 KB each) copied into `yagbae-core/tests/roms/` so the check runs on every
   `cargo test`.
 
 Test number ranges, for reading failures: ARM 1 conditions, 50 branches, 100 flags, 150

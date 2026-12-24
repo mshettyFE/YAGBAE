@@ -11,7 +11,7 @@ import tempfile
 from contextlib import contextmanager
 from typing import NamedTuple
 
-from gba_rsp import Gba
+from yagbae_rsp import Gba
 
 from .config import CLIENT, OPTIONS, ROM
 from .wire import ECHO_STUB, ref_frame
@@ -25,19 +25,19 @@ class Failure(NamedTuple):
 
 @contextmanager
 def fake_stub(source):
-    """Run `source` as the client's binary, restoring `GBA_HEADLESS` afterwards."""
+    """Run `source` as the client's binary, restoring `YAGBAE_HEADLESS` afterwards."""
     with tempfile.NamedTemporaryFile("w", suffix=".py", delete=False) as file:
         file.write(source)
         path = file.name
-    previous = os.environ.get("GBA_HEADLESS")
-    os.environ["GBA_HEADLESS"] = sys.executable
+    previous = os.environ.get("YAGBAE_HEADLESS")
+    os.environ["YAGBAE_HEADLESS"] = sys.executable
     try:
         yield path
     finally:
         if previous is None:
-            os.environ.pop("GBA_HEADLESS", None)
+            os.environ.pop("YAGBAE_HEADLESS", None)
         else:
-            os.environ["GBA_HEADLESS"] = previous
+            os.environ["YAGBAE_HEADLESS"] = previous
         os.unlink(path)
 
 
@@ -49,7 +49,7 @@ def _close(gba):
 
 
 def check_escape(rng, count, timeout):
-    from gba_rsp import _encode
+    from yagbae_rsp import _encode
 
     payloads = [bytes(rng.randrange(256) for _ in range(rng.randrange(0, 300))) for _ in range(count)]
     # The pure `_encode` check first: no stub, so an encode bug is caught before any pipe.

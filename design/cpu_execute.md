@@ -7,7 +7,7 @@ How the execute stage is structured, and how it gets validated.
 Complete for both instruction sets: every ARM class and all 19 THUMB formats execute.
 Validated by layers 1–6 below. jsmolka's `arm.gba` and `thumb.gba` both pass.
 
-Where things live (`gba-core/src/cpu/`):
+Where things live (`yagbae-core/src/cpu/`):
 
 | File | Contents |
 |---|---|
@@ -116,7 +116,7 @@ No external CPU implementation. Layers, cheapest and broadest first:
    Running it:
     - `cargo test` runs 2,000 runs. `SANITY_RUNS`, `SANITY_SEED` override; `SANITY_RUN=r`
       replays one run.
-    - Burn-in: `SANITY_COLLECT=1 SANITY_RUNS=… cargo test --release -p gba-core sanity -- --nocapture`
+    - Burn-in: `SANITY_COLLECT=1 SANITY_RUNS=… cargo test --release -p yagbae-core sanity -- --nocapture`
       runs on all cores (~350k runs/s on 20 cores), prints each new failure group as it's
       found plus progress every 10 s, and reports groups by (invariant, ARM/THUMB, class)
       with a replayable example each. `SANITY_REPORT=path` keeps the report in a file.
@@ -136,7 +136,7 @@ No external CPU implementation. Layers, cheapest and broadest first:
    exact ARM equivalent (45,705 of 65,536), from two random states each, must match its ARM
    equivalent. Catches THUMB-specific bugs; cannot catch bugs shared with the ARM path (that's
    layer 2). Its THUMB -> ARM table is itself checked against assembler output.
-6. **Test ROMs** (`gba/rom_tests.rs`, ROMs in `gba-core/tests/roms/`): jsmolka's gba-tests
+6. **Test ROMs** (`gba/rom_tests.rs`, ROMs in `yagbae-core/tests/roms/`): jsmolka's gba-tests
    (arm.gba, thumb.gba), run through `Gba::new` and whole frames. Each leaves the failing
    test's number (or 0) in a register; the harness reports it with its group, and on a pass
    requires the final branch-to-self. Both pass. Note: on failure the ROM prints via a BIOS call (`swi`), which

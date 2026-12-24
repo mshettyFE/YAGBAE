@@ -12,7 +12,7 @@ depends on it:
 - **The test BIOS** is the [Cult-of-GBA BIOS](https://github.com/Cult-of-GBA/BIOS), an
   open-source replacement "written completely in ARM assembly from scratch", MIT licensed, by
   DenSinH and fleroviux (NanoBoyAdvance), with contributors from other emulators. Vendored in
-  `gba-core/tests/bios/` (binary, licence, README with the commit, checksum and build command).
+  `yagbae-core/tests/bios/` (binary, licence, README with the commit, checksum and build command).
 - **Any BIOS image** can be loaded (`Gba::with_bios`, `Gba::boot`): a user's own dump, or the
   open-source one. The emulator ships none.
 - **HLE** (implementing the calls in the emulator) is a possible later fallback for running with

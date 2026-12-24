@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["gba-core", "gba-frontend", "gba-headless"]
+members = ["yagbae-core", "yagbae-frontend", "yagbae-headless"]
 
 [workspace.package]
 version = "0.1.0"
@@ -8,7 +8,7 @@ edition = "2024"
 license = "MIT"
 
 [workspace.dependencies]
-gba-core = { path = "gba-core" }
+yagbae-core = { path = "yagbae-core" }
 
 [profile.release]
 lto = "thin"
@@ -29,11 +29,11 @@ opt-level = 3
 [profile.dev.package.rand]
 opt-level = 3
 
-# For playing in the frontend while developing (`cargo run --profile play -p gba-frontend -- <rom>`):
+# For playing in the frontend while developing (`cargo run --profile play -p yagbae-frontend -- <rom>`):
 # a dev build with the core optimized, which unoptimized can't keep full speed. Dev and test
 # builds keep the core at opt-level 0 for debugging.
 [profile.play]
 inherits = "dev"
 
-[profile.play.package.gba-core]
+[profile.play.package.yagbae-core]
 opt-level = 3

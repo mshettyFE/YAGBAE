@@ -125,13 +125,13 @@ frontend (**done**):
 ## Order of work
 
 1. **The headless runner** — **done** (`headless.md`): the stub's packets, every monitor command,
-   and the small Python client (`tools/gba_rsp.py`), which is also the stub's integration test.
+   and the small Python client (`tools/yagbae_rsp.py`), which is also the stub's integration test.
 2. **The mGBA suite as a regression baseline**: its current scores and failing entries checked
    in, a test that runs it through the runner and compares.
 3. **The timeline toggle and dump** — **done**: `[debug]` (`on`, `[debug.timeline]`), and the
    `timeline` and `dump` actions writing `<name>.timeline` (and a recording's pair).
-4. **Input logs** — **done** (`gba-core/src/input_log.rs`, `gba-core/src/replay.rs`,
-   `gba-frontend/src/session.rs`, `gba-headless/src/executor.rs`): `InputLog::record` and the
+4. **Input logs** — **done** (`yagbae-core/src/input_log.rs`, `yagbae-core/src/replay.rs`,
+   `yagbae-frontend/src/session.rs`, `yagbae-headless/src/executor.rs`): `InputLog::record` and the
    cycle-stamped text form, attached to a console with `Gba::attach_input` so the run loop
    applies each change as it reaches the cycle — breakpoints and watchpoints still stop and
    resume. `Gba::start_recording` seeds the log with the keys held and `set_keys` appends each

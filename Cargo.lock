@@ -1421,49 +1421,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "gba-core"
-version = "0.1.0"
-dependencies = [
- "ciborium",
- "rand",
- "rand_chacha",
- "serde",
- "serde_bytes",
-]
-
-[[package]]
-name = "gba-frontend"
-version = "0.1.0"
-dependencies = [
- "ciborium",
- "clap",
- "cpal",
- "eframe",
- "egui",
- "gba-core",
- "js-sys",
- "log",
- "png",
- "rfd",
- "serde",
- "serde_bytes",
- "toml",
- "wasm-bindgen",
- "wasm-bindgen-futures",
- "web-sys",
- "web-time",
-]
-
-[[package]]
-name = "gba-headless"
-version = "0.1.0"
-dependencies = [
- "clap",
- "gba-core",
- "png",
-]
-
-[[package]]
 name = "gethostname"
 version = "1.1.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -4519,6 +4476,49 @@ name = "xml-rs"
 version = "0.8.29"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "e450f9b2ed1dff33c94c12589a87338689467b9c4f5d8a5710bd09a847d2c8a7"
+
+[[package]]
+name = "yagbae-core"
+version = "0.1.0"
+dependencies = [
+ "ciborium",
+ "rand",
+ "rand_chacha",
+ "serde",
+ "serde_bytes",
+]
+
+[[package]]
+name = "yagbae-frontend"
+version = "0.1.0"
+dependencies = [
+ "ciborium",
+ "clap",
+ "cpal",
+ "eframe",
+ "egui",
+ "js-sys",
+ "log",
+ "png",
+ "rfd",
+ "serde",
+ "serde_bytes",
+ "toml",
+ "wasm-bindgen",
+ "wasm-bindgen-futures",
+ "web-sys",
+ "web-time",
+ "yagbae-core",
+]
+
+[[package]]
+name = "yagbae-headless"
+version = "0.1.0"
+dependencies = [
+ "clap",
+ "png",
+ "yagbae-core",
+]
 
 [[package]]
 name = "yoke"

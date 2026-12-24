@@ -29,7 +29,7 @@ New abilities arrive as new monitor commands.
 ## Invocation
 
 ```
-gba-headless <rom> [--bios <file> | --no-bios] [--boot] [--save <file>]
+yagbae-headless <rom> [--bios <file> | --no-bios] [--boot] [--save <file>]
                    [--rtc <YYYY-MM-DDTHH:MM:SS>] [--dir <dir>]
 ```
 
@@ -43,14 +43,14 @@ gba-headless <rom> [--bios <file> | --no-bios] [--boot] [--save <file>]
 | `--dir` | where the file commands find and write bare names (`shot`, `save`, `replay`); created on first use | `./headless-out` |
 
 Over stdin/stdout, the client starts it as a subprocess (the Python client does; in GDB,
-`target remote | gba-headless game.gba`). Stdout is then the protocol only; anything else goes
+`target remote | yagbae-headless game.gba`). Stdout is then the protocol only; anything else goes
 to stderr.
 
 **Startup banner**, on stderr (which clients show): what was loaded (ROM, game code, BIOS,
 start mode, backup type), then hints for whoever is driving:
 
 ```
-gba-headless: suite.gba (code ----), BIOS built-in, skip-boot, backup none
+yagbae-headless: suite.gba (code ----), BIOS built-in, skip-boot, backup none
   emulator commands: monitor help
   in gdb, after a monitor command that runs the machine: flushregs before reading registers
 ```
@@ -250,14 +250,14 @@ begins from. `replay` is a running command: breakpoints, watchpoints and `0x03` 
 
 ## The Python client
 
-`tools/gba_rsp.py`: about 150 lines, standard library only (`subprocess`, `struct`), run with
+`tools/yagbae_rsp.py`: about 150 lines, standard library only (`subprocess`, `struct`), run with
 `python3 -I`. The count is a target, not a constraint: correct `qSupported` handling, `$`/`#`/`}`
 escaping and no-ack sequencing come first if they cost lines. It starts the stub, switches to
 no-ack mode, and offers plain functions:
 
 | Function | Packet |
 |---|---|
-| `Gba(rom, *options)` | starts `gba-headless` with those options |
+| `Gba(rom, *options)` | starts `yagbae-headless` with those options |
 | `registers()` | `g`, as a dict: `r0`–`r15`, `cpsr` (the trailing `fps`, always 0, is dropped) |
 | `read(addr, length)` | `m`, as bytes |
 | `break_at(addr)`, `watch_write(addr, len)`, `watch_read`, `watch_access` | `Z0`, `Z2`–`Z4` |
@@ -265,12 +265,12 @@ no-ack mode, and offers plain functions:
 | `monitor(command)` | `qRcmd`; the output as text (a refusal is text too) |
 | `close()` | `k` |
 
-Run as a program (`python3 -I tools/gba_rsp.py game.gba`), it's interactive: each line is a
+Run as a program (`python3 -I tools/yagbae_rsp.py game.gba`), it's interactive: each line is a
 monitor command; a line starting with `!` is a raw packet.
 
 It's also **the stub's integration test**: a test drives the built binary through it (`help`,
 `frame`, a read, a watchpoint), which keeps the two in step and checks the protocol the way a
-real client sees it. The test finds the binary through Cargo's `CARGO_BIN_EXE_gba-headless`
+real client sees it. The test finds the binary through Cargo's `CARGO_BIN_EXE_yagbae-headless`
 rather than assuming a path.
 
 ## Example
@@ -297,7 +297,7 @@ The same through GDB (`gdb-multiarch`; the system `gdb` is x86 only):
 
 ```
 (gdb) set architecture armv4t
-(gdb) target remote | gba-headless suite.gba
+(gdb) target remote | yagbae-headless suite.gba
 (gdb) monitor frame 300
 stop done frame=300 cycle=84268800 pc=0x0800051c
 (gdb) monitor text 1 offset 32
@@ -321,7 +321,7 @@ New value = 0
 - **The core**: every packet and command wraps something `Gba` already has, except three:
   setting registers (`G`/`P`), the disassembler for `disasm` (`pub(crate)` now), and the
   condition hook for `until` (above).
-- **The crate**: `gba-headless`, a binary over `gba-core` (no frontend or other workspace
+- **The crate**: `yagbae-headless`, a binary over `yagbae-core` (no frontend or other workspace
   crates); `shot` uses the `png` crate for encoding.
 
 ## Open

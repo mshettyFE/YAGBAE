@@ -1,6 +1,6 @@
 """The checks' entry point: the CLI and the report.
 
-Run `tools/gba_rsp_check.py` (a thin shim over this) to use it.
+Run `tools/yagbae_rsp_check.py` (a thin shim over this) to use it.
 """
 
 import argparse
@@ -21,9 +21,9 @@ def report(name, failures):
 
 def main(argv):
     parser = argparse.ArgumentParser(
-        prog="gba_rsp_check.py",
-        description="Regression checks for tools/gba_rsp.py: " + ", ".join(f"`{name}`" for name in CHECKS) + ".",
-        epilog="examples: `gba_rsp_check.py all`, `gba_rsp_check.py read --count 200`",
+        prog="yagbae_rsp_check.py",
+        description="Regression checks for tools/yagbae_rsp.py: " + ", ".join(f"`{name}`" for name in CHECKS) + ".",
+        epilog="examples: `yagbae_rsp_check.py all`, `yagbae_rsp_check.py read --count 200`",
     )
     parser.add_argument("check", nargs="?", default="all", choices=[*CHECKS, "all"],
                         help="which check to run (default: all)")

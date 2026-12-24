@@ -170,7 +170,7 @@ and for the runner's `report` command to apply the non-machine context (view tog
 - **`report check`**: replay to `end`, `shot` the frame, and diff it against the bundled
   `<name>.png` — a report becomes a **regression test**, and a mismatch is a report the current
   build no longer reproduces. This is the payoff of capturing the picture.
-- Extend `help`, the tests and `tools/gba_rsp.py` for the new command.
+- Extend `help`, the tests and `tools/yagbae_rsp.py` for the new command.
 
 ## Fidelity and caveats
 
@@ -200,9 +200,9 @@ and for the runner's `report` command to apply the non-machine context (view tog
 
 ## Order of work
 
-1. **A bounded, always-on input log** (`gba-core`): `InputLog` gains a trim and the recording a
+1. **A bounded, always-on input log** (`yagbae-core`): `InputLog` gains a trim and the recording a
    front; tests for the window.
-2. **The anchor ring and the capture action** (`gba-frontend`): a coarse `save_state` ring beside
+2. **The anchor ring and the capture action** (`yagbae-frontend`): a coarse `save_state` ring beside
    `Rewind`, `[report]`, `Action::Report`, writing the existing pair + screenshot + manifest
    (siblings).
 3. **The runner**: `report` and `report check`; the monitor command for the view toggles; help,

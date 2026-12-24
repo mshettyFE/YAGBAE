@@ -395,7 +395,7 @@ to settle now than once a frontend depends on it.
 - GPIO: reads show the ROM until the readable bit; direction masks.
 - RTC: commands, BCD, time advancing with cycles, the start time given; same inputs, same
   readings.
-- Test ROMs: jsmolka's `save/` ROMs (MIT, `gba-core/tests/roms/save-*.gba`, run by
+- Test ROMs: jsmolka's `save/` ROMs (MIT, `yagbae-core/tests/roms/save-*.gba`, run by
   `gba/rom_tests.rs`): no backup, SRAM, Flash 64 KB and 128 KB. They check reads with no chip
   (`FF`), new memory (`FF`), the mirrors (`+0x10000`, `+0x0100_0000`), wide loads (the byte
   repeated) and stores (the addressed lane), chip and sector erase, and the bank switch. All

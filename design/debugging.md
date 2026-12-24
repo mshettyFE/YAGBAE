@@ -209,7 +209,7 @@ Each part of the machine gives a snapshot: a plain value describing it now.
   traces and "what did this instruction do" are built that way.
 - **Shared value types, not mirrors.** The small types snapshots are made of (`Mode`, `Psr`,
   `Flags`, `Interrupt`, `Event`, `PpuEvent`) are the emulator's own, re-exported from
-  `gba_core::state`. A first version mirrored each as a separate public type, to keep
+  `yagbae_core::state`. A first version mirrored each as a separate public type, to keep
   internals private; that duplicated their definitions and decoding and needed a conversion
   `match` per type, for a public interface whose only user is our own frontend. They're
   small, stable, plain data, so sharing them costs nothing; renaming them once to public
@@ -450,7 +450,7 @@ assembler run; batch `b` draws from `rng_for(seed, b)`, so batches are independe
 all cores, with progress every 10 seconds and the merged report at the end (`DISASM_REPORT=path`
 to keep it). A mismatch needs no replay: its opcode is in the report and disassembly is
 deterministic. E.g.
-`DISASM_OPCODES=10000000 cargo test --release -p gba-core arm_reassembles -- --ignored --nocapture`.
+`DISASM_OPCODES=10000000 cargo test --release -p yagbae-core arm_reassembles -- --ignored --nocapture`.
 
 **Exhaustive sweep (`DISASM_ALL=1`): all 4,026,531,840 ARM opcodes except condition NV, 0
 mismatches** (3,551,270,820 exact, 354,620,370 equivalent, 120,640,650 refused, in the same

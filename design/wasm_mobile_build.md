@@ -88,7 +88,7 @@ item is left out and `Ctrl+O` is unbound.
 
 ## ROM upload: threat model
 
-It is **not** "run an untrusted binary in a VM": there is no JIT, `gba-core` has **no `unsafe`**,
+It is **not** "run an untrusted binary in a VM": there is no JIT, `yagbae-core` has **no `unsafe`**,
 and it runs in a wasm sandbox with no ambient authority (the core is IO-free). A ROM cannot execute
 host code or corrupt host memory. The real risks are app availability and the handling *around* the
 emulator:

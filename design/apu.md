@@ -343,7 +343,7 @@ PPU→DMA triggers already live, so the timer→FIFO wiring joins it.
 
 ## Host output
 
-The DAC's samples leave through `gba_core::audio`:
+The DAC's samples leave through `yagbae_core::audio`:
 
 - **`Queue`** (`audio.rs`): a bounded lock-free SPSC ring of `Sample` (two 10-bit codes). The
   APU pushes `last_sample` after each sample event; the host drains it. Full drops the newest
@@ -356,8 +356,8 @@ The DAC's samples leave through `gba_core::audio`:
 - **`Output`** (`audio/output.rs`): the shared driver — the consumer plus a resampler, `fill`
   into a `[Sample]` at the device rate, stopping (an underrun) when the queue runs dry. The
   frontend's cpal callback and the headless `wav` both run it; only the sink differs.
-- **The sinks**: `gba-frontend/src/audio.rs` (cpal, f32 or i16, an output volume, the per-frame
-  `SOUNDBIAS` rate and bias), and `gba-headless`'s `wav` (stereo 16-bit PCM, with `solo`).
+- **The sinks**: `yagbae-frontend/src/audio.rs` (cpal, f32 or i16, an output volume, the per-frame
+  `SOUNDBIAS` rate and bias), and `yagbae-headless`'s `wav` (stereo 16-bit PCM, with `solo`).
 
 `Sample` converts to the device formats with `to_i16`/`to_f32`, both taking the DAC's *current*
 `bias` (so a non-default `SOUNDBIAS` bias stays centred); a non-default bias clips at the far
@@ -375,7 +375,7 @@ clock reload, length) and each FIFO (timer, volume, replay byte, queued). The re
 also shows in the shared machinery: APU IO appears in the timeline, the profile, and — until
 `Owner::Apu` existed — the missing-hardware view, which is how the gating gaps were found.
 
-For sound specifically: `gba-headless wav` dumps a bounded capture (`solo ch1..ch4|a|b` for one
+For sound specifically: `yagbae-headless wav` dumps a bounded capture (`solo ch1..ch4|a|b` for one
 source), the frontend's `F10` overlay shows the transport's health (`underruns`, `dropped`), and
 a test runs a known tone through the whole path and checks its frequency (Goertzel).
 
