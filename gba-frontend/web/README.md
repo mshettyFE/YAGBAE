@@ -22,6 +22,21 @@ gba-frontend/web/serve.sh   # http://localhost:8000
 Open <http://localhost:8000> and you should see "Hello world!". The browser console (and the
 page, on failure) shows errors.
 
+## Forcing the layout
+
+The layout is picked from the device on the fly (a coarse pointer / touch points → the touch
+layout; otherwise desktop). To try the touch layout from a desktop browser, override it with a
+URL parameter:
+
+| URL | Layout |
+|---|---|
+| `?touch` or `?touch=1` | touch (reserved bottom band / side gutters, or an overlay) |
+| `?touch=0` | desktop (menu bar + keyboard) |
+| `?layout=touch` / `?layout=desktop` | the same, spelled out |
+
+Resize the window with the touch layout forced to watch it swap between a reserved band and an
+overlay, and between bottom and side placement.
+
 ## Renderer: glow, not wgpu
 
 The wasm build uses eframe's **glow** (plain WebGL) backend (wgpu's WebGL fallback hard-crashed Firefox). 

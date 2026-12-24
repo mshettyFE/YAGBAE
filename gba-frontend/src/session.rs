@@ -58,6 +58,33 @@ pub enum Device {
     Touch,
 }
 
+/// The `?touch` / `?layout=` URL override, if present: a desktop browser (or a test) picks the
+/// layout it can't be detected as. `?touch`, `?touch=1`, `?layout=touch` or `?layout=mobile`
+/// force touch; `?touch=0`, `?layout=desktop` or `?layout=web` force desktop. Anything else:
+/// `None`, so the caller falls back to detection.
+pub fn device_override(search: &str) -> Option<Device> {
+    for pair in search.trim_start_matches('?').split('&') {
+        let (key, value) = pair.split_once('=').unwrap_or((pair, ""));
+        let forced = match key {
+            "touch" => match value {
+                "" | "1" | "true" | "on" => Some(Device::Touch),
+                "0" | "false" | "off" => Some(Device::Desktop),
+                _ => None,
+            },
+            "layout" => match value {
+                "touch" | "mobile" => Some(Device::Touch),
+                "desktop" | "web" => Some(Device::Desktop),
+                _ => None,
+            },
+            _ => None,
+        };
+        if forced.is_some() {
+            return forced;
+        }
+    }
+    None
+}
+
 /// Where the touch controls go
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum TouchControls {

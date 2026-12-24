@@ -235,6 +235,19 @@ fn a_touch_viewport_with_no_room_overlays() {
 }
 
 #[test]
+fn the_url_override_forces_the_layout() {
+    assert_eq!(device_override("?touch"), Some(Device::Touch));
+    assert_eq!(device_override("?touch=1"), Some(Device::Touch));
+    assert_eq!(device_override("?touch=0"), Some(Device::Desktop));
+    assert_eq!(device_override("?layout=touch"), Some(Device::Touch));
+    assert_eq!(device_override("?layout=mobile"), Some(Device::Touch));
+    assert_eq!(device_override("?layout=desktop"), Some(Device::Desktop));
+    assert_eq!(device_override("?foo=bar&layout=mobile"), Some(Device::Touch), "later parameters still count");
+    assert_eq!(device_override("?touch=maybe"), None, "an unknown value falls through to detection");
+    assert_eq!(device_override(""), None);
+}
+
+#[test]
 fn the_picture_fit_keeps_the_3_2_aspect() {
     assert_eq!(picture_fit(egui::vec2(400.0, 800.0)), egui::vec2(400.0, 400.0 / 1.5));
     assert_eq!(picture_fit(egui::vec2(800.0, 400.0)), egui::vec2(600.0, 400.0));

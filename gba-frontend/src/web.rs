@@ -11,7 +11,7 @@ use web_sys::HtmlCanvasElement;
 use crate::app::{Emulator, Setup};
 use crate::config::Config;
 use crate::games::Games;
-use crate::session::{Build, Device, Paths, game_code};
+use crate::session::{Build, Device, Paths, device_override, game_code};
 use crate::store::Store;
 
 /// The browser's store: in memory for now 
@@ -61,9 +61,12 @@ impl WebHandle {
 
 /// Whether this is a touch device: a coarse pointer (`matchMedia`) or any touch points. Cheap
 /// enough to compute on the fly; never stored. A trackpad is a fine pointer, so a touchscreen
-/// laptop stays `Desktop`.
+/// laptop stays `Desktop`. A `?touch` URL override (below) wins, for testing on a desktop.
 fn device() -> Device {
     let Some(window) = web_sys::window() else { return Device::Desktop };
+    if let Some(forced) = window.location().search().ok().and_then(|search| device_override(&search)) {
+        return forced;
+    }
     let coarse = window.match_media("(pointer: coarse)").ok().flatten().is_some_and(|query| query.matches());
     let touch = window.navigator().max_touch_points() > 0;
     if coarse || touch { Device::Touch } else { Device::Desktop }
