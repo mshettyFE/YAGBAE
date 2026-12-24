@@ -739,3 +739,11 @@ fn the_web_picker_opens_the_handed_rom() {
     assert_eq!(emulator.build.rom, rom);
     std::fs::remove_dir_all(&dir).ok();
 }
+
+/// The touch menu sheet leaves out the actions that do nothing in the browser.
+#[test]
+fn the_sheet_offers_only_valid_actions() {
+    let native = sheet_actions(false);
+    assert!(native.contains(&Action::Reset) && native.contains(&Action::Mute));
+    assert!(sheet_actions(true).iter().all(|action| !action.web_unavailable()), "nothing meaningless on the web");
+}

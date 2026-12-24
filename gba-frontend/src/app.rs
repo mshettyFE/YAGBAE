@@ -211,6 +211,9 @@ pub struct Emulator {
     pub notice: Option<Notice>,
     /// The key-remap window (Input ▸ Remap keys…).
     pub remap: Remap,
+    /// The touch menu sheet (the ☰): whether it's open, and the player's pause state while it is.
+    pub sheet_open: bool,
+    pub sheet_paused_before: Option<bool>,
     /// Menu items clicked in `ui`, applied at the start of the next `logic` (so a frame advance
     /// still runs through the frame loop).
     pub menu_actions: Vec<Action>,
@@ -282,6 +285,8 @@ impl Emulator {
             fit_scale: DEFAULT_WINDOW_SCALE,
             notice: None,
             remap: Remap::default(),
+            sheet_open: false,
+            sheet_paused_before: None,
             menu_actions: Vec::new(),
             recording: None,
             rom_crc32,
@@ -1093,6 +1098,19 @@ impl Emulator {
         }
     }
 
+    /// Hold the game paused while the touch menu sheet is open, and put back the player's pause
+    /// state when it closes (a game already paused stays paused).
+    fn sync_sheet_pause(&mut self) {
+        if self.sheet_open {
+            if self.sheet_paused_before.is_none() {
+                self.sheet_paused_before = Some(self.controls.paused);
+            }
+            self.controls.paused = true;
+        } else if let Some(paused) = self.sheet_paused_before.take() {
+            self.controls.paused = paused;
+        }
+    }
+
     /// Hold the game paused while the remap window is open, and put back the player's pause
     /// state when it closes (a game already paused stays paused).
     fn sync_remap_pause(&mut self) {
@@ -1234,6 +1252,55 @@ impl Emulator {
             TouchControls::None => self.picture_panel(ui),
         }
         self.touch_pad = pad;
+        self.touch_menu(ui.ctx());
+    }
+
+    /// The touch menu (the ☰) and, when open, the bottom sheet over the game. Only the touch
+    /// layout has it; desktop uses the menu bar.
+    fn touch_menu(&mut self, ctx: &egui::Context) {
+        egui::Area::new(egui::Id::new("touch-menu-button"))
+            .order(egui::Order::Foreground)
+            .anchor(egui::Align2::CENTER_TOP, egui::vec2(0.0, 8.0))
+            .show(ctx, |ui| {
+                let label = if self.sheet_open { "Close" } else { "Menu" };
+                if ui.button(label).clicked() {
+                    self.sheet_open = !self.sheet_open;
+                }
+            });
+        if self.sheet_open {
+            self.sheet(ctx);
+        }
+    }
+
+    /// The bottom sheet: the touch-sized menu over the same actions, so a phone without a keyboard
+    /// can reach them. Toggles show their state; clicking runs the action. Opening pauses the game
+    /// (`sync_sheet_pause`).
+    fn sheet(&mut self, ctx: &egui::Context) {
+        egui::Area::new(egui::Id::new("touch-menu-sheet"))
+            .order(egui::Order::Foreground)
+            .anchor(egui::Align2::CENTER_BOTTOM, egui::vec2(0.0, 0.0))
+            .show(ctx, |ui| {
+                egui::Frame::popup(ui.style()).show(ui, |ui| {
+                    ui.set_max_width(330.0);
+                    ui.strong("Menu");
+                    ui.separator();
+                    egui::Grid::new("touch-menu-grid").num_columns(2).spacing([8.0, 8.0]).show(ui, |ui| {
+                        for (index, action) in sheet_actions(self.web).into_iter().enumerate() {
+                            let text = if self.checked(action) { format!("✓ {}", action.label()) } else { action.label() };
+                            if ui.add_sized([150.0, 40.0], egui::Button::new(text)).clicked() {
+                                self.apply(ctx, action);
+                            }
+                            if index % 2 == 1 {
+                                ui.end_row();
+                            }
+                        }
+                    });
+                    ui.separator();
+                    if ui.add_sized([ui.available_width(), 40.0], egui::Button::new("Close")).clicked() {
+                        self.sheet_open = false;
+                    }
+                });
+            });
     }
 
     /// The picture on its own, filling the area it's given.
@@ -1292,6 +1359,7 @@ impl eframe::App for Emulator {
         // toggle must not override the remap window's hold.
         self.gba.set_keys(intent.held);
         self.sync_remap_pause();
+        self.sync_sheet_pause();
 
         // Hidden (a backgrounded tab, a minimized window): run nothing, and keep the pacing clock
         // in step so the hidden time isn't owed as catch-up when it returns.
@@ -1338,6 +1406,15 @@ impl eframe::App for Emulator {
 struct MenuClicks {
     actions: Vec<Action>,
     remap: bool,
+}
+
+/// The actions the touch menu sheet offers: the ones a phone without a keyboard can use. The
+/// actions that do nothing in the browser (`web_unavailable`) are left out.
+fn sheet_actions(web: bool) -> Vec<Action> {
+    [Action::Reset, Action::FastForwardToggle, Action::SlowMotion, Action::RewindToggle, Action::Mute, Action::VolumeUp, Action::VolumeDown]
+        .into_iter()
+        .filter(|action| !(web && action.web_unavailable()))
+        .collect()
 }
 
 /// The top menu bar: the implemented actions as menu items, grouped the way a person looks for
