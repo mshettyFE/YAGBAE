@@ -817,6 +817,26 @@ fn a_bug_report_writes_the_pair_screenshot_and_manifest() {
     std::fs::remove_dir_all(&dir).ok();
 }
 
+/// A backup exports this game's files and imports them back, all-or-nothing.
+#[test]
+fn a_backup_restores_a_deleted_slot() {
+    let dir = std::env::temp_dir().join(format!("gba-frontend-backup-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let mut emulator = emulator(&dir);
+    let slot = state_slot_path(&emulator.paths.save, 2);
+    let _ = emulator.save_state(2);
+    assert!(slot.exists(), "the slot was written");
+
+    let bytes = emulator.export_backup().unwrap();
+    std::fs::remove_file(&slot).unwrap();
+    assert!(!slot.exists());
+
+    let written = emulator.import_backup(&bytes).unwrap();
+    assert!(written >= 2, "the state and its time came back: {written}");
+    assert!(slot.exists(), "the slot is restored");
+    std::fs::remove_dir_all(&dir).ok();
+}
+
 /// Quick save / load target the most recently used slot.
 #[test]
 fn quick_save_and_load_use_the_last_slot() {

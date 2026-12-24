@@ -430,6 +430,20 @@ impl Paths {
             rtc: rtc.then(|| crate::rtc::path(rom, directory)),
         }
     }
+
+    /// Every key this game stores — save, clock, states, the report's files, and the nine slots
+    /// with their times — for an export bundle (`store::export` / `store::import`).
+    pub fn backup_keys(&self) -> Vec<PathBuf> {
+        let mut keys = vec![self.save.clone(), self.state.clone(), self.replay.clone(), self.screenshot.clone(), self.timeline.clone(), self.report.clone()];
+        if let Some(rtc) = &self.rtc {
+            keys.push(rtc.clone());
+        }
+        for slot in 1..=9 {
+            keys.push(state_slot_path(&self.save, slot));
+            keys.push(state_slot_time_path(&self.save, slot));
+        }
+        keys
+    }
 }
 
 /// What it takes to build a console: the ROM and BIOS bytes and the choices fixed for a session.

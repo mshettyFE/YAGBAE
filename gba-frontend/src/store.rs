@@ -39,6 +39,10 @@ impl Store for Files {
     }
 }
 
+/// Export/import: a game's files as one CBOR bundle, for backup and bug reports.
+mod bundle;
+pub use bundle::{export, import};
+
 /// The browser store: IndexedDB, hydrated into memory (see `web.rs`).
 #[cfg(target_arch = "wasm32")]
 mod web;

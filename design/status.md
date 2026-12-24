@@ -54,10 +54,16 @@ thumbnails (plus quick save/load and per-slot timestamps), browser storage (Inde
 Web Audio (gesture-unlocked), and an **About** panel (`Help ▸ About`) with the built-in BIOS's
 licence.
 
-Left: **"fill" (non-integer) scaling**; an **in-app settings view** (edit the config in-app);
-**export/import** for saves/states/reports (browser storage is clearable); **route the menu's
-Open ROM** to the picker; polish (safe areas, auto-hiding chrome, haptics); and the **persist the
-ROM** decision (resume, off by default).
+Left: **"fill" (non-integer) scaling**; an **in-app settings view** (edit the config in-app); the
+**browser download/pick plumbing** for export/import (the bundle format itself is done — see
+below); **route the menu's Open ROM** to the picker; polish (safe areas, auto-hiding chrome,
+haptics); and the **persist the ROM** decision (resume, off by default).
+
+**Export/import** (`store::bundle`): a game's files as one flat, uncompressed **CBOR** item with a
+fixed magic/version and a **whitelist** of the game's own keys — an imported file can only write the
+emulator's own slots, never an arbitrary key or path, and `import` is all-or-nothing. `Paths::backup_keys`
+lists them; `Emulator::export_backup`/`import_backup` drive it. The browser download/pick glue is the
+remaining step (native writes/reads beside the save; the web needs a `Blob` download and a file input).
 
 ## Save states / rewind
 

@@ -1435,6 +1435,7 @@ dependencies = [
 name = "gba-frontend"
 version = "0.1.0"
 dependencies = [
+ "ciborium",
  "clap",
  "cpal",
  "eframe",
@@ -1445,6 +1446,7 @@ dependencies = [
  "png",
  "rfd",
  "serde",
+ "serde_bytes",
  "toml",
  "wasm-bindgen",
  "wasm-bindgen-futures",

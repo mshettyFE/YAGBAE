@@ -699,6 +699,17 @@ impl Emulator {
         }
     }
 
+    /// This game's stored files as one bundle (`store::bundle`), for backup or a bug report.
+    pub fn export_backup(&self) -> Result<Vec<u8>, String> {
+        crate::store::export(&*self.store, &self.paths.backup_keys())
+    }
+
+    /// Write a bundle's entries back. Only this game's own keys are accepted, all-or-nothing. A
+    /// restored save is picked up by the next save check; a slot's preview when the panel opens.
+    pub fn import_backup(&mut self, bytes: &[u8]) -> Result<usize, String> {
+        crate::store::import(&*self.store, &self.paths.backup_keys(), bytes)
+    }
+
     /// Package the recent past into a bug report (`design/report.md`): the oldest anchor's state
     /// bytes and the input history from its cycle to now, as the `<name>.state` and
     /// `<name>.replay` pair. `None` if no anchor is held (the ring is off, or nothing has run).
