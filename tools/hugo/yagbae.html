@@ -1,0 +1,55 @@
+{{- define "main" -}}
+{{- $base := "__SUBDIR__" -}}
+<article class="post-single">
+  <header class="post-header">
+    <h1 class="post-title entry-hint-parent">{{ .Title }}</h1>
+    {{- with .Description }}<div class="post-description">{{ . }}</div>{{ end }}
+  </header>
+
+  <div class="post-content">
+    <style>
+      .yagbae { display: flex; flex-direction: column; align-items: center; gap: 0.75rem; }
+      .yagbae canvas {
+        display: block; width: 100%; aspect-ratio: 3 / 2; background: #000;
+        border: 1px solid var(--border); border-radius: 6px; touch-action: none;
+      }
+      .yagbae-status { color: var(--secondary); font-size: 0.9rem; margin: 0; }
+      .yagbae-toolbar { display: flex; flex-wrap: wrap; gap: 0.5rem; justify-content: center; }
+      .yagbae-toolbar label,
+      .yagbae-toolbar button {
+        background-color: var(--tertiary); border: 2px outset var(--secondary); color: var(--primary);
+        padding: 3px 10px; cursor: pointer; border-radius: 4px; font: inherit;
+      }
+      .yagbae-toolbar label:active,
+      .yagbae-toolbar button:active { border-style: inset; }
+      .yagbae dialog {
+        background: var(--entry); color: var(--primary); border: 1px solid var(--border);
+        border-radius: 8px; padding: 1rem 1.25rem; max-width: 30rem;
+      }
+      .yagbae dialog::backdrop { background: rgba(0, 0, 0, 0.55); }
+    </style>
+
+    <div class="yagbae" data-yagbae>
+      <canvas tabindex="-1" oncontextmenu="event.preventDefault()"></canvas>
+      <p class="yagbae-status" data-yagbae-status>Loading YAGBAE&#8230;</p>
+      <div class="yagbae-toolbar">
+        <label>Open ROM&#8230;<input type="file" accept=".gba,.agb,.bin" hidden></label>
+        <button type="button" data-yagbae-about>About</button>
+      </div>
+
+      <dialog>
+        <h3>About</h3>
+        <p>YAGBAE is a Game Boy Advance emulator written from scratch in Rust, compiled to WebAssembly.</p>
+        <p>
+          No commercial ROM or BIOS is bundled. Open your own <code>.gba</code> to play, or watch
+          the built-in test ROM. Progress is stored in your browser.
+        </p>
+        <p><a href="https://github.com/mshettyFE/YAGBAE" target="_blank" rel="noopener">Source on GitHub</a></p>
+        <form method="dialog"><button autofocus>Close</button></form>
+      </dialog>
+    </div>
+
+    <script type="module" src="{{ printf "%s/yagbae.js" $base | relURL }}"></script>
+  </div>
+</article>
+{{- end -}}
