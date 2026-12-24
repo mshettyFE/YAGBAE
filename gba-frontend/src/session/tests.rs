@@ -201,3 +201,41 @@ fn a_recording_captures_a_state_and_writes_a_pair() {
         format!("rom crc32=12345678 code=BPEE\nstate crc32={:08x}\nend 2500\n---\n1000 -\n+1000 A", crc32(&state))
     );
 }
+
+#[test]
+fn desktop_has_no_touch_controls() {
+    assert_eq!(controls(Device::Desktop, egui::vec2(400.0, 800.0)), TouchControls::None);
+    assert_eq!(controls(Device::Desktop, egui::vec2(1280.0, 720.0)), TouchControls::None);
+}
+
+#[test]
+fn a_tall_touch_viewport_reserves_a_bottom_band() {
+    // 400x800: the picture fits the width (400x266.7), leaving ~533 below, capped to half.
+    match controls(Device::Touch, egui::vec2(400.0, 800.0)) {
+        TouchControls::Bottom { height } => {
+            assert!(height >= MIN_BAND, "{height}");
+            assert!(height <= 800.0 * 0.5, "capped so the picture keeps at least half: {height}");
+        }
+        other => panic!("expected a bottom band, got {other:?}"),
+    }
+}
+
+#[test]
+fn a_wide_touch_viewport_reserves_side_gutters() {
+    // 800x400: the picture fits the height (600x400), leaving 100 down each side.
+    assert_eq!(controls(Device::Touch, egui::vec2(800.0, 400.0)), TouchControls::Sides { width: 100.0 });
+}
+
+#[test]
+fn a_touch_viewport_with_no_room_overlays() {
+    // Exactly 3:2: the picture fills it, nothing to reserve.
+    assert_eq!(controls(Device::Touch, egui::vec2(480.0, 320.0)), TouchControls::Overlay);
+    // 4:3 landscape leaves only a thin vertical sliver, below the band minimum.
+    assert_eq!(controls(Device::Touch, egui::vec2(320.0, 240.0)), TouchControls::Overlay);
+}
+
+#[test]
+fn the_picture_fit_keeps_the_3_2_aspect() {
+    assert_eq!(picture_fit(egui::vec2(400.0, 800.0)), egui::vec2(400.0, 400.0 / 1.5));
+    assert_eq!(picture_fit(egui::vec2(800.0, 400.0)), egui::vec2(600.0, 400.0));
+}

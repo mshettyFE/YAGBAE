@@ -50,6 +50,57 @@ pub fn png(frame: &Frame) -> Result<Vec<u8>, png::EncodingError> {
     Ok(bytes)
 }
 
+/// Which kind of host is playing. Detected on the fly, never stored: on the web a coarse
+/// pointer (or any touch points) is `Touch`; natively it's `Desktop`
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Device {
+    Desktop,
+    Touch,
+}
+
+/// Where the touch controls go
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum TouchControls {
+    /// No touch controls (desktop/web): the picture uses the whole area, menu bar on top.
+    None,
+    /// Reserve a band across the bottom for the controls.
+    Bottom { height: f32 },
+    /// Reserve a gutter down each side for the controls.
+    Sides { width: f32 },
+    /// No room to reserve: draw the controls translucent over the picture.
+    Overlay,
+}
+
+/// The smallest bottom band / side gutter worth reserving, in points. Below these, overlay.
+const MIN_BAND: f32 = 120.0;
+const MIN_GUTTER: f32 = 72.0;
+
+/// The largest 3:2 (the picture's aspect) rect that fits in `available` (points).
+pub fn picture_fit(available: egui::Vec2) -> egui::Vec2 {
+    const ASPECT: f32 = SCREEN_WIDTH as f32 / SCREEN_HEIGHT as f32;
+    let by_width = egui::vec2(available.x, available.x / ASPECT);
+    if by_width.y <= available.y {
+        by_width
+    } else {
+        egui::vec2(available.y * ASPECT, available.y)
+    }
+}
+
+/// Where the touch controls go for `device` in `available` (points). 
+pub fn controls(device: Device, available: egui::Vec2) -> TouchControls {
+    if device == Device::Desktop {
+        return TouchControls::None;
+    }
+    let leftover = available - picture_fit(available);
+    if leftover.y >= leftover.x && leftover.y >= MIN_BAND {
+        TouchControls::Bottom { height: leftover.y.min(available.y * 0.5) }
+    } else if leftover.x >= 2.0 * MIN_GUTTER {
+        TouchControls::Sides { width: (leftover.x / 2.0).min(available.x * 0.25) }
+    } else {
+        TouchControls::Overlay
+    }
+}
+
 /// The GBA buttons held, from which host keys are down. Unless allowed, Left+Right and Up+Down
 /// together count as neither, as a real pad can't press both.
 pub fn keys_held(bindings: &[(egui::Key, Button)], is_down: impl Fn(egui::Key) -> bool, allow_opposite: bool) -> Keys {

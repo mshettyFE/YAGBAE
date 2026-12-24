@@ -25,6 +25,7 @@ fn emulator_with(dir: &std::path::Path, config: Config) -> Emulator {
     let gba = Gba::new(B_SELF.to_le_bytes().to_vec());
     Emulator::new(Setup {
         gba,
+        device: Device::Desktop,
         audio: None,
         config,
         config_path: dir.join("config.toml"),

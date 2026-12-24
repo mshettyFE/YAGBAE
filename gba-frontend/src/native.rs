@@ -12,7 +12,7 @@ use gba_core::crc32;
 use crate::app::{Emulator, Setup};
 use crate::config::{Config, Platform};
 use crate::games::Games;
-use crate::session::{Build, Paths, game_code};
+use crate::session::{Build, Device, Paths, game_code};
 use crate::store::{Files, Store};
 
 /// Play a Game Boy Advance game.
@@ -208,6 +208,7 @@ fn run(rom_path: &Path, config: Option<PathBuf>) -> Result<(), String> {
     };
     let emulator = Emulator::new(Setup {
         gba,
+        device: Device::Desktop,
         audio,
         config,
         config_path,

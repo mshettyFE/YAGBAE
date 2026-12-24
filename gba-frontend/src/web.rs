@@ -11,7 +11,7 @@ use web_sys::HtmlCanvasElement;
 use crate::app::{Emulator, Setup};
 use crate::config::Config;
 use crate::games::Games;
-use crate::session::{Build, Paths, game_code};
+use crate::session::{Build, Device, Paths, game_code};
 use crate::store::Store;
 
 /// The browser's store: in memory for now 
@@ -59,6 +59,16 @@ impl WebHandle {
     }
 }
 
+/// Whether this is a touch device: a coarse pointer (`matchMedia`) or any touch points. Cheap
+/// enough to compute on the fly; never stored. A trackpad is a fine pointer, so a touchscreen
+/// laptop stays `Desktop`.
+fn device() -> Device {
+    let Some(window) = web_sys::window() else { return Device::Desktop };
+    let coarse = window.match_media("(pointer: coarse)").ok().flatten().is_some_and(|query| query.matches());
+    let touch = window.navigator().max_touch_points() > 0;
+    if coarse || touch { Device::Touch } else { Device::Desktop }
+}
+
 /// A session to show before a ROM is opened: the built-in BIOS, a placeholder cartridge, and the
 /// browser store. The real ROM arrives as a dropped/picked file (`open_rom`).
 fn emulator() -> Emulator {
@@ -67,6 +77,7 @@ fn emulator() -> Emulator {
     let build = Build { rom: rom.clone(), bios: gba_core::BUILT_IN_BIOS.to_vec(), skip_boot: true, backup_type: None, rtc: false };
     Emulator::new(Setup {
         gba: build.console(None, None),
+        device: device(),
         audio: None,
         config,
         config_path: PathBuf::from("config.toml"),

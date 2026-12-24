@@ -16,7 +16,7 @@ use crate::config::{Config, Pacing};
 use crate::games::Games;
 use crate::keys::{Action, ActionKind, Chord, Hotkeys, TOGGLE_LAYERS};
 use crate::rtc;
-use crate::session::{Build, Paths, Recording, Rewind, SaveTimer, frames_due, game_code, image, keys_held, png, scale_down, scale_up, state_slot_path};
+use crate::session::{Build, Device, Paths, Recording, Rewind, SaveTimer, TouchControls, controls, frames_due, game_code, image, keys_held, png, scale_down, scale_up, state_slot_path};
 use crate::store::Store;
 
 /// The window's size when the config asks for "the largest that fits" (scale 0).
@@ -119,6 +119,9 @@ pub type RomDialog = fn() -> Result<Option<(PathBuf, Vec<u8>)>, String>;
 /// everything else, so a new derived field doesn't have to touch every caller.
 pub struct Setup {
     pub gba: Gba,
+    /// The host: keyboard + menu bar (`Desktop`) or the touch layout. The platform entry detects
+    /// it (a coarse pointer on the web; `Desktop` natively).
+    pub device: Device,
     pub audio: Option<Audio>,
     pub config: Config,
     pub config_path: PathBuf,
@@ -137,6 +140,8 @@ pub struct Setup {
 
 pub struct Emulator {
     pub gba: Gba,
+    /// The host: keyboard + menu bar (`Desktop`) or the touch layout.
+    pub device: Device,
     pub bindings: [(egui::Key, Button); 10],
     pub hotkeys: Hotkeys,
     pub allow_opposite: bool,
@@ -214,7 +219,7 @@ impl Emulator {
     /// Start a session: derive the live bindings, pacing, volume and timeline rings from the
     /// configuration, and default the rest.
     pub fn new(setup: Setup) -> Emulator {
-        let Setup { gba, audio, config, config_path, store, paths, build, rom_crc32, game_code, games, rom_dialog } = setup;
+        let Setup { gba, device, audio, config, config_path, store, paths, build, rom_crc32, game_code, games, rom_dialog } = setup;
         let bindings = config.input.buttons.bindings();
         let hotkeys = config.input.hotkeys.clone();
         let allow_opposite = config.input.allow_opposite_directions;
@@ -225,6 +230,7 @@ impl Emulator {
         let rewind = Rewind::new(config.rewind.interval, config.rewind.size, config.rewind.enabled);
         Emulator {
             gba,
+            device,
             bindings,
             hotkeys,
             allow_opposite,
@@ -1071,6 +1077,59 @@ impl Emulator {
             self.remap.target = None;
         }
     }
+
+    /// The desktop/web layout: the menu bar on top, the picture filling the rest. The keyboard
+    /// (and later a gamepad) is the input; there are no touch controls.
+    fn ui_desktop(&mut self, ui: &mut egui::Ui) {
+        let clicks = {
+            let checked = |action: Action| self.checked(action);
+            menubar(ui, &self.hotkeys, &checked)
+        };
+        self.menu_actions.extend(clicks.actions);
+        if clicks.remap {
+            self.remap.open = true;
+        }
+        self.picture_panel(ui);
+    }
+
+    /// The touch layout: the picture, with the on-screen controls reserved beside/below it, or
+    /// (no room) overlaid on it. The controls are a placeholder until the real widget lands.
+    fn ui_touch(&mut self, ui: &mut egui::Ui) {
+        let available = ui.max_rect().size();
+        match controls(self.device, available) {
+            // Reserved space is claimed before the central panel takes the rest.
+            TouchControls::Bottom { height } => {
+                egui::Panel::bottom("touch-controls-bottom").exact_size(height).show(ui, |ui| self.controls_placeholder(ui));
+                self.picture_panel(ui);
+            }
+            TouchControls::Sides { width } => {
+                egui::Panel::left("touch-controls-left").exact_size(width).show(ui, |ui| self.controls_placeholder(ui));
+                egui::Panel::right("touch-controls-right").exact_size(width).show(ui, |ui| self.controls_placeholder(ui));
+                self.picture_panel(ui);
+            }
+            // No room to reserve: the picture first, then the controls painted over it.
+            TouchControls::Overlay => {
+                self.picture_panel(ui);
+                let screen = ui.max_rect();
+                let painter = ui.ctx().layer_painter(egui::LayerId::new(egui::Order::Foreground, egui::Id::new("touch-controls")));
+                painter.text(screen.center_bottom() - egui::vec2(0.0, 24.0), egui::Align2::CENTER_BOTTOM, "touch controls (overlay)", egui::FontId::proportional(14.0), Color32::from_white_alpha(140));
+            }
+            TouchControls::None => self.picture_panel(ui),
+        }
+    }
+
+    /// The picture on its own, filling the area it's given.
+    fn picture_panel(&mut self, ui: &mut egui::Ui) {
+        egui::CentralPanel::default().frame(egui::Frame::NONE.fill(Color32::BLACK)).show(ui, |ui| self.picture(ui));
+    }
+
+    /// A stand-in for the touch controls, so a reserved region is visible until the real widget
+    /// is wired up: a faint plate with a hint.
+    fn controls_placeholder(&self, ui: &mut egui::Ui) {
+        let rect = ui.max_rect();
+        ui.painter().rect_filled(rect.shrink(4.0), 6.0, Color32::from_white_alpha(16));
+        ui.painter().text(rect.center(), egui::Align2::CENTER_CENTER, "touch controls", egui::FontId::proportional(14.0), Color32::from_white_alpha(120));
+    }
 }
 
 impl eframe::App for Emulator {
@@ -1109,15 +1168,10 @@ impl eframe::App for Emulator {
     }
 
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
-        let clicks = {
-            let checked = |action: Action| self.checked(action);
-            menubar(ui, &self.hotkeys, &checked)
-        };
-        self.menu_actions.extend(clicks.actions);
-        if clicks.remap {
-            self.remap.open = true;
+        match self.device {
+            Device::Desktop => self.ui_desktop(ui),
+            Device::Touch => self.ui_touch(ui),
         }
-        egui::CentralPanel::default().frame(egui::Frame::NONE.fill(Color32::BLACK)).show(ui, |ui| self.picture(ui));
         self.remap_window(ui.ctx());
     }
 
