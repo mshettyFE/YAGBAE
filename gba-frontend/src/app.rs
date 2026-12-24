@@ -192,6 +192,9 @@ pub struct Emulator {
     pub store: Box<dyn Store>,
     /// The playing audio stream, if one started (`None` without an output device).
     pub audio: Option<Audio>,
+    /// Whether sound has been started (or a start attempted). The web waits for a user gesture
+    /// (`should_start_web_audio`); native starts at construction.
+    pub audio_started: bool,
     /// The output volume, 0-100 (%), while not muted (`config.audio.volume` at start).
     pub volume: u8,
     /// The configuration, and where a setting changed at run time is written back.
@@ -275,6 +278,7 @@ impl Emulator {
             build,
             store,
             audio,
+            audio_started: !web,
             volume,
             config,
             config_path,
@@ -297,6 +301,26 @@ impl Emulator {
             ran: 0,
             updates: 0,
             texture: None,
+        }
+    }
+
+    /// Start the sound sink: enable the core's sample queue and build the host stream. Native does
+    /// this at construction (no autoplay policy); the web defers to the first user gesture
+    /// (`should_start_web_audio`), since the browser's `AudioContext` stays suspended until one.
+    fn start_audio(&mut self) {
+        if self.audio.is_some() {
+            return;
+        }
+        let consumer = self.gba.enable_audio(QUEUE);
+        match Audio::start(consumer, self.gba.audio_rate(), self.gba.audio_bias(), self.volume) {
+            Ok(audio) => {
+                self.audio = Some(audio);
+                self.apply_volume();
+            }
+            Err(error) => {
+                eprintln!("audio: {error}; running without sound");
+                self.gba.disable_audio();
+            }
         }
     }
 
@@ -1343,6 +1367,14 @@ impl eframe::App for Emulator {
         // A picker that finished since last frame opens before this frame's input settles.
         self.poll_rom_dialog(ctx);
         self.poll_web_rom(ctx);
+        // The web starts sound only on the first user gesture: the browser's `AudioContext` stays
+        // suspended until one. eframe runs this `logic` call synchronously inside pointer/key
+        // handlers, so cpal's `resume()` lands within the gesture.
+        let interacted = ctx.input(|input| input.pointer.any_pressed() || input.pointer.any_released() || input.pointer.any_down());
+        if should_start_web_audio(self.web, self.audio_started, interacted) {
+            self.audio_started = true;
+            self.start_audio();
+        }
         let intent = self.read_intent(ctx);
         let advance = self.apply_actions(ctx, &intent.actions);
 
@@ -1406,6 +1438,12 @@ impl eframe::App for Emulator {
 struct MenuClicks {
     actions: Vec<Action>,
     remap: bool,
+}
+
+/// Whether the web build should start sound on this update: once, on the first user gesture (the
+/// browser keeps the `AudioContext` suspended until one). Native starts at construction.
+fn should_start_web_audio(web: bool, started: bool, interacted: bool) -> bool {
+    web && !started && interacted
 }
 
 /// The actions the touch menu sheet offers: the ones a phone without a keyboard can use. The

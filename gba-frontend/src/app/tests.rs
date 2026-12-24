@@ -740,6 +740,15 @@ fn the_web_picker_opens_the_handed_rom() {
     std::fs::remove_dir_all(&dir).ok();
 }
 
+/// The web build starts sound only on the first user gesture; native starts at construction.
+#[test]
+fn the_web_starts_audio_on_the_first_gesture_only() {
+    assert!(should_start_web_audio(true, false, true));
+    assert!(!should_start_web_audio(true, true, true), "only once");
+    assert!(!should_start_web_audio(true, false, false), "a gesture is required");
+    assert!(!should_start_web_audio(false, false, true), "native starts at construction");
+}
+
 /// The touch menu sheet leaves out the actions that do nothing in the browser.
 #[test]
 fn the_sheet_offers_only_valid_actions() {
