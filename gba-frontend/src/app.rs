@@ -16,8 +16,9 @@ use crate::config::{Config, Pacing};
 use crate::games::Games;
 use crate::keys::{Action, ActionKind, Chord, Hotkeys, TOGGLE_LAYERS};
 use crate::rtc;
-use crate::session::{Build, Device, Paths, Recording, Rewind, SaveTimer, TouchControls, controls, frames_due, game_code, image, keys_held, png, scale_down, scale_up, state_slot_path};
+use crate::session::{Build, Device, Paths, Recording, Rewind, SaveTimer, TouchControls, controls, frames_due, game_code, image, keys_held, png, scale_down, scale_up, state_slot_path, without_opposites};
 use crate::store::Store;
+use crate::touch::{Fingers, Pad, Side, Touch};
 
 /// The window's size when the config asks for "the largest that fits" (scale 0).
 pub const DEFAULT_WINDOW_SCALE: u32 = 3;
@@ -147,6 +148,13 @@ pub struct Emulator {
     pub device: Device,
     /// Whether this is the browser build (the web-meaningless actions are unbound and refused).
     pub web: bool,
+    /// The on-screen touch controls' rectangles, from the last frame's layout.
+    pub touch_pad: Pad,
+    /// Which finger is on which control (multi-touch).
+    pub fingers: Fingers,
+    /// Whether a real touch has ever arrived; once it has, the desktop-mouse fallback is off (egui
+    /// also derives a pointer from touch, so using both would double-report the primary finger).
+    touch_seen: bool,
     pub bindings: [(egui::Key, Button); 10],
     pub hotkeys: Hotkeys,
     pub allow_opposite: bool,
@@ -237,6 +245,9 @@ impl Emulator {
             gba,
             device,
             web,
+            touch_pad: Pad::default(),
+            fingers: Fingers::default(),
+            touch_seen: false,
             bindings,
             hotkeys,
             allow_opposite,
@@ -654,7 +665,7 @@ impl Emulator {
             return Intent { held: Keys::default(), holds: Holds::default(), actions };
         }
         let bound = self.hotkeys.bindings();
-        let (held, mut actions, fast_forward, rewind) = ctx.input(|input| {
+        let (mut held, mut actions, fast_forward, rewind) = ctx.input(|input| {
             let (mut suppressed, mut fired, mut fast_forward, mut rewind) = (Vec::new(), Vec::new(), false, false);
             for &(chord, action) in &bound {
                 let held = chord.held(input);
@@ -679,8 +690,55 @@ impl Emulator {
             let held = keys_held(&self.bindings, |key| input.key_down(key) && !suppressed.contains(&key), self.allow_opposite);
             (held, fired, fast_forward, rewind)
         });
+        if self.device == Device::Touch {
+            let touches = self.touch_events(ctx);
+            let touch_keys = self.fingers.update(&touches, &self.touch_pad, self.allow_opposite);
+            for button in touch_keys.iter() {
+                held.insert(button);
+            }
+            // Reapply opposite key guard
+            held = without_opposites(held, self.allow_opposite);
+        }
         actions.append(&mut self.menu_actions);
         Intent { held, holds: Holds { fast_forward, rewind }, actions }
+    }
+
+    /// This update's fingers: the raw `Event::Touch`es, or — until a real touch has ever arrived —
+    /// the desktop mouse as a single finger, so the touch layout is usable (and testable) with a
+    /// mouse. egui's . Only called for `Device::Touch`.
+    fn touch_events(&mut self, ctx: &egui::Context) -> Vec<Touch> {
+        const POINTER: u64 = u64::MAX;
+        let (real, pos, pressed, released, down) = ctx.input(|input| {
+            let real: Vec<Touch> = input
+                .events
+                .iter()
+                .filter_map(|event| match event {
+                    egui::Event::Touch { id, phase, pos, .. } => Some(Touch { id: id.0, phase: *phase, pos: *pos }),
+                    _ => None,
+                })
+                .collect();
+            (real, input.pointer.interact_pos(), input.pointer.primary_pressed(), input.pointer.primary_released(), input.pointer.primary_down())
+        });
+        if !real.is_empty() {
+            self.touch_seen = true;
+            return real;
+        }
+        if self.touch_seen {
+            return Vec::new();
+        }
+        let mut synthetic = Vec::new();
+        if pressed {
+            if let Some(pos) = pos {
+                synthetic.push(Touch { id: POINTER, phase: egui::TouchPhase::Start, pos });
+            }
+        } else if released {
+            synthetic.push(Touch { id: POINTER, phase: egui::TouchPhase::End, pos: pos.unwrap_or(egui::Pos2::ZERO) });
+        } else if down {
+            if let Some(pos) = pos {
+                synthetic.push(Touch { id: POINTER, phase: egui::TouchPhase::Move, pos });
+            }
+        }
+        synthetic
     }
 
     /// Apply this update's actions (the chords' presses, then the menu clicks), returning whether
@@ -1102,42 +1160,77 @@ impl Emulator {
     }
 
     /// The touch layout: the picture, with the on-screen controls reserved beside/below it, or
-    /// (no room) overlaid on it. The controls are a placeholder until the real widget lands.
+    /// (no room) overlaid on it. The controls are drawn here; their rectangles are kept in
+    /// `touch_pad` for `logic` to hit-test the next update.
     fn ui_touch(&mut self, ui: &mut egui::Ui) {
         let available = ui.max_rect().size();
+        let mut pad = Pad::default();
         match controls(self.device, available) {
             // Reserved space is claimed before the central panel takes the rest.
             TouchControls::Bottom { height } => {
-                egui::Panel::bottom("touch-controls-bottom").exact_size(height).show(ui, |ui| self.controls_placeholder(ui));
+                egui::Panel::bottom("touch-controls-bottom").exact_size(height).show(ui, |ui| {
+                    let band = Pad::band(ui.max_rect());
+                    draw_pad(ui.painter(), &band, &self.fingers);
+                    pad.buttons.extend(band.buttons);
+                });
                 self.picture_panel(ui);
             }
             TouchControls::Sides { width } => {
-                egui::Panel::left("touch-controls-left").exact_size(width).show(ui, |ui| self.controls_placeholder(ui));
-                egui::Panel::right("touch-controls-right").exact_size(width).show(ui, |ui| self.controls_placeholder(ui));
+                egui::Panel::left("touch-controls-left").exact_size(width).show(ui, |ui| {
+                    let left = Pad::gutter(ui.max_rect(), Side::Left);
+                    draw_pad(ui.painter(), &left, &self.fingers);
+                    pad.buttons.extend(left.buttons);
+                });
+                egui::Panel::right("touch-controls-right").exact_size(width).show(ui, |ui| {
+                    let right = Pad::gutter(ui.max_rect(), Side::Right);
+                    draw_pad(ui.painter(), &right, &self.fingers);
+                    pad.buttons.extend(right.buttons);
+                });
                 self.picture_panel(ui);
             }
             // No room to reserve: the picture first, then the controls painted over it.
             TouchControls::Overlay => {
                 self.picture_panel(ui);
-                let screen = ui.max_rect();
+                let band = Pad::band(ui.max_rect());
                 let painter = ui.ctx().layer_painter(egui::LayerId::new(egui::Order::Foreground, egui::Id::new("touch-controls")));
-                painter.text(screen.center_bottom() - egui::vec2(0.0, 24.0), egui::Align2::CENTER_BOTTOM, "touch controls (overlay)", egui::FontId::proportional(14.0), Color32::from_white_alpha(140));
+                draw_pad(&painter, &band, &self.fingers);
+                pad.buttons.extend(band.buttons);
             }
             TouchControls::None => self.picture_panel(ui),
         }
+        self.touch_pad = pad;
     }
 
     /// The picture on its own, filling the area it's given.
     fn picture_panel(&mut self, ui: &mut egui::Ui) {
         egui::CentralPanel::default().frame(egui::Frame::NONE.fill(Color32::BLACK)).show(ui, |ui| self.picture(ui));
     }
+}
 
-    /// A stand-in for the touch controls, so a reserved region is visible until the real widget
-    /// is wired up: a faint plate with a hint.
-    fn controls_placeholder(&self, ui: &mut egui::Ui) {
-        let rect = ui.max_rect();
-        ui.painter().rect_filled(rect.shrink(4.0), 6.0, Color32::from_white_alpha(16));
-        ui.painter().text(rect.center(), egui::Align2::CENTER_CENTER, "touch controls", egui::FontId::proportional(14.0), Color32::from_white_alpha(120));
+/// Draw the on-screen controls. **Debug tint**: bright opaque pink while the placement is being
+/// tuned, so every control is obvious over the picture; lighter while a finger is on it. Revert to
+/// a translucent fill before shipping.
+fn draw_pad(painter: &egui::Painter, pad: &Pad, fingers: &Fingers) {
+    for &(button, rect) in &pad.buttons {
+        let down = fingers.is_down(button);
+        let fill = if down { Color32::from_rgb(255, 150, 225) } else { Color32::from_rgb(255, 0, 190) };
+        let stroke = egui::Stroke::new(1.5, Color32::from_rgb(120, 0, 90));
+        let rounding = (rect.width().min(rect.height()) * 0.5).min(18.0);
+        painter.rect(rect, rounding, fill, stroke, egui::StrokeKind::Inside);
+        painter.text(rect.center(), egui::Align2::CENTER_CENTER, label(button), egui::FontId::proportional((rect.height() * 0.4).clamp(10.0, 22.0)), Color32::from_rgb(50, 0, 35));
+    }
+}
+
+/// A control's glyph, ASCII so it renders in the default font.
+fn label(button: Button) -> &'static str {
+    match button {
+        Button::Up => "^",
+        Button::Down => "v",
+        Button::Left => "<",
+        Button::Right => ">",
+        Button::Start => "STA",
+        Button::Select => "SEL",
+        other => other.name(),
     }
 }
 

@@ -10,6 +10,7 @@ pub mod keys;
 pub mod rtc;
 pub mod session;
 pub mod store;
+pub mod touch;
 
 /// The native entry: the command line, `std::fs` for the ROM and BIOS, `cpal` audio, and
 /// `eframe::run_native`.

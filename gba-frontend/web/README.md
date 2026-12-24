@@ -2,7 +2,8 @@
 
 The wasm build of the frontend, run in a browser by `eframe`'s `WebRunner`. This is a spike:
 it embeds a visual test ROM (`ppu-hello.gba`, which draws "Hello world!") so the browser shows
-pixels with no file picker, storage, audio or touch controls yet.
+pixels with no file picker, storage or audio yet — but it does have the **touch-controls** layer
+and the **desktop/touch layout** split.
 
 ## Prerequisites
 
@@ -36,6 +37,14 @@ URL parameter:
 
 Resize the window with the touch layout forced to watch it swap between a reserved band and an
 overlay, and between bottom and side placement.
+
+### Trying the touch controls on a desktop
+
+The controls read real `egui::Event::Touch`es (multi-touch), and fall back to the **desktop mouse
+as one finger** when no touch arrives — so with `?touch` you can click/press the D-pad, A/B, L/R
+and Start/Select and see them light up. Dragging across the D-pad slides the press; dragging off
+releases it. A real multi-touch finger combination needs a touch device or a tool that can
+synthesize several `TouchEvent`s.
 
 ## Web keybindings
 

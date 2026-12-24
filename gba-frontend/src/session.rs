@@ -137,6 +137,13 @@ pub fn keys_held(bindings: &[(egui::Key, Button)], is_down: impl Fn(egui::Key) -
             keys.insert(button);
         }
     }
+    without_opposites(keys, allow_opposite)
+}
+
+/// `keys` with opposite directions removed (a real pad can't press Left+Right or Up+Down at
+/// once), unless `allow_opposite`. Shared by the keyboard and the touch controls.
+pub fn without_opposites(keys: Keys, allow_opposite: bool) -> Keys {
+    let mut keys = keys;
     if !allow_opposite {
         for (one, other) in [(Button::Left, Button::Right), (Button::Up, Button::Down)] {
             if keys.contains(one) && keys.contains(other) {
