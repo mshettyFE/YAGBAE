@@ -451,6 +451,13 @@ impl Emulator {
         self.speed_carry = 0;
     }
 
+    /// Whether the game is paused because the window/tab is hidden (`video.pause_when_hidden`).
+    /// eframe sets the viewport's `occluded` on a hidden tab and on an occluded/minimized window,
+    /// so `visible() == Some(false)` covers both; `None` (unknown) counts as visible.
+    fn backgrounded(&self, ctx: &egui::Context) -> bool {
+        self.config.video.pause_when_hidden && ctx.input(|input| input.viewport().visible()) == Some(false)
+    }
+
     /// Put `picture` on the screen texture, making it the first time.
     fn set_texture(&mut self, ctx: &egui::Context, picture: egui::ColorImage) {
         match &mut self.texture {
@@ -1268,13 +1275,20 @@ impl eframe::App for Emulator {
         self.gba.set_keys(intent.held);
         self.sync_remap_pause();
 
+        // Hidden (a backgrounded tab, a minimized window): run nothing, and keep the pacing clock
+        // in step so the hidden time isn't owed as catch-up when it returns.
+        let backgrounded = self.backgrounded(ctx);
+        if backgrounded {
+            self.reset_pacing();
+        }
+
         // Rewind (its held chord): step back one snapshot, run nothing this update, and restart
         // the pacing clock (the machine moved back in time).
-        let rewinding = intent.holds.rewind;
+        let rewinding = intent.holds.rewind && !backgrounded;
         if rewinding {
             self.step_back(ctx);
         }
-        let ran = if rewinding { 0 } else { self.run_frames(intent.holds, advance) };
+        let ran = if rewinding || backgrounded { 0 } else { self.run_frames(intent.holds, advance) };
         self.present(ctx, ran);
         self.tick();
         ctx.request_repaint();

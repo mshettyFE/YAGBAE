@@ -77,11 +77,14 @@ pub struct Video {
     /// Draw every this many displayed frames (1 = every frame); the others keep the previous
     /// picture. Emulation is unaffected. Raise it on a slow host (phone, WebAssembly).
     pub render_every: u32,
+    /// Pause emulation while the window/tab is hidden (a backgrounded page, a minimized window),
+    /// and don't run the hidden time as catch-up when it returns.
+    pub pause_when_hidden: bool,
 }
 
 impl Default for Video {
     fn default() -> Video {
-        Video { scale: 0, fullscreen: false, pacing: Pacing::Timer, fast_forward: 4, fast_forward_toggle: 4, slow_motion: 2, render_every: 1 }
+        Video { scale: 0, fullscreen: false, pacing: Pacing::Timer, fast_forward: 4, fast_forward_toggle: 4, slow_motion: 2, render_every: 1, pause_when_hidden: true }
     }
 }
 

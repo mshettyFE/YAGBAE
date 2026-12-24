@@ -693,3 +693,28 @@ fn the_web_build_refuses_web_unavailable_rebinds() {
     assert_eq!(emulator.hotkeys.get(Action::Quit), before, "a refused rebind changes nothing");
     std::fs::remove_dir_all(&dir).ok();
 }
+
+/// `pause_when_hidden` pauses only when the viewport reports hidden; it's on by default, and a
+/// visible viewport (or the setting turned off) runs.
+#[test]
+fn the_game_pauses_when_the_viewport_is_hidden() {
+    let dir = std::env::temp_dir().join(format!("gba-frontend-hidden-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let mut emulator = emulator(&dir);
+    let ctx = egui::Context::default();
+
+    let set_visible = |ctx: &egui::Context, visible: bool| {
+        let mut raw = egui::RawInput::default();
+        raw.viewports.entry(egui::ViewportId::ROOT).or_default().occluded = Some(!visible);
+        let _ = ctx.run_ui(raw, |_ui| {});
+    };
+
+    set_visible(&ctx, false);
+    assert!(emulator.backgrounded(&ctx), "hidden, and the default is to pause");
+    emulator.config.video.pause_when_hidden = false;
+    assert!(!emulator.backgrounded(&ctx), "the setting turns it off");
+    emulator.config.video.pause_when_hidden = true;
+    set_visible(&ctx, true);
+    assert!(!emulator.backgrounded(&ctx), "a visible viewport runs");
+    std::fs::remove_dir_all(&dir).ok();
+}
