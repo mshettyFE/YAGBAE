@@ -24,6 +24,22 @@ fn an_empty_file_is_the_defaults() {
     assert_eq!(Config::parse(""), Ok(Config::default()));
 }
 
+/// The browser defaults unbind exactly the web-meaningless actions, keep every other action's
+/// default, leave the buttons alone, and stay valid.
+#[test]
+fn the_web_defaults() {
+    let config = Config::web_default();
+    for action in Action::all() {
+        if action.web_unavailable() {
+            assert_eq!(config.input.hotkeys.get(action), None, "{action:?} is unbound");
+        } else {
+            assert_eq!(config.input.hotkeys.get(action), Config::default().input.hotkeys.get(action), "{action:?} keeps its default");
+        }
+    }
+    assert_eq!(config.input.buttons, Config::default().input.buttons, "the buttons are unchanged");
+    assert_eq!(config.checked(), Ok(config.clone()));
+}
+
 #[test]
 fn the_debug_table_sets_the_timeline() {
     let config = Config::parse("[debug]\non = true\n\n[debug.timeline]\nevents = 8\n").unwrap();

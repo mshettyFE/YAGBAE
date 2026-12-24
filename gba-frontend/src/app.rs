@@ -122,6 +122,9 @@ pub struct Setup {
     /// The host: keyboard + menu bar (`Desktop`) or the touch layout. The platform entry detects
     /// it (a coarse pointer on the web; `Desktop` natively).
     pub device: Device,
+    /// Whether this is the browser build: the actions with no web place are unbound, and the
+    /// rebind path refuses them (`Config::web_default`).
+    pub web: bool,
     pub audio: Option<Audio>,
     pub config: Config,
     pub config_path: PathBuf,
@@ -142,6 +145,8 @@ pub struct Emulator {
     pub gba: Gba,
     /// The host: keyboard + menu bar (`Desktop`) or the touch layout.
     pub device: Device,
+    /// Whether this is the browser build (the web-meaningless actions are unbound and refused).
+    pub web: bool,
     pub bindings: [(egui::Key, Button); 10],
     pub hotkeys: Hotkeys,
     pub allow_opposite: bool,
@@ -219,7 +224,7 @@ impl Emulator {
     /// Start a session: derive the live bindings, pacing, volume and timeline rings from the
     /// configuration, and default the rest.
     pub fn new(setup: Setup) -> Emulator {
-        let Setup { gba, device, audio, config, config_path, store, paths, build, rom_crc32, game_code, games, rom_dialog } = setup;
+        let Setup { gba, device, web, audio, config, config_path, store, paths, build, rom_crc32, game_code, games, rom_dialog } = setup;
         let bindings = config.input.buttons.bindings();
         let hotkeys = config.input.hotkeys.clone();
         let allow_opposite = config.input.allow_opposite_directions;
@@ -231,6 +236,7 @@ impl Emulator {
         Emulator {
             gba,
             device,
+            web,
             bindings,
             hotkeys,
             allow_opposite,
@@ -316,6 +322,9 @@ impl Emulator {
 
     /// Bind an action to a chord (or unbind it with `None`), keep it, and write it back.
     fn rebind_action(&mut self, action: Action, chord: Option<Chord>) -> Result<(), String> {
+        if self.web && action.web_unavailable() {
+            return Err(format!("{} isn't available in the browser", action.label()));
+        }
         self.config.input.rebind_action(action, chord).map_err(|taken| taken.to_string())?;
         self.refresh_input();
         self.save_config();

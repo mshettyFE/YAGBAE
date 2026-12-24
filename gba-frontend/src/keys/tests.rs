@@ -117,6 +117,27 @@ fn every_action_has_one_unique_name() {
     }
 }
 
+/// The browser build has no place for the window commands, the native scaling, the host-file
+/// writes and the debug tooling; gameplay and run-control actions do make sense.
+#[test]
+fn web_unavailable_actions() {
+    let unavailable = [
+        Action::Quit, Action::Fullscreen, Action::ScaleUp, Action::ScaleDown, Action::Screenshot,
+        Action::ReplayRecord, Action::TimelineToggle, Action::Dump, Action::Overlay, Action::FrameAdvance,
+        Action::ToggleLayer(Layer::Bg0), Action::SaveState(1), Action::LoadState(9),
+    ];
+    for action in unavailable {
+        assert!(action.web_unavailable(), "{action:?}");
+    }
+    let available = [
+        Action::FastForward, Action::FastForwardToggle, Action::Pause, Action::Reset, Action::OpenRom,
+        Action::SlowMotion, Action::Rewind, Action::RewindToggle, Action::Mute, Action::VolumeUp, Action::VolumeDown,
+    ];
+    for action in available {
+        assert!(!action.web_unavailable(), "{action:?}");
+    }
+}
+
 /// A refusal's message names the binding's use, for the application to show.
 #[test]
 fn a_refusal_says_what_has_the_key() {

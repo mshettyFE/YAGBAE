@@ -209,6 +209,7 @@ fn run(rom_path: &Path, config: Option<PathBuf>) -> Result<(), String> {
     let emulator = Emulator::new(Setup {
         gba,
         device: Device::Desktop,
+        web: false,
         audio,
         config,
         config_path,

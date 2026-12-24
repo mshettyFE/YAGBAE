@@ -37,6 +37,23 @@ URL parameter:
 Resize the window with the touch layout forced to watch it swap between a reserved band and an
 overlay, and between bottom and side placement.
 
+## Web keybindings
+
+The browser build starts from the native defaults, then `Config::web_default()` **unbinds** the
+actions that have no place on the web, and the rebind path refuses them:
+
+- `Quit`, `Fullscreen` — window commands eframe's web backend ignores (`Window.close` can't close
+a tab; fullscreen would need the Fullscreen API);
+- `ScaleUp` / `ScaleDown` — the browser owns zoom, and the canvas fills the viewport;
+- `Screenshot`, `Dump`, `ReplayRecord`, save/load state — they write host files, and the web has
+  no file model yet (save states return once browser storage and export exist);
+- `TimelineToggle`, `ToggleLayer`, `Overlay`, `FrameAdvance` — debug tooling, and the web build is
+  for playing.
+
+Everything else (fast-forward, pause, reset, slow motion, rewind, mute, volume, open ROM) keeps
+its native binding. The actions still appear in the menu (just unbound); hiding them there is a
+separate step.
+
 ## Renderer: glow, not wgpu
 
 The wasm build uses eframe's **glow** (plain WebGL) backend (wgpu's WebGL fallback hard-crashed Firefox). 

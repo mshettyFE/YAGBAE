@@ -352,6 +352,37 @@ impl Action {
         }
         None
     }
+
+    /// Whether this action has no place in the browser build:
+    ///
+    /// - window commands eframe's web backend ignores — `Quit` (a page can't close its tab) and
+    ///   `Fullscreen` (as written; a real web fullscreen would call the Fullscreen API);
+    /// - the native fixed-window scaling (`ScaleUp`/`ScaleDown`), where the browser owns zoom;
+    /// - actions that write host files with no web file model (`Screenshot`, `Dump`, the replay
+    ///   pair, and the save-state slots);
+    /// - debug tooling when the web build is for playing (`TimelineToggle`, the layer toggles,
+    ///   the overlay, frame advance).
+    ///
+    /// `Config::web_default` unbinds these, and the rebind path refuses them. Remove an entry
+    /// once the web side supports it (e.g. save states once browser storage and export exist).
+    pub fn web_unavailable(self) -> bool {
+        matches!(
+            self,
+            Action::Quit
+                | Action::Fullscreen
+                | Action::ScaleUp
+                | Action::ScaleDown
+                | Action::Screenshot
+                | Action::ReplayRecord
+                | Action::TimelineToggle
+                | Action::Dump
+                | Action::Overlay
+                | Action::FrameAdvance
+                | Action::ToggleLayer(_)
+                | Action::SaveState(_)
+                | Action::LoadState(_)
+        )
+    }
 }
 
 /// The function key a state slot (1-9) defaults to.

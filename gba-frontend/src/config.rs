@@ -280,6 +280,17 @@ impl Config {
         Config::default().file()
     }
 
+    /// The browser build's defaults: [`Config::default`] with every action that has no place on
+    /// the web unbound ([`Action::web_unavailable`]). The rebind path refuses those too, so a web
+    /// session can't accidentally take a binding it can't use.
+    pub fn web_default() -> Config {
+        let mut config = Config::default();
+        for action in Action::all().filter(|action| action.web_unavailable()) {
+            config.input.hotkeys.set(action, None);
+        }
+        config
+    }
+
     /// This configuration as a file: what the application writes when a setting changes.
     pub fn file(&self) -> String {
         toml::to_string_pretty(self).expect("plain settings serialize")

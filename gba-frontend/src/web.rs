@@ -75,12 +75,13 @@ fn device() -> Device {
 /// A session to show before a ROM is opened: the built-in BIOS, a placeholder cartridge, and the
 /// browser store. The real ROM arrives as a dropped/picked file (`open_rom`).
 fn emulator() -> Emulator {
-    let config = Config::default();
+    let config = Config::web_default();
     let rom = include_bytes!(concat!(env!("CARGO_MANIFEST_DIR"), "/../gba-core/tests/roms/ppu-hello.gba")).to_vec();
     let build = Build { rom: rom.clone(), bios: gba_core::BUILT_IN_BIOS.to_vec(), skip_boot: true, backup_type: None, rtc: false };
     Emulator::new(Setup {
         gba: build.console(None, None),
         device: device(),
+        web: true,
         audio: None,
         config,
         config_path: PathBuf::from("config.toml"),

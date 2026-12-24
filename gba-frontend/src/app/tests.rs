@@ -26,6 +26,7 @@ fn emulator_with(dir: &std::path::Path, config: Config) -> Emulator {
     Emulator::new(Setup {
         gba,
         device: Device::Desktop,
+        web: false,
         audio: None,
         config,
         config_path: dir.join("config.toml"),
@@ -659,4 +660,20 @@ fn a_dropped_rom_reads_its_bytes() {
     let mut got = None;
     let _ = ctx.run_ui(input, |ui| got = dropped_rom(ui.ctx()));
     assert_eq!(got, Some((PathBuf::from("emerald.gba"), vec![1u8, 2, 3])), "the name keys it and the bytes are the ROM");
+}
+
+/// The browser build takes a normal rebind but refuses a web-meaningless action, leaving its
+/// binding unchanged.
+#[test]
+fn the_web_build_refuses_web_unavailable_rebinds() {
+    let dir = std::env::temp_dir().join(format!("gba-frontend-web-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let mut emulator = emulator(&dir);
+    emulator.web = true;
+
+    assert_eq!(emulator.rebind_action(Action::Pause, Some(Chord::key(egui::Key::Q))), Ok(()), "a gameplay action rebinds");
+    let before = emulator.hotkeys.get(Action::Quit);
+    assert!(emulator.rebind_action(Action::Quit, Some(Chord::key(egui::Key::Q))).is_err(), "Quit has no place on the web");
+    assert_eq!(emulator.hotkeys.get(Action::Quit), before, "a refused rebind changes nothing");
+    std::fs::remove_dir_all(&dir).ok();
 }
