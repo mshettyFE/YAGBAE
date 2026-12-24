@@ -29,7 +29,7 @@ fn offsets_and_registers_round_trip() {
 fn control_reads_back_the_bits_that_exist() {
     let mut timers = Timers::new(Timing::Scheduling);
     for n in 0..TIMERS as u32 {
-        timers.write(at(n, Control), 0xFFFF & !STARTED, ByteMask::Both, &mut Scheduler::default());
+        timers.write(at(n, Control), !STARTED, ByteMask::Both, &mut Scheduler::default());
         assert_eq!(timers.read(at(n, Control), 0), 0x0047, "timer {n}");
     }
 }

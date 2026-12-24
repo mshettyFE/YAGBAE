@@ -28,7 +28,7 @@ fn the_volume_saturates() {
     assert_eq!(up.volume(), 15, "clamped");
 
     let mut down = Envelope::default();
-    down.restart(1 << 8 | 0 << 11 | 1 << 12); // step 1, decrease, initial 1
+    down.restart((1 << 8) | 1 << 12); // step 1, decrease, initial 1
     down.step();
     assert_eq!(down.volume(), 0);
     down.step();

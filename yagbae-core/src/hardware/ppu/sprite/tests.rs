@@ -330,7 +330,7 @@ mod drawing {
         for rendering in RENDERINGS {
             let hw = sprite_frame(rendering, 0, |hw| {
                 for (i, (h, v)) in flips.into_iter().enumerate() {
-                    let attribute_1 = 10 + 10 * i as u16 | if h { H_FLIP } else { 0 } | if v { V_FLIP } else { 0 };
+                    let attribute_1 = (10 + 10 * i as u16) | if h { H_FLIP } else { 0 } | if v { V_FLIP } else { 0 };
                     set_sprite(hw, i as u32, [30, attribute_1, 1]);
                 }
             });
@@ -448,7 +448,7 @@ mod drawing {
         for rendering in RENDERINGS {
             let mut hw = sprite_hw(rendering, SHOW_BG0 | OBJWIN_ON, |hw| {
                 flat_bg0(hw, 0);
-                hw.poke(WINOUT, 1u16 | 0 << 8); // outside: BG0; OBJ window: nothing
+                hw.poke(WINOUT, 1u16); // outside: BG0; OBJ window: nothing
                 set_sprite(hw, 0, [40, 80, 1]); // a normal sprite
                 set_sprite(hw, 1, [40 | OBJ_WINDOW_MODE, 120, 1]); // and a window one
             });

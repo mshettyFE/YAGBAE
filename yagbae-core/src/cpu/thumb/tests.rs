@@ -70,7 +70,7 @@ fn branches() {
     assert_eq!(cpu.pc(), 6);
     // BNE with Z clear: taken, backwards from 4 to 0.
     let (cpu, _) = run_thumb(&[t_nop(), t_nop(), t_bcond(Condition::Ne, t_branch_offset(4, 0))], 3, |_| {});
-    assert_eq!(cpu.pc(), 0 + 4);
+    assert_eq!(cpu.pc(), 4);
 }
 
 /// BL into a subroutine and back with BX LR (LR has bit 0 set, so it stays in THUMB).
@@ -109,7 +109,7 @@ fn undefined_in_thumb() {
     const BLX_SUFFIX: u16 = 0xE800; // 11101...: BLX on ARMv5, undefined on ARMv4T
     let (cpu, _) = run_thumb(&[BLX_SUFFIX], 1, |_| {});
     assert_eq!(cpu.mode(), Mode::Undefined);
-    assert_eq!(cpu.registers.read(LR, Mode::Undefined), 0 + 2);
+    assert_eq!(cpu.registers.read(LR, Mode::Undefined), 2);
     assert_eq!(cpu.pc(), 0x04 + 8);
 }
 
@@ -152,6 +152,6 @@ fn push_lr_and_pop_pc() {
 fn empty_list_stmia_stores_this_instruction_plus_6() {
     const STMIA_R0_EMPTY: u16 = 0xC000; // stmia r0!, {}
     let (cpu, bus) = run_thumb(&[STMIA_R0_EMPTY], 1, |cpu| cpu.write_reg(R0, 0x800));
-    assert_eq!(bus.peek32(0x800), 0 + 6, "stored PC");
+    assert_eq!(bus.peek32(0x800), 6, "stored PC");
     assert_eq!(cpu.read_reg(R0), 0x840, "base moved as if 16 registers");
 }

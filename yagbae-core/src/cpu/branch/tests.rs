@@ -30,7 +30,7 @@ fn b_jumps_and_refills() {
 #[test]
 fn b_backwards() {
     let (cpu, _) = run_arm(&[nop(), nop(), b(branch_offset(8, 0))], 3, |_| {});
-    assert_eq!(cpu.pc(), 0 + 8);
+    assert_eq!(cpu.pc(), 8);
 }
 
 #[test]

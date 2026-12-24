@@ -283,7 +283,7 @@ impl Report {
     /// The decoded instruction's variant name, e.g. `HalfwordTransfer`.
     fn kind_of(&self, opcode: u32) -> String {
         let debug = if self.thumb { format!("{:?}", decode_thumb(opcode as u16)) } else { format!("{:?}", decode_arm(opcode)) };
-        debug.split(|c: char| c == '(' || c == ' ').next().unwrap_or("?").to_string()
+        debug.split(['(', ' ']).next().unwrap_or("?").to_string()
     }
 
     fn summary(&self) -> String {
@@ -382,12 +382,11 @@ fn normalized(opcode: u32) -> ArmInstruction {
                 // `as` treats `add rd, pc, #x` as an address calculation and, for large x, writes
                 // `sub rd, pc, #-x` instead: the same value modulo 2^32, and without S no flags
                 // to tell them apart. So such an ADD compares as that SUB.
-                if i.op == AluOp::Add && i.rn == Reg::PC && !i.set_flags {
-                    if let Some(negated) = encodable(imm.rotated().wrapping_neg()) {
+                if i.op == AluOp::Add && i.rn == Reg::PC && !i.set_flags
+                    && let Some(negated) = encodable(imm.rotated().wrapping_neg()) {
                         i.op = AluOp::Sub;
                         *imm = negated;
                     }
-                }
             }
             match i.op {
                 AluOp::Tst | AluOp::Teq | AluOp::Cmp | AluOp::Cmn => i.rd = Reg::R0,

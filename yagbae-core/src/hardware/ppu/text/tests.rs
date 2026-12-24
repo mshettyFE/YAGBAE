@@ -347,7 +347,7 @@ mod drawing {
         /// Tile 2: a checkerboard, index 0 (transparent) where `x + y` is even, tile 1's index
         /// elsewhere.
         fn index2(x: usize, y: usize) -> u8 {
-            if (x + y) % 2 == 0 { 0 } else { index1(x, y) }
+            if (x + y).is_multiple_of(2) { 0 } else { index1(x, y) }
         }
 
         /// The palette entry background `n` shows at screen `x`, `y` with tile 1 everywhere in

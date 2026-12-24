@@ -42,7 +42,7 @@ fn failing_condition_does_nothing_but_the_fetch() {
 #[test]
 fn pc_reads_as_plus_8_or_plus_12_with_register_shift() {
     let (cpu, bus) = run_arm(&[mov(R0, reg(PC)), add(R1, PC, imm(0)), mov(R2, shifted_by(PC, ShiftType::Lsl, R3))], 3, |_| {});
-    assert_eq!(cpu.read_reg(R0), 0 + 8, "MOV R0, PC at 0");
+    assert_eq!(cpu.read_reg(R0), 8, "MOV R0, PC at 0");
     assert_eq!(cpu.read_reg(R1), 4 + 8, "ADD R1, PC, #0 at 4");
     assert_eq!(cpu.read_reg(R2), 8 + 12, "MOV R2, PC, LSL R3 at 8 (R3 = 0)");
     assert!(bus.transactions.contains(&Transaction::Internal { cycles: 1 }), "register-specified shift costs an internal cycle: {:?}", bus.transactions);

@@ -407,7 +407,7 @@ mod tests {
         cpu.step(&mut bus, true);
 
         // Pipeline held the instructions at 0 and 4; the one at 0 is next to run.
-        assert_eq!(cpu.registers.read(Reg::LR, Mode::Irq), 0 + 4);
+        assert_eq!(cpu.registers.read(Reg::LR, Mode::Irq), 4);
         assert_eq!(cpu.mode(), Mode::Irq);
         assert_eq!(cpu.pc(), 0x18 + 8);
         assert_eq!(bus.transactions, [fetch_read(0x18, Size::Word, Access::NonSeq, nop()), fetch_read(0x1C, Size::Word, Access::Seq, nop()),]);

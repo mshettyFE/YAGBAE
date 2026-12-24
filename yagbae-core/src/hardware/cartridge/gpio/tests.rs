@@ -36,7 +36,7 @@ fn the_rtc_through_the_port() {
     const CS: u16 = 4;
     let mut gpio = gpio();
     gpio.write(0xC8, 1, 0);
-    gpio.write(0xC6, (SCK | SIO | CS) as u16, 0);
+    gpio.write(0xC6, ((SCK | SIO | CS)), 0);
     gpio.write(0xC4, SCK, 0);
     gpio.write(0xC4, SCK | CS, 0);
     for bit in 0..8 {

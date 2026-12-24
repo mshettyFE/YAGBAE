@@ -108,7 +108,7 @@ fn undefined_instruction_enters_undefined_mode() {
     const CDP: u32 = 0xEE00_0000;
     let (cpu, _) = run_arm(&[CDP], 1, |_| {});
     assert_eq!(cpu.mode(), Mode::Undefined);
-    assert_eq!(cpu.registers.read(LR, Mode::Undefined), 0 + 4);
+    assert_eq!(cpu.registers.read(LR, Mode::Undefined), 4);
     assert_eq!(cpu.pc(), 0x04 + 8, "jumped to the undefined-instruction vector");
 }
 

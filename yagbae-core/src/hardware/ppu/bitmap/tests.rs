@@ -271,7 +271,7 @@ fn vblank_reloads_from_the_registers() {
 /// `frame` shifts it so the two frames differ.
 fn index(x: usize, y: usize, frame: usize) -> u8 {
     let n = x + 3 * y + 50 * frame;
-    if n % 7 == 0 { 0 } else { (n % 255 + 1) as u8 }
+    if n.is_multiple_of(7) { 0 } else { (n % 255 + 1) as u8 }
 }
 
 /// Background palette entry `index`'s colour: distinct, and none the backdrop's.

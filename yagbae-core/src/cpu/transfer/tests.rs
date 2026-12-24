@@ -121,7 +121,7 @@ fn misaligned_halfword_loads() {
 #[test]
 fn str_pc_stores_plus_12() {
     let (_, bus) = run(bus_with_words(&[]), &[str(PC, R1, 0)], 1, 0x800);
-    assert_eq!(bus.peek32(0x800), 0 + 12);
+    assert_eq!(bus.peek32(0x800), 12);
 }
 
 #[test]

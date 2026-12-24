@@ -71,7 +71,7 @@ fn push_then_pop() {
 #[test]
 fn empty_list_transfers_pc_and_moves_rn_by_0x40() {
     let (cpu, bus) = run_arm(&[stmia(R0, true, &[])], 1, |cpu| cpu.write_reg(R0, 0x800));
-    assert_eq!(bus.peek32(0x800), 0 + 12, "stored PC (+ 12)");
+    assert_eq!(bus.peek32(0x800), 12, "stored PC (+ 12)");
     assert_eq!(cpu.read_reg(R0), 0x840, "Rn moved as if 16 registers");
 
     let bus = bus_with_words(&[(0x800, 0x100)]);

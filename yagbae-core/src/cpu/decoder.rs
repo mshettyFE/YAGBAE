@@ -351,7 +351,7 @@ pub fn encode_thumb(instr: ThumbInstruction) -> u16 {
 /// An unsigned byte offset in units of `scale` bytes (the field's range is checked by `put`).
 #[cfg(test)]
 fn scaled(offset: u32, scale: u32) -> u32 {
-    debug_assert!(offset % scale == 0, "offset {offset} is not a multiple of {scale}");
+    debug_assert!(offset.is_multiple_of(scale), "offset {offset} is not a multiple of {scale}");
     offset / scale
 }
 

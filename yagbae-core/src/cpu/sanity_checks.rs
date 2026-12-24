@@ -210,7 +210,7 @@ fn step_and_check(cpu: &mut CPU, bus: &mut TestBus) -> Result<Step, Violation> {
     }
 
     // 3. PC aligned.
-    ensure!(pc_after % instruction_size(after.thumb) == 0, Invariant::PcAligned, ctx, "PC {pc_after:#x} misaligned; {states}");
+    ensure!(pc_after.is_multiple_of(instruction_size(after.thumb)), Invariant::PcAligned, ctx, "PC {pc_after:#x} misaligned; {states}");
 
     // 4. Valid mode bits.
     let cpsr = cpu.registers.cpsr();
