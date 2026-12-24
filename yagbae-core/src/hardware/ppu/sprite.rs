@@ -4,9 +4,9 @@
 //! reads.
 
 use super::affine::{FRACTION_BITS, parameter};
+use super::frame::WIDTH;
 use super::mosaic::Mosaic;
 use super::registers::MOSAIC as MOSAIC_REGISTER;
-use super::frame::WIDTH;
 use super::text::{Half, TILE_SIZE, TileColors, TilePixel};
 use super::{Ppu, Region};
 use crate::field::Field;
@@ -42,11 +42,8 @@ const X_NEGATIVE_FROM: i16 = 1 << 8;
 const Y_RANGE: i32 = 1 << 8;
 
 /// Width × height by shape (square, wide, tall) and size (0–3). GBATEK's table.
-const SIZES: [[(usize, usize); 4]; 3] = [
-    [(8, 8), (16, 16), (32, 32), (64, 64)],
-    [(16, 8), (32, 8), (32, 16), (64, 32)],
-    [(8, 16), (8, 32), (16, 32), (32, 64)],
-];
+const SIZES: [[(usize, usize); 4]; 3] =
+    [[(8, 8), (16, 16), (32, 32), (64, 64)], [(16, 8), (32, 8), (32, 16), (64, 32)], [(8, 16), (8, 32), (16, 32), (32, 64)]];
 
 /// OBJ tiles: VRAM from 64 KB on, numbered in 32-byte steps (a 256-colour tile takes two
 /// numbers), 1024 of them (*verify*: a number past the end; wrapped here).
@@ -176,7 +173,7 @@ impl Sprite {
     }
 
     /// Where its pixel `col`, `row` (within its size, after any flip) keeps its colour index,
-    /// and the tile number it's in. 
+    /// and the tile number it's in.
     pub fn pixel_at(&self, (col, row): (usize, usize), one_dimensional: bool) -> (TilePixel, usize) {
         let (width, _) = self.size.expect("only shown sprites are drawn");
         let numbers_per_tile = self.colors.tile_bytes() / TILE_NUMBER_BYTES;
@@ -239,8 +236,8 @@ impl LineSprites {
 }
 
 /// Walk OAM in index order and queue the sprites `line` draws: those shown and covering it,
-/// each charged its cost, until `budget` runs out. 
-/// 
+/// each charged its cost, until `budget` runs out.
+///
 /// *Verify*: sprites not shown or not on the line cost nothing here (GBATEK leaves it open);
 /// the first sprite whose cost no longer fits isn't drawn, and the walk stops there (hardware
 /// may draw part of it).
@@ -340,9 +337,7 @@ impl Ppu {
                 })),
             };
             let source = |(col, row): (usize, usize)| match sampling {
-                Sampling::Flips(horizontal, vertical) => {
-                    Some((if horizontal { size.0 - 1 - col } else { col }, if vertical { size.1 - 1 - row } else { row }))
-                }
+                Sampling::Flips(horizontal, vertical) => Some((if horizontal { size.0 - 1 - col } else { col }, if vertical { size.1 - 1 - row } else { row })),
                 Sampling::Matrix(matrix) => affine_source((col, row), size, bounds, matrix),
             };
             // The box pixel screen pixel `x` shows: its own, or with mosaic the one at its

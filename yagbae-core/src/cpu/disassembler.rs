@@ -1,6 +1,6 @@
 //! Disassembly: an opcode as assembly text, for traces and debuggers.
 //!
-//! Syntax is UAL, as GNU `as` (`.syntax unified`) accepts it. 
+//! Syntax is UAL, as GNU `as` (`.syntax unified`) accepts it.
 //! Validated by reassembling the output with `as` and comparing bits (see the tests).
 //!
 //! The instruction's address resolves what's PC-relative: branch targets are printed as
@@ -286,7 +286,11 @@ fn thumb_text(address: u32, opcode: u16) -> String {
             }
         }
         T::AdjustSp { offset } => {
-            if offset >= 0 { format!("add sp, #{}", hex(offset as u32)) } else { format!("sub sp, #{}", hex(offset.unsigned_abs() as u32)) }
+            if offset >= 0 {
+                format!("add sp, #{}", hex(offset as u32))
+            } else {
+                format!("sub sp, #{}", hex(offset.unsigned_abs() as u32))
+            }
         }
         T::PushPop { pop, include_lr_pc, registers } => {
             let mut list = registers as u16;

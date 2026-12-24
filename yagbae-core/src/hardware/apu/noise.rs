@@ -6,7 +6,7 @@
 //! steps (15-bit) or 127 (7-bit).
 
 use super::envelope::Envelope;
-use super::level::{psg_gain, psg_level, Level};
+use super::level::{Level, psg_gain, psg_level};
 
 /// The feedback mask and seed for each width, GBATEK ("Noise Random Generator"):
 /// `X = X SHR 1, IF carry THEN Out=HIGH, X = X XOR mask`, seeded `0x4000` / `0x40`.

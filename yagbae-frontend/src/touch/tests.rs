@@ -38,7 +38,11 @@ fn sliding_moves_the_press() {
     let pad = band();
     let mut fingers = Fingers::default();
     assert_eq!(fingers.update(&[touch(1, egui::TouchPhase::Start, center(&pad, Button::Left))], &pad, false), keys(&[Button::Left]));
-    assert_eq!(fingers.update(&[touch(1, egui::TouchPhase::Move, center(&pad, Button::Right))], &pad, false), keys(&[Button::Right]), "the finger slid from Left to Right");
+    assert_eq!(
+        fingers.update(&[touch(1, egui::TouchPhase::Move, center(&pad, Button::Right))], &pad, false),
+        keys(&[Button::Right]),
+        "the finger slid from Left to Right"
+    );
 }
 
 #[test]

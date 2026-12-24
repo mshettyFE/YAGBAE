@@ -10,36 +10,30 @@
 //! branches, BX and SWI. Also skipped: MUL with Rd = Rs (its ARM equivalent would have
 //! Rd = Rm, unpredictable on ARMv4), and empty register lists (unpredictable).
 
+use super::CPU;
 use super::decoder::{decode_thumb, encode_arm};
 use super::instruction::*;
 use super::registers::{Mode, Reg, RegisterAccess};
 use super::test_asm::{imm, nop, reg, shifted_by, t_nop};
-use super::CPU;
-use crate::test_rng::{rng_for, Rng, RngExt};
 use crate::bits::align;
 use crate::bus::Size;
 use crate::bus::test_bus::{TestBus, Transaction};
+use crate::test_rng::{Rng, RngExt, rng_for};
 
 /// The ARM equivalent of a THUMB instruction, and whether the C flag is meaningless
 /// afterwards (MUL), or `None` if the instruction has no exactly equivalent ARM form.
 fn arm_equivalent(thumb: ThumbInstruction) -> Option<(u32, bool)> {
     use ThumbInstruction as T;
     const AL: Condition = Condition::Al;
-    let dp = |op, set_flags, rd, rn, operand2| {
-        encode_arm(ArmInstruction::DataProcessing(AL, DataProcessing { op, set_flags, rn, rd, operand2 }))
-    };
+    let dp = |op, set_flags, rd, rn, operand2| encode_arm(ArmInstruction::DataProcessing(AL, DataProcessing { op, set_flags, rn, rd, operand2 }));
     let pre = Indexing { pre_index: true, up: true, writeback: false };
     let uses_pc = |regs: &[Reg]| regs.contains(&Reg::PC);
 
     let arm = match thumb {
         // Format 1: LSL/LSR/ASR Rd, Rs, #n -> MOVS Rd, Rs, <shift> #n
-        T::MoveShifted { op, amount, rs, rd } => dp(
-            AluOp::Mov,
-            true,
-            rd,
-            Reg::R0,
-            ShifterOperand::Register { rm: rs, shift: op, amount: ShiftAmount::Immediate(amount) },
-        ),
+        T::MoveShifted { op, amount, rs, rd } => {
+            dp(AluOp::Mov, true, rd, Reg::R0, ShifterOperand::Register { rm: rs, shift: op, amount: ShiftAmount::Immediate(amount) })
+        }
         // Format 2: ADDS/SUBS Rd, Rs, Rn/#imm3
         T::AddSubtract { subtract, operand, rs, rd } => {
             let operand2 = match operand {
@@ -78,14 +72,7 @@ fn arm_equivalent(thumb: ThumbInstruction) -> Option<(u32, bool)> {
                     if rd == rs {
                         return None;
                     }
-                    let mul = ArmInstruction::Multiply(AL, Multiply {
-                        accumulate: false,
-                        set_flags: true,
-                        rd,
-                        rn: Reg::R0,
-                        rs: rd,
-                        rm: rs,
-                    });
+                    let mul = ArmInstruction::Multiply(AL, Multiply { accumulate: false, set_flags: true, rd, rn: Reg::R0, rs: rd, rm: rs });
                     return Some((encode_arm(mul), true));
                 }
                 Bic => dp(AluOp::Bic, true, rd, rd, reg(rs)),
@@ -105,14 +92,10 @@ fn arm_equivalent(thumb: ThumbInstruction) -> Option<(u32, bool)> {
             }
         }
         // Format 7: LDR/STR/LDRB/STRB Rd, [Rb, Ro]
-        T::LoadStoreRegister { load, byte, ro, rb, rd } => encode_arm(ArmInstruction::SingleTransfer(AL, SingleTransfer {
-            load,
-            byte,
-            indexing: pre,
-            rn: rb,
-            rd,
-            offset: TransferOffset::Register { rm: ro, shift: ShiftType::Lsl, amount: 0 },
-        })),
+        T::LoadStoreRegister { load, byte, ro, rb, rd } => encode_arm(ArmInstruction::SingleTransfer(
+            AL,
+            SingleTransfer { load, byte, indexing: pre, rn: rb, rd, offset: TransferOffset::Register { rm: ro, shift: ShiftType::Lsl, amount: 0 } },
+        )),
         // Format 8: STRH/LDSB/LDRH/LDSH Rd, [Rb, Ro]
         T::LoadStoreSigned { op, ro, rb, rd } => {
             let (load, kind) = match op {
@@ -121,42 +104,23 @@ fn arm_equivalent(thumb: ThumbInstruction) -> Option<(u32, bool)> {
                 ThumbSignedOp::LoadHalfword => (true, HalfwordKind::UnsignedHalfword),
                 ThumbSignedOp::LoadSignedHalfword => (true, HalfwordKind::SignedHalfword),
             };
-            encode_arm(ArmInstruction::HalfwordTransfer(AL, HalfwordTransfer {
-                load,
-                kind,
-                indexing: pre,
-                rn: rb,
-                rd,
-                offset: HalfwordOffset::Register(ro),
-            }))
+            encode_arm(ArmInstruction::HalfwordTransfer(AL, HalfwordTransfer { load, kind, indexing: pre, rn: rb, rd, offset: HalfwordOffset::Register(ro) }))
         }
         // Format 9: LDR/STR/LDRB/STRB Rd, [Rb, #offset]
-        T::LoadStoreImmediate { load, byte, offset, rb, rd } => encode_arm(ArmInstruction::SingleTransfer(AL, SingleTransfer {
-            load,
-            byte,
-            indexing: pre,
-            rn: rb,
-            rd,
-            offset: TransferOffset::Immediate(offset as u16),
-        })),
+        T::LoadStoreImmediate { load, byte, offset, rb, rd } => encode_arm(ArmInstruction::SingleTransfer(
+            AL,
+            SingleTransfer { load, byte, indexing: pre, rn: rb, rd, offset: TransferOffset::Immediate(offset as u16) },
+        )),
         // Format 10: LDRH/STRH Rd, [Rb, #offset]
-        T::LoadStoreHalfword { load, offset, rb, rd } => encode_arm(ArmInstruction::HalfwordTransfer(AL, HalfwordTransfer {
-            load,
-            kind: HalfwordKind::UnsignedHalfword,
-            indexing: pre,
-            rn: rb,
-            rd,
-            offset: HalfwordOffset::Immediate(offset),
-        })),
+        T::LoadStoreHalfword { load, offset, rb, rd } => encode_arm(ArmInstruction::HalfwordTransfer(
+            AL,
+            HalfwordTransfer { load, kind: HalfwordKind::UnsignedHalfword, indexing: pre, rn: rb, rd, offset: HalfwordOffset::Immediate(offset) },
+        )),
         // Format 11: LDR/STR Rd, [SP, #offset]
-        T::SpRelative { load, rd, offset } => encode_arm(ArmInstruction::SingleTransfer(AL, SingleTransfer {
-            load,
-            byte: false,
-            indexing: pre,
-            rn: Reg::SP,
-            rd,
-            offset: TransferOffset::Immediate(offset),
-        })),
+        T::SpRelative { load, rd, offset } => encode_arm(ArmInstruction::SingleTransfer(
+            AL,
+            SingleTransfer { load, byte: false, indexing: pre, rn: Reg::SP, rd, offset: TransferOffset::Immediate(offset) },
+        )),
         // Format 12: ADD Rd, SP, #offset (the PC form reads PC differently)
         T::LoadAddress { from_sp, rd, offset } => {
             if !from_sp {
@@ -175,38 +139,25 @@ fn arm_equivalent(thumb: ThumbInstruction) -> Option<(u32, bool)> {
                 return None;
             }
             let lr = if include_lr_pc { 1 << Reg::LR as u16 } else { 0 };
-            encode_arm(ArmInstruction::BlockTransfer(AL, BlockTransfer {
-                load: pop,
-                pre_index: !pop,
-                up: pop,
-                psr_or_user: false,
-                writeback: true,
-                rn: Reg::SP,
-                registers: registers as u16 | lr,
-            }))
+            encode_arm(ArmInstruction::BlockTransfer(
+                AL,
+                BlockTransfer { load: pop, pre_index: !pop, up: pop, psr_or_user: false, writeback: true, rn: Reg::SP, registers: registers as u16 | lr },
+            ))
         }
         // Format 15: LDMIA/STMIA Rb!, {Rlist}
         T::MultipleTransfer { load, rb, registers } => {
             if registers == 0 {
                 return None;
             }
-            encode_arm(ArmInstruction::BlockTransfer(AL, BlockTransfer {
-                load,
-                pre_index: false,
-                up: true,
-                psr_or_user: false,
-                writeback: true,
-                rn: rb,
-                registers: registers as u16,
-            }))
+            encode_arm(ArmInstruction::BlockTransfer(
+                AL,
+                BlockTransfer { load, pre_index: false, up: true, psr_or_user: false, writeback: true, rn: rb, registers: registers as u16 },
+            ))
         }
         // PC-relative load, branches, SWI, undefined: no exact equivalent.
-        T::PcRelativeLoad { .. }
-        | T::ConditionalBranch { .. }
-        | T::Swi { .. }
-        | T::Branch { .. }
-        | T::LongBranchLink { .. }
-        | T::Undefined { .. } => return None,
+        T::PcRelativeLoad { .. } | T::ConditionalBranch { .. } | T::Swi { .. } | T::Branch { .. } | T::LongBranchLink { .. } | T::Undefined { .. } => {
+            return None;
+        }
     };
     Some((arm, false))
 }
@@ -279,11 +230,7 @@ impl Start {
     fn random(rng: &mut impl Rng) -> Start {
         let mut memory = vec![0; MEMORY_SIZE];
         rng.fill_bytes(&mut memory);
-        Start {
-            registers: std::array::from_fn(|_| rng.next_u32()),
-            flags: std::array::from_fn(|_| rng.random()),
-            memory,
-        }
+        Start { registers: std::array::from_fn(|_| rng.next_u32()), flags: std::array::from_fn(|_| rng.random()), memory }
     }
 }
 
@@ -362,12 +309,7 @@ fn thumb_matches_arm_equivalent() {
                 thumb_run.flags[2] = false;
                 arm_run.flags[2] = false;
             }
-            assert_eq!(
-                thumb_run,
-                arm_run,
-                "THUMB {opcode:#06x} ({:?}) vs ARM {arm:#010x}",
-                decode_thumb(opcode)
-            );
+            assert_eq!(thumb_run, arm_run, "THUMB {opcode:#06x} ({:?}) vs ARM {arm:#010x}", decode_thumb(opcode));
             compared += 1;
         }
     }

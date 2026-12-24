@@ -2,3 +2,7 @@
 # `yagbae-frontend`'s eframe 0.35 declares `rust-version = 1.92`.
 [toolchain]
 channel = "1.94.0"
+# `rustfmt` (and `clippy`) are installed with the toolchain, so `cargo fmt`/`cargo clippy` always
+# use the pinned version. Add with `rustup component add rustfmt clippy` if you already have the
+# toolchain without them.
+components = ["rustfmt", "clippy"]

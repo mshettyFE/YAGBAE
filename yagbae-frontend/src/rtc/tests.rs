@@ -40,7 +40,9 @@ fn the_time_is_the_base_and_the_offset_starts_at_zero() {
 fn an_unknown_field_is_refused() {
     let store = Memory::default();
     let path = Path::new("/roms/bad.clock");
-    store.save(path, b"time = { year = 2024, month = 1, day = 1, hour = 0, minute = 0, second = 0 }\ncontrol = 64\nweekday_offset = 0\nnonsense = 1\n").unwrap();
+    store
+        .save(path, b"time = { year = 2024, month = 1, day = 1, hour = 0, minute = 0, second = 0 }\ncontrol = 64\nweekday_offset = 0\nnonsense = 1\n")
+        .unwrap();
     assert!(load(&store, path).is_err());
 }
 

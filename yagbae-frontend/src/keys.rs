@@ -6,8 +6,8 @@ use std::fmt;
 use std::str::FromStr;
 
 use eframe::egui;
-use yagbae_core::state::{Button, Layer};
 use serde::{Deserialize, Serialize};
+use yagbae_core::state::{Button, Layer};
 
 /// The host key for each GBA button, by egui's name for it.
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq)]
@@ -119,7 +119,8 @@ impl Chord {
 
     /// Whether the chord was pressed this update, key-repeat excluded.
     pub fn pressed(self, input: &egui::InputState) -> bool {
-        input.modifiers.matches_exact(self.modifiers()) && input.events.iter().any(|event| matches!(event, egui::Event::Key { key, pressed: true, repeat: false, .. } if *key == self.key))
+        input.modifiers.matches_exact(self.modifiers())
+            && input.events.iter().any(|event| matches!(event, egui::Event::Key { key, pressed: true, repeat: false, .. } if *key == self.key))
     }
 
     /// Whether the chord was pressed this update, key-repeat included (a held action that repeats).
@@ -271,7 +272,13 @@ struct Fixed {
 /// The fixed actions, in the file's order; the nine state slots follow (computed).
 const FIXED: &[Fixed] = &[
     Fixed { action: Action::FastForward, name: "fast_forward", label: "Fast-forward", kind: ActionKind::Hold, default: Some(Chord::key(egui::Key::Tab)) },
-    Fixed { action: Action::FastForwardToggle, name: "fast_forward_toggle", label: "Fast-forward", kind: ActionKind::Toggle, default: Some(Chord::shift(egui::Key::Tab)) },
+    Fixed {
+        action: Action::FastForwardToggle,
+        name: "fast_forward_toggle",
+        label: "Fast-forward",
+        kind: ActionKind::Toggle,
+        default: Some(Chord::shift(egui::Key::Tab)),
+    },
     Fixed { action: Action::Pause, name: "pause", label: "Pause", kind: ActionKind::Toggle, default: Some(Chord::key(egui::Key::P)) },
     Fixed { action: Action::FrameAdvance, name: "frame_advance", label: "Frame advance", kind: ActionKind::Repeat, default: Some(Chord::key(egui::Key::N)) },
     Fixed { action: Action::Reset, name: "reset", label: "Reset", kind: ActionKind::Press, default: Some(Chord::ctrl(egui::Key::R)) },
@@ -309,7 +316,11 @@ impl Action {
     /// Every action, in the file's order: the fixed ones, the layer toggles, then the nine slots
     /// (save then load).
     pub fn all() -> impl Iterator<Item = Action> {
-        FIXED.iter().map(|fixed| fixed.action).chain(TOGGLE_LAYERS.map(Action::ToggleLayer)).chain((1..=9).flat_map(|slot| [Action::SaveState(slot), Action::LoadState(slot)]))
+        FIXED
+            .iter()
+            .map(|fixed| fixed.action)
+            .chain(TOGGLE_LAYERS.map(Action::ToggleLayer))
+            .chain((1..=9).flat_map(|slot| [Action::SaveState(slot), Action::LoadState(slot)]))
     }
 
     /// This action's facts.
@@ -319,8 +330,18 @@ impl Action {
                 let (name, label) = layer_names(layer);
                 ActionInfo { name: format!("toggle_{name}"), label: label.to_string(), kind: ActionKind::Toggle, default: Some(Chord::ctrl(layer_key(layer))) }
             }
-            Action::SaveState(slot) => ActionInfo { name: format!("save_state_{slot}"), label: format!("Slot {slot}"), kind: ActionKind::Press, default: slot_key(slot).map(Chord::shift) },
-            Action::LoadState(slot) => ActionInfo { name: format!("load_state_{slot}"), label: format!("Slot {slot}"), kind: ActionKind::Press, default: slot_key(slot).map(Chord::key) },
+            Action::SaveState(slot) => ActionInfo {
+                name: format!("save_state_{slot}"),
+                label: format!("Slot {slot}"),
+                kind: ActionKind::Press,
+                default: slot_key(slot).map(Chord::shift),
+            },
+            Action::LoadState(slot) => ActionInfo {
+                name: format!("load_state_{slot}"),
+                label: format!("Slot {slot}"),
+                kind: ActionKind::Press,
+                default: slot_key(slot).map(Chord::key),
+            },
             fixed => {
                 let row = FIXED.iter().find(|row| row.action == fixed).expect("every fixed action has a row");
                 ActionInfo { name: row.name.to_string(), label: row.label.to_string(), kind: row.kind, default: row.default }
@@ -400,10 +421,8 @@ impl Action {
 
 /// The function key a state slot (1-9) defaults to.
 fn slot_key(slot: u8) -> Option<egui::Key> {
-    const KEYS: [egui::Key; 9] = [
-        egui::Key::F1, egui::Key::F2, egui::Key::F3, egui::Key::F4, egui::Key::F5,
-        egui::Key::F6, egui::Key::F7, egui::Key::F8, egui::Key::F9,
-    ];
+    const KEYS: [egui::Key; 9] =
+        [egui::Key::F1, egui::Key::F2, egui::Key::F3, egui::Key::F4, egui::Key::F5, egui::Key::F6, egui::Key::F7, egui::Key::F8, egui::Key::F9];
     KEYS.get(usize::from(slot).checked_sub(1)?).copied()
 }
 

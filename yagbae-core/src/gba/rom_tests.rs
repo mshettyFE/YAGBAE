@@ -110,7 +110,15 @@ const SAVE_SRAM: TestRom = TestRom {
 };
 
 const FLASH_GROUPS: [(u32, &str); 12] = [
-    SAVE_COMMON[0], SAVE_COMMON[1], SAVE_COMMON[2], SAVE_COMMON[3], SAVE_COMMON[4], SAVE_COMMON[5], SAVE_COMMON[6], SAVE_COMMON[7], SAVE_COMMON[8],
+    SAVE_COMMON[0],
+    SAVE_COMMON[1],
+    SAVE_COMMON[2],
+    SAVE_COMMON[3],
+    SAVE_COMMON[4],
+    SAVE_COMMON[5],
+    SAVE_COMMON[6],
+    SAVE_COMMON[7],
+    SAVE_COMMON[8],
     (10, "erase chip"),
     (11, "erase sector"),
     (12, "bank switching (128 KB)"),

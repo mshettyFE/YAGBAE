@@ -17,9 +17,21 @@ use crate::bits::align;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Transaction {
     /// `addr` is the address as requested, before alignment.
-    Read { addr: u32, size: Size, access: Access, value: u32 },
-    Write { addr: u32, size: Size, access: Access, value: u32 },
-    Internal { cycles: u32 },
+    Read {
+        addr: u32,
+        size: Size,
+        access: Access,
+        value: u32,
+    },
+    Write {
+        addr: u32,
+        size: Size,
+        access: Access,
+        value: u32,
+    },
+    Internal {
+        cycles: u32,
+    },
 }
 
 // ---------------------------------------------------------------------------------------------

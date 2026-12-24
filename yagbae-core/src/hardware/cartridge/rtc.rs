@@ -160,7 +160,10 @@ impl Rtc {
             self.transfer = Transfer::Command { byte: 0, bits: 0 };
             return false;
         }
-        if was_sck && !pins.sck && let Transfer::Read { sent, .. } = &mut self.transfer {
+        if was_sck
+            && !pins.sck
+            && let Transfer::Read { sent, .. } = &mut self.transfer
+        {
             *sent += 1;
         }
         match pins.sio {

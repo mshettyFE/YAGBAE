@@ -9,8 +9,8 @@
 //! Timing: the multiplier stops early depending on Rs (`multiplier_cycles`); MUL takes m
 //! internal cycles, MLA and MULL m + 1, MLAL m + 2. The next fetch stays sequential.
 
-use super::instruction::{Multiply, MultiplyLong};
 use super::CPU;
+use super::instruction::{Multiply, MultiplyLong};
 use crate::bus::Bus;
 
 /// m: how many 8-bit steps the ARM7TDMI's multiplier needs for multiplier `rs`. It stops once
@@ -50,11 +50,7 @@ impl CPU {
         let MultiplyLong { signed, accumulate, set_flags, rd_hi, rd_lo, rs, rm } = instruction;
         let (a, b) = (self.read_reg(rm), self.read_reg(rs));
         // Widen to 64 bits first (sign-extending for signed); the product then always fits.
-        let product = if signed {
-            (i64::from(a.cast_signed()) * i64::from(b.cast_signed())).cast_unsigned()
-        } else {
-            u64::from(a) * u64::from(b)
-        };
+        let product = if signed { (i64::from(a.cast_signed()) * i64::from(b.cast_signed())).cast_unsigned() } else { u64::from(a) * u64::from(b) };
         let result = if accumulate {
             let old = ((self.read_reg(rd_hi) as u64) << 32) | self.read_reg(rd_lo) as u64;
             product.wrapping_add(old)

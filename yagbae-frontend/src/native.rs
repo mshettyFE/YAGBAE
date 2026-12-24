@@ -77,12 +77,7 @@ fn platform() -> Platform {
 fn config_path(given: Option<PathBuf>) -> Result<PathBuf, String> {
     given
         .or_else(|| {
-            crate::config::default_path(
-                platform(),
-                env_path("XDG_CONFIG_HOME").as_deref(),
-                env_path("APPDATA").as_deref(),
-                env_path("HOME").as_deref(),
-            )
+            crate::config::default_path(platform(), env_path("XDG_CONFIG_HOME").as_deref(), env_path("APPDATA").as_deref(), env_path("HOME").as_deref())
         })
         .ok_or_else(|| "no --config given, and no configuration directory (XDG_CONFIG_HOME, APPDATA or HOME) is set".into())
 }
@@ -166,13 +161,7 @@ fn run(rom_path: &Path, config: Option<PathBuf>) -> Result<(), String> {
         }
     };
 
-    let build = Build {
-        rom,
-        bios,
-        skip_boot: config.system.skip_boot,
-        backup_type: game.backup_type,
-        rtc: game.rtc == Some(true),
-    };
+    let build = Build { rom, bios, skip_boot: config.system.skip_boot, backup_type: game.backup_type, rtc: game.rtc == Some(true) };
     let paths = Paths::new(rom_path, config.saves.directory.as_deref(), build.rtc);
     let save = store.load(&paths.save)?;
     // The RTC, if this game has one: frozen between sessions, so the clock resumes at what it
@@ -223,7 +212,10 @@ fn run(rom_path: &Path, config: Option<PathBuf>) -> Result<(), String> {
     });
     let title = rom_path.file_name().map_or("YAGBAE".into(), |name| name.to_string_lossy().into_owned());
     let options = eframe::NativeOptions {
-        viewport: egui::ViewportBuilder::default().with_title(title).with_inner_size(crate::app::window_size(emulator.scale)).with_fullscreen(emulator.fullscreen),
+        viewport: egui::ViewportBuilder::default()
+            .with_title(title)
+            .with_inner_size(crate::app::window_size(emulator.scale))
+            .with_fullscreen(emulator.fullscreen),
         ..Default::default()
     };
     eframe::run_native("YAGBAE", options, Box::new(|_| Ok(Box::new(emulator)))).map_err(|error| format!("window: {error}"))

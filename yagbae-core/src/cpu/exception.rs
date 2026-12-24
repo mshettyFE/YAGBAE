@@ -22,15 +22,8 @@ pub enum Exception {
 impl Exception {
     /// Every exception, highest priority first (deals with ties).
     #[allow(dead_code)]
-    pub const BY_PRIORITY: [Exception; 7] = [
-        Exception::Reset,
-        Exception::DataAbort,
-        Exception::Fiq,
-        Exception::Irq,
-        Exception::PrefetchAbort,
-        Exception::Undefined,
-        Exception::Swi,
-    ];
+    pub const BY_PRIORITY: [Exception; 7] =
+        [Exception::Reset, Exception::DataAbort, Exception::Fiq, Exception::Irq, Exception::PrefetchAbort, Exception::Undefined, Exception::Swi];
 
     /// The mode the exception enters.
     pub const fn mode(self) -> Mode {

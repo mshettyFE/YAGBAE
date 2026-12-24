@@ -20,7 +20,11 @@ use session::Session;
 
 /// Run a GBA with no window, driven over GDB's Remote Serial Protocol.
 #[derive(Debug, Parser)]
-#[command(version, about, after_help = "The stub speaks RSP on stdin/stdout. In GDB: `target remote | yagbae-headless game.gba`.\nIts own commands are under `monitor`, e.g. `monitor help`.")]
+#[command(
+    version,
+    about,
+    after_help = "The stub speaks RSP on stdin/stdout. In GDB: `target remote | yagbae-headless game.gba`.\nIts own commands are under `monitor`, e.g. `monitor help`."
+)]
 struct Cli {
     /// The ROM to run.
     rom: PathBuf,
@@ -98,11 +102,7 @@ impl Cli {
 }
 
 fn start(cartridge: Cartridge, bios: &[u8], boot: bool) -> Gba {
-    if boot {
-        Gba::boot(cartridge, bios)
-    } else {
-        Gba::with_bios(cartridge, bios)
-    }
+    if boot { Gba::boot(cartridge, bios) } else { Gba::with_bios(cartridge, bios) }
 }
 
 /// `YYYY-MM-DDTHH:MM:SS` as a GBA date and time. Refuses anything else, or a field out of the
@@ -116,28 +116,16 @@ fn datetime(text: &str) -> Result<DateTime, String> {
         return Err(bad());
     }
     let number = |field: Option<&str>| field.and_then(|word| word.parse::<u32>().ok());
-    let (Some(year), Some(month), Some(day), Some(hour), Some(minute), Some(second)) = (
-        number(fields.0),
-        number(fields.1),
-        number(fields.2),
-        number(fields.3),
-        number(fields.4),
-        number(fields.5),
-    ) else {
+    let (Some(year), Some(month), Some(day), Some(hour), Some(minute), Some(second)) =
+        (number(fields.0), number(fields.1), number(fields.2), number(fields.3), number(fields.4), number(fields.5))
+    else {
         return Err(bad());
     };
     let in_range = (2000..=2099).contains(&year) && (1..=12).contains(&month) && (1..=31).contains(&day) && hour <= 23 && minute <= 59 && second <= 59;
     if !in_range {
         return Err(bad());
     }
-    Ok(DateTime {
-        year: year as u16,
-        month: month as u8,
-        day: day as u8,
-        hour: hour as u8,
-        minute: minute as u8,
-        second: second as u8,
-    })
+    Ok(DateTime { year: year as u16, month: month as u8, day: day as u8, hour: hour as u8, minute: minute as u8, second: second as u8 })
 }
 
 #[cfg(test)]
@@ -152,10 +140,7 @@ mod tests {
 
     #[test]
     fn datetime_reads_the_iso_form_and_refuses_the_rest() {
-        assert_eq!(
-            datetime("2026-12-06T12:34:56").unwrap(),
-            DateTime { year: 2026, month: 12, day: 6, hour: 12, minute: 34, second: 56 }
-        );
+        assert_eq!(datetime("2026-12-06T12:34:56").unwrap(), DateTime { year: 2026, month: 12, day: 6, hour: 12, minute: 34, second: 56 });
         for bad in ["2026-12-06 12:34:56", "2026-13-06T12:34:56", "2026-12-06T24:00:00", "2026-12-06T12:34", "1999-12-06T12:34:56", "2026-12-06T12:34:56:7"] {
             assert!(datetime(bad).is_err(), "{bad} should be refused");
         }

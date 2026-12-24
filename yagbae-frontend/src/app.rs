@@ -9,14 +9,17 @@ use web_time::Instant;
 
 use eframe::egui::{self, Color32, Rect, TextureHandle, TextureOptions, pos2, vec2};
 use yagbae_core::state::{Button, Keys};
-use yagbae_core::{Gba, Header, Replay, Thumbnail, SCREEN_HEIGHT, SCREEN_WIDTH};
+use yagbae_core::{Gba, Header, Replay, SCREEN_HEIGHT, SCREEN_WIDTH, Thumbnail};
 
 use crate::audio::{Audio, QUEUE};
 use crate::config::{Config, Pacing};
 use crate::games::Games;
 use crate::keys::{Action, ActionKind, Chord, Hotkeys, TOGGLE_LAYERS};
 use crate::rtc;
-use crate::session::{Anchors, Build, Device, Paths, Recording, Rewind, SaveTimer, TouchControls, color, controls, frames_due, game_code, image, keys_held, png, report_ring, scale_down, scale_up, state_slot_path, state_slot_time_path, timestamp, without_opposites};
+use crate::session::{
+    Anchors, Build, Device, Paths, Recording, Rewind, SaveTimer, TouchControls, color, controls, frames_due, game_code, image, keys_held, png, report_ring,
+    scale_down, scale_up, state_slot_path, state_slot_time_path, timestamp, without_opposites,
+};
 use crate::store::Store;
 use crate::touch::{Fingers, Pad, Side, Touch};
 
@@ -277,7 +280,8 @@ impl Emulator {
         let bindings = config.input.buttons.bindings();
         let hotkeys = config.input.hotkeys.clone();
         let allow_opposite = config.input.allow_opposite_directions;
-        let (pacing, fast_forward, fast_forward_toggle_speed, scale, fullscreen) = (config.video.pacing, config.video.fast_forward, config.video.fast_forward_toggle, config.video.scale, config.video.fullscreen);
+        let (pacing, fast_forward, fast_forward_toggle_speed, scale, fullscreen) =
+            (config.video.pacing, config.video.fast_forward, config.video.fast_forward_toggle, config.video.scale, config.video.fullscreen);
         let volume = config.audio.volume;
         let save_timer = save_timer(config.saves.write_after_ms);
         let timeline_capacity = config.debug.capacity();
@@ -573,7 +577,7 @@ impl Emulator {
     /// Switch to another ROM at run time, from its **bytes** and a **name** to key it by (a path
     /// natively, the dropped/picked file's name on the web): apply its per-game overrides, load
     /// its save and clock, build a fresh console, and keep the session's settings (tracing, sound,
-    /// the configuration). 
+    /// the configuration).
     fn open_rom(&mut self, ctx: &egui::Context, name: &Path, rom: &[u8]) -> Result<(), String> {
         // A GBA ROM is at most 32 MB (the bus's ROM windows). A bigger file is an overdump or the
         // wrong file: refuse it with its size rather than silently running a truncated game. (The
@@ -802,11 +806,7 @@ impl Emulator {
             self.store.save(&self.paths.state, recording.state()).map_err(|error| error.to_string())?;
             wrote.push("replay");
         }
-        if wrote.is_empty() {
-            Ok("Timeline off; nothing to dump".to_string())
-        } else {
-            Ok(format!("Wrote {}", wrote.join(" and ")))
-        }
+        if wrote.is_empty() { Ok("Timeline off; nothing to dump".to_string()) } else { Ok(format!("Wrote {}", wrote.join(" and "))) }
     }
 
     /// Read this update's input (re: what needs to be done this update).
@@ -1122,13 +1122,7 @@ impl Emulator {
             let rewound = self.rewind.len();
             let volume = if self.controls.muted { "muted".to_string() } else { format!("{}%", self.volume) };
             let text = format!("{fps:.1} fps\nvolume {volume}\nunderruns {underruns}\ndropped {dropped}\nrewind {rewound}");
-            ui.painter().text(
-                area.left_top() + vec2(8.0, 8.0),
-                egui::Align2::LEFT_TOP,
-                text,
-                egui::FontId::monospace(14.0),
-                Color32::LIGHT_GREEN,
-            );
+            ui.painter().text(area.left_top() + vec2(8.0, 8.0), egui::Align2::LEFT_TOP, text, egui::FontId::monospace(14.0), Color32::LIGHT_GREEN);
         }
 
         // The last action's notice (a transient toast): bottom-left, on its own dark plate.
@@ -1283,9 +1277,10 @@ impl Emulator {
         } else {
             None
         };
-        let image = bytes.as_deref().and_then(Thumbnail::from_state).map(|thumbnail| {
-            egui::ColorImage::new([thumbnail.width(), thumbnail.height()], thumbnail.pixels().map(color).collect())
-        });
+        let image = bytes
+            .as_deref()
+            .and_then(Thumbnail::from_state)
+            .map(|thumbnail| egui::ColorImage::new([thumbnail.width(), thumbnail.height()], thumbnail.pixels().map(color).collect()));
         self.slot_textures[index] = image.map(|image| ctx.load_texture(format!("slot-{slot}"), image, TextureOptions::NEAREST));
     }
 
@@ -1530,15 +1525,15 @@ impl Emulator {
     /// The touch menu (the ☰) and, when open, the bottom sheet over the game. Only the touch
     /// layout has it; desktop uses the menu bar.
     fn touch_menu(&mut self, ctx: &egui::Context) {
-        egui::Area::new(egui::Id::new("touch-menu-button"))
-            .order(egui::Order::Foreground)
-            .anchor(egui::Align2::CENTER_TOP, egui::vec2(0.0, 8.0))
-            .show(ctx, |ui| {
+        egui::Area::new(egui::Id::new("touch-menu-button")).order(egui::Order::Foreground).anchor(egui::Align2::CENTER_TOP, egui::vec2(0.0, 8.0)).show(
+            ctx,
+            |ui| {
                 let label = if self.sheet_open { "Close" } else { "Menu" };
                 if ui.button(label).clicked() {
                     self.sheet_open = !self.sheet_open;
                 }
-            });
+            },
+        );
         if self.sheet_open {
             self.sheet(ctx);
         }
@@ -1548,10 +1543,9 @@ impl Emulator {
     /// can reach them. Toggles show their state; clicking runs the action. Opening pauses the game
     /// (`sync_sheet_pause`).
     fn sheet(&mut self, ctx: &egui::Context) {
-        egui::Area::new(egui::Id::new("touch-menu-sheet"))
-            .order(egui::Order::Foreground)
-            .anchor(egui::Align2::CENTER_BOTTOM, egui::vec2(0.0, 0.0))
-            .show(ctx, |ui| {
+        egui::Area::new(egui::Id::new("touch-menu-sheet")).order(egui::Order::Foreground).anchor(egui::Align2::CENTER_BOTTOM, egui::vec2(0.0, 0.0)).show(
+            ctx,
+            |ui| {
                 egui::Frame::popup(ui.style()).show(ui, |ui| {
                     ui.set_max_width(330.0);
                     ui.strong("Menu");
@@ -1580,7 +1574,8 @@ impl Emulator {
                         self.sheet_open = false;
                     }
                 });
-            });
+            },
+        );
     }
 
     /// The picture on its own, filling the area it's given.
@@ -1599,7 +1594,13 @@ fn draw_pad(painter: &egui::Painter, pad: &Pad, fingers: &Fingers) {
         let stroke = egui::Stroke::new(1.5, Color32::from_rgb(120, 0, 90));
         let rounding = (rect.width().min(rect.height()) * 0.5).min(18.0);
         painter.rect(rect, rounding, fill, stroke, egui::StrokeKind::Inside);
-        painter.text(rect.center(), egui::Align2::CENTER_CENTER, label(button), egui::FontId::proportional((rect.height() * 0.4).clamp(10.0, 22.0)), Color32::from_rgb(50, 0, 35));
+        painter.text(
+            rect.center(),
+            egui::Align2::CENTER_CENTER,
+            label(button),
+            egui::FontId::proportional((rect.height() * 0.4).clamp(10.0, 22.0)),
+            Color32::from_rgb(50, 0, 35),
+        );
     }
 }
 
@@ -1710,10 +1711,21 @@ fn should_start_web_audio(web: bool, started: bool, interacted: bool) -> bool {
 /// The actions the touch menu sheet offers: the ones a phone without a keyboard can use. The
 /// actions that do nothing in the browser (`web_unavailable`) are left out.
 fn sheet_actions(web: bool) -> Vec<Action> {
-    [Action::Reset, Action::Report, Action::QuickSave, Action::QuickLoad, Action::FastForwardToggle, Action::SlowMotion, Action::RewindToggle, Action::Mute, Action::VolumeUp, Action::VolumeDown]
-        .into_iter()
-        .filter(|action| !(web && action.web_unavailable()))
-        .collect()
+    [
+        Action::Reset,
+        Action::Report,
+        Action::QuickSave,
+        Action::QuickLoad,
+        Action::FastForwardToggle,
+        Action::SlowMotion,
+        Action::RewindToggle,
+        Action::Mute,
+        Action::VolumeUp,
+        Action::VolumeDown,
+    ]
+    .into_iter()
+    .filter(|action| !(web && action.web_unavailable()))
+    .collect()
 }
 
 /// The top menu bar: the implemented actions as menu items, grouped the way a person looks for

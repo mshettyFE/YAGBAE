@@ -17,67 +17,36 @@ pub enum Request {
     /// `qSupported`: the client announces its features; the stub announces its own.
     Supported,
     /// `qXfer:features:read:<annex>:<offset>,<length>`: read part of a feature document.
-    Xfer {
-        annex: String,
-        offset: u32,
-        length: u32,
-    },
+    Xfer { annex: String, offset: u32, length: u32 },
     /// `?`: why the target last stopped (a stop reply).
     WhyStopped,
     /// `g`: read every register.
     ReadRegisters,
     /// `G<hex>`: write every register. The block is raw bytes; the register layout decodes it.
-    WriteRegisters {
-        block: Vec<u8>,
-    },
+    WriteRegisters { block: Vec<u8> },
     /// `p<n>`: read register `n`.
-    ReadRegister {
-        index: u8,
-    },
+    ReadRegister { index: u8 },
     /// `P<n>=<hex>`: write register `n`.
-    WriteRegister {
-        index: u8,
-        value: u32,
-    },
+    WriteRegister { index: u8, value: u32 },
     /// `m<addr>,<length>`: read memory.
-    ReadMemory {
-        addr: u32,
-        length: u32,
-    },
+    ReadMemory { addr: u32, length: u32 },
     /// `M<addr>,<length>:<hex>`: write memory.
-    WriteMemory {
-        addr: u32,
-        bytes: Vec<u8>,
-    },
+    WriteMemory { addr: u32, bytes: Vec<u8> },
     /// `c`: continue until a stop point.
     Continue,
     /// `s`: one CPU instruction.
     Step,
     /// `Z0`/`Z1`: set a breakpoint at `addr`. `Z0` and `Z1` are treated alike, so which it was
     /// (and the packet's size argument) isn't kept.
-    SetBreakpoint {
-        addr: u32,
-    },
+    SetBreakpoint { addr: u32 },
     /// `z0`/`z1`: clear a breakpoint at `addr`.
-    ClearBreakpoint {
-        addr: u32,
-    },
+    ClearBreakpoint { addr: u32 },
     /// `Z2`/`Z3`/`Z4`: set a watchpoint over `addr..addr + length`.
-    SetWatchpoint {
-        kind: WatchKind,
-        addr: u32,
-        length: u32,
-    },
+    SetWatchpoint { kind: WatchKind, addr: u32, length: u32 },
     /// `z2`/`z3`/`z4`: clear a watchpoint.
-    ClearWatchpoint {
-        kind: WatchKind,
-        addr: u32,
-        length: u32,
-    },
+    ClearWatchpoint { kind: WatchKind, addr: u32, length: u32 },
     /// `qRcmd,<hex>`: a monitor command, hex already undone: the text for `monitor::parse`.
-    Rcmd {
-        command: String,
-    },
+    Rcmd { command: String },
     /// `QStartNoAckMode`: stop sending and expecting acknowledgements.
     StartNoAckMode,
     /// `qAttached`: one process, always attached.
@@ -265,9 +234,7 @@ pub fn parse(data: &[u8]) -> Option<Request> {
     }
     if let Some(payload) = data.strip_prefix(b"qRcmd,") {
         let bytes = hex_bytes(payload)?;
-        return Some(Request::Rcmd {
-            command: String::from_utf8(bytes).ok()?,
-        });
+        return Some(Request::Rcmd { command: String::from_utf8(bytes).ok()? });
     }
     if let Some(rest) = data.strip_prefix(b"qXfer:") {
         return parse_xfer(rest);
@@ -277,43 +244,26 @@ pub fn parse(data: &[u8]) -> Option<Request> {
     match command {
         b'?' => (data == b"?").then_some(Request::WhyStopped),
         b'g' => (data == b"g").then_some(Request::ReadRegisters),
-        b'G' => Some(Request::WriteRegisters {
-            block: hex_bytes(rest)?,
-        }),
-        b'p' => Some(Request::ReadRegister {
-            index: hex_u8(rest)?,
-        }),
+        b'G' => Some(Request::WriteRegisters { block: hex_bytes(rest)? }),
+        b'p' => Some(Request::ReadRegister { index: hex_u8(rest)? }),
         b'P' => {
             let (index, value) = split_once(rest, b'=')?;
-            Some(Request::WriteRegister {
-                index: hex_u8(index)?,
-                value: hex_word(value)?,
-            })
+            Some(Request::WriteRegister { index: hex_u8(index)?, value: hex_word(value)? })
         }
         b'm' => {
             let (addr, length) = split_once(rest, b',')?;
-            Some(Request::ReadMemory {
-                addr: hex_u32(addr)?,
-                length: hex_u32(length)?,
-            })
+            Some(Request::ReadMemory { addr: hex_u32(addr)?, length: hex_u32(length)? })
         }
         b'M' => {
             let (address, bytes) = split_once(rest, b':')?;
             let (addr, _length) = split_once(address, b',')?;
-            Some(Request::WriteMemory {
-                addr: hex_u32(addr)?,
-                bytes: hex_bytes(bytes)?,
-            })
+            Some(Request::WriteMemory { addr: hex_u32(addr)?, bytes: hex_bytes(bytes)? })
         }
         b'c' => (data == b"c").then_some(Request::Continue),
         b's' => (data == b"s").then_some(Request::Step),
         b'D' => (data == b"D").then_some(Request::Detach),
         b'k' => (data == b"k").then_some(Request::Kill),
-        b'H' => rest
-            .first()
-            .copied()
-            .is_some_and(|operation| matches!(operation, b'g' | b'c'))
-            .then_some(Request::SetThread),
+        b'H' => rest.first().copied().is_some_and(|operation| matches!(operation, b'g' | b'c')).then_some(Request::SetThread),
         b'Z' | b'z' => parse_breakpoint_or_watch(command, rest),
         _ => None,
     }
@@ -328,11 +278,7 @@ fn parse_xfer(rest: &[u8]) -> Option<Request> {
     }
     let (annex, range) = split_once(rest, b':')?;
     let (offset, length) = split_once(range, b',')?;
-    Some(Request::Xfer {
-        annex: String::from_utf8(annex.to_vec()).ok()?,
-        offset: hex_u32(offset)?,
-        length: hex_u32(length)?,
-    })
+    Some(Request::Xfer { annex: String::from_utf8(annex.to_vec()).ok()?, offset: hex_u32(offset)?, length: hex_u32(length)? })
 }
 
 /// `Z`/`z` then `<type>,<addr>,<kind>`: `0`/`1` breakpoints (kind is the size, ignored),
@@ -358,19 +304,7 @@ fn parse_breakpoint_or_watch(command: u8, rest: &[u8]) -> Option<Request> {
                 _ => WatchKind::Access,
             };
             let length = hex_u32(third)?;
-            if clear {
-                Request::ClearWatchpoint {
-                    kind: watch,
-                    addr,
-                    length,
-                }
-            } else {
-                Request::SetWatchpoint {
-                    kind: watch,
-                    addr,
-                    length,
-                }
-            }
+            if clear { Request::ClearWatchpoint { kind: watch, addr, length } } else { Request::SetWatchpoint { kind: watch, addr, length } }
         }
         _ => return None,
     };
@@ -467,119 +401,40 @@ mod tests {
     #[test]
     fn registers_are_hex() {
         assert_eq!(parse(b"p10"), Some(Request::ReadRegister { index: 0x10 }));
-        assert_eq!(
-            parse(b"P10=efbeadde"),
-            Some(Request::WriteRegister {
-                index: 0x10,
-                value: 0xDEAD_BEEF,
-            })
-        );
-        assert_eq!(
-            parse(b"P10=ef"),
-            Some(Request::WriteRegister {
-                index: 0x10,
-                value: 0xEF,
-            }),
-            "a short value is zero-padded"
-        );
-        assert_eq!(
-            parse(b"G0102"),
-            Some(Request::WriteRegisters {
-                block: vec![0x01, 0x02],
-            })
-        );
+        assert_eq!(parse(b"P10=efbeadde"), Some(Request::WriteRegister { index: 0x10, value: 0xDEAD_BEEF }));
+        assert_eq!(parse(b"P10=ef"), Some(Request::WriteRegister { index: 0x10, value: 0xEF }), "a short value is zero-padded");
+        assert_eq!(parse(b"G0102"), Some(Request::WriteRegisters { block: vec![0x01, 0x02] }));
     }
 
     #[test]
     fn memory_is_address_comma_length_then_bytes() {
-        assert_eq!(
-            parse(b"m04000004,10"),
-            Some(Request::ReadMemory {
-                addr: 0x0400_0004,
-                length: 0x10,
-            })
-        );
-        assert_eq!(
-            parse(b"M04000004,2:abcd"),
-            Some(Request::WriteMemory {
-                addr: 0x0400_0004,
-                bytes: vec![0xAB, 0xCD],
-            })
-        );
+        assert_eq!(parse(b"m04000004,10"), Some(Request::ReadMemory { addr: 0x0400_0004, length: 0x10 }));
+        assert_eq!(parse(b"M04000004,2:abcd"), Some(Request::WriteMemory { addr: 0x0400_0004, bytes: vec![0xAB, 0xCD] }));
     }
 
     #[test]
     fn breakpoints_drop_the_size() {
-        assert_eq!(
-            parse(b"Z0,08000100,4"),
-            Some(Request::SetBreakpoint { addr: 0x0800_0100 })
-        );
-        assert_eq!(
-            parse(b"Z1,08000100,2"),
-            Some(Request::SetBreakpoint { addr: 0x0800_0100 })
-        );
-        assert_eq!(
-            parse(b"z0,08000100,4"),
-            Some(Request::ClearBreakpoint { addr: 0x0800_0100 })
-        );
+        assert_eq!(parse(b"Z0,08000100,4"), Some(Request::SetBreakpoint { addr: 0x0800_0100 }));
+        assert_eq!(parse(b"Z1,08000100,2"), Some(Request::SetBreakpoint { addr: 0x0800_0100 }));
+        assert_eq!(parse(b"z0,08000100,4"), Some(Request::ClearBreakpoint { addr: 0x0800_0100 }));
     }
 
     #[test]
     fn watchpoint_kinds_map_to_the_core() {
-        assert_eq!(
-            parse(b"Z2,04000004,2"),
-            Some(Request::SetWatchpoint {
-                kind: WatchKind::Write,
-                addr: 0x0400_0004,
-                length: 2,
-            })
-        );
-        assert_eq!(
-            parse(b"Z3,04000004,2"),
-            Some(Request::SetWatchpoint {
-                kind: WatchKind::Read,
-                addr: 0x0400_0004,
-                length: 2,
-            })
-        );
-        assert_eq!(
-            parse(b"Z4,04000004,2"),
-            Some(Request::SetWatchpoint {
-                kind: WatchKind::Access,
-                addr: 0x0400_0004,
-                length: 2,
-            })
-        );
-        assert_eq!(
-            parse(b"z3,04000004,2"),
-            Some(Request::ClearWatchpoint {
-                kind: WatchKind::Read,
-                addr: 0x0400_0004,
-                length: 2,
-            })
-        );
+        assert_eq!(parse(b"Z2,04000004,2"), Some(Request::SetWatchpoint { kind: WatchKind::Write, addr: 0x0400_0004, length: 2 }));
+        assert_eq!(parse(b"Z3,04000004,2"), Some(Request::SetWatchpoint { kind: WatchKind::Read, addr: 0x0400_0004, length: 2 }));
+        assert_eq!(parse(b"Z4,04000004,2"), Some(Request::SetWatchpoint { kind: WatchKind::Access, addr: 0x0400_0004, length: 2 }));
+        assert_eq!(parse(b"z3,04000004,2"), Some(Request::ClearWatchpoint { kind: WatchKind::Read, addr: 0x0400_0004, length: 2 }));
     }
 
     #[test]
     fn rcmd_decodes_the_monitor_text() {
-        assert_eq!(
-            parse_str("qRcmd,6672616d652033"),
-            Some(Request::Rcmd {
-                command: "frame 3".to_string(),
-            })
-        );
+        assert_eq!(parse_str("qRcmd,6672616d652033"), Some(Request::Rcmd { command: "frame 3".to_string() }));
     }
 
     #[test]
     fn xfer_only_features_read() {
-        assert_eq!(
-            parse(b"qXfer:features:read:target.xml:0,100"),
-            Some(Request::Xfer {
-                annex: "target.xml".to_string(),
-                offset: 0,
-                length: 0x100,
-            })
-        );
+        assert_eq!(parse(b"qXfer:features:read:target.xml:0,100"), Some(Request::Xfer { annex: "target.xml".to_string(), offset: 0, length: 0x100 }));
         assert_eq!(parse(b"qXfer:features:write:target.xml:0,1"), None);
         assert_eq!(parse(b"qXfer:memory-map:read::0,1"), None);
     }

@@ -84,11 +84,7 @@ pub fn wave_reload(frequency: u16) -> u32 {
 pub fn noise_reload(ratio: u16, shift: u16) -> u32 {
     let ratio = (ratio & 7) as u32;
     let shift = (shift & 0xF) as u32;
-    if ratio == 0 {
-        1 << (shift + 5)
-    } else {
-        ratio << (shift + 6)
-    }
+    if ratio == 0 { 1 << (shift + 5) } else { ratio << (shift + 6) }
 }
 
 /// The APU's sample clocks, one `Divider` per PSG channel.
@@ -104,11 +100,7 @@ pub struct SampleClocks {
 
 impl Default for SampleClocks {
     fn default() -> SampleClocks {
-        SampleClocks {
-            square: [Divider::new(square_reload(0)); 2],
-            wave: Divider::new(wave_reload(0)),
-            noise: Divider::new(noise_reload(0, 0)),
-        }
+        SampleClocks { square: [Divider::new(square_reload(0)); 2], wave: Divider::new(wave_reload(0)), noise: Divider::new(noise_reload(0, 0)) }
     }
 }
 
@@ -134,12 +126,7 @@ impl SampleClocks {
     /// Advance every channel's clock by `cycles` master cycles: how many steps each fired
     /// (channels 1, 2, 3 and 4 in order). The DAC calls this once per sample.
     pub fn advance(&mut self, cycles: u64) -> [u64; 4] {
-        [
-            self.square[0].advance(cycles),
-            self.square[1].advance(cycles),
-            self.wave.advance(cycles),
-            self.noise.advance(cycles),
-        ]
+        [self.square[0].advance(cycles), self.square[1].advance(cycles), self.wave.advance(cycles), self.noise.advance(cycles)]
     }
 
     pub fn restart_wave(&mut self) {

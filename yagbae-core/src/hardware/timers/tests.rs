@@ -180,12 +180,12 @@ mod counting {
 /// changing the next one. Both timing modes; then the two checks on the whole: the counter
 /// against a formula at random times, and the two modes against each other.
 mod overflow {
-    use super::counting::{address, counter, start, wait, MODES};
+    use super::counting::{MODES, address, counter, start, wait};
     use super::*;
     use crate::bus::{Access, Bus};
     use crate::hardware::Hardware;
     use crate::state::{Event, Interrupt};
-    use crate::test_rng::{seeded, RngExt};
+    use crate::test_rng::{RngExt, seeded};
     use crate::trace::{TimelineCapacity, TimelineKind};
 
     const COUNT_UP_BIT: u16 = 1 << 2;
@@ -345,8 +345,8 @@ mod overflow {
 
 /// Count-up timers, counting the overflows of the timer below, in both timing modes.
 mod cascade {
-    use super::counting::{counter, start, MODES};
-    use super::overflow::{overflows, sync_at, traced, IRQ};
+    use super::counting::{MODES, counter, start};
+    use super::overflow::{IRQ, overflows, sync_at, traced};
     use super::*;
     use crate::state::Interrupt;
 
@@ -423,13 +423,13 @@ mod cascade {
 /// `CNT_H` writes while a timer runs, in both timing modes; then the equivalence check driven
 /// by random register writes, which is what exercises rescheduling.
 mod writes_while_running {
-    use super::counting::{address, counter, start, wait, MODES};
-    use super::overflow::{overflows, sync_at, sync_times, traced, IRQ};
+    use super::counting::{MODES, address, counter, start, wait};
+    use super::overflow::{IRQ, overflows, sync_at, sync_times, traced};
     use super::*;
     use crate::bus::{Access, Bus};
     use crate::hardware::Hardware;
     use crate::state::Event;
-    use crate::test_rng::{seeded, RngExt};
+    use crate::test_rng::{RngExt, seeded};
     use crate::trace::TimelineKind;
 
     const COUNT_UP_BIT: u16 = 1 << 2;
@@ -537,7 +537,7 @@ mod writes_while_running {
 #[test]
 fn a_snapshot_shows_the_counter_now_and_the_setup() {
     use crate::state::TimerState;
-    use counting::{start, wait, MODES};
+    use counting::{MODES, start, wait};
     for timing in MODES {
         let mut hw = crate::hardware::Hardware::new(timing);
         start(&mut hw, 0, 0xF000, 1 | 1 << 6); // F/64, IRQ

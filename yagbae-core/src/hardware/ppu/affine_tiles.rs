@@ -35,12 +35,7 @@ pub struct AffineBackground {
 
 impl AffineBackground {
     pub fn new(bgcnt: u16) -> AffineBackground {
-        AffineBackground {
-            character_base: character_base(bgcnt),
-            screen_base: screen_base(bgcnt),
-            size: SMALLEST << SIZE.get(bgcnt),
-            wrap: WRAP.flag(bgcnt),
-        }
+        AffineBackground { character_base: character_base(bgcnt), screen_base: screen_base(bgcnt), size: SMALLEST << SIZE.get(bgcnt), wrap: WRAP.flag(bgcnt) }
     }
 
     /// Where background position (`bx`, `by`)  lands: its
@@ -76,7 +71,7 @@ pub fn palette_entry(index: u8) -> Option<u16> {
 }
 
 impl Ppu {
-    /// Affine tiled background `background`'s pixel at screen pixel `x` of `line` 
+    /// Affine tiled background `background`'s pixel at screen pixel `x` of `line`
     /// the map entry the line maps it to, that tile's pixel, and its background palette
     /// colour; or `None` where it's transparent (outside a map that doesn't wrap, or colour
     /// index 0).

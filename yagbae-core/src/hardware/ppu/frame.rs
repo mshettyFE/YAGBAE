@@ -1,7 +1,7 @@
 //! The picture: one frame's 240 × 160 pixels, in the GBA's own colour format.
 //!
 //! Each pixel is BGR555, as the palette stores colours: red in bits 0–4, green 5–9, blue 10–14,
-//! bit 15 unused. 
+//! bit 15 unused.
 //!
 //! Only storage and its read / write primitives so far: the renderer that fills it, the
 //! finished-frame copy at VBlank, and the conversion to RGBA come later.

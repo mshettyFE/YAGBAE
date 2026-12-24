@@ -19,19 +19,19 @@ fn write16(hw: &mut Hardware, offset: u32, value: u16) {
 /// from code that isn't the BIOS.
 fn kept_of_all_ones(offset: u32) -> u16 {
     match offset {
-        0x000 => 0xFFF7,                   // DISPCNT: not bit 3
-        0x002 => 0x0001,                   // green swap
-        0x008 | 0x00A => 0xDFFF,           // BG0CNT, BG1CNT: no bit 13
-        0x00C | 0x00E => 0xFFFF,           // BG2CNT, BG3CNT
-        0x010..=0x01E => 0x01FF,           // scroll
+        0x000 => 0xFFF7,                         // DISPCNT: not bit 3
+        0x002 => 0x0001,                         // green swap
+        0x008 | 0x00A => 0xDFFF,                 // BG0CNT, BG1CNT: no bit 13
+        0x00C | 0x00E => 0xFFFF,                 // BG2CNT, BG3CNT
+        0x010..=0x01E => 0x01FF,                 // scroll
         0x02A | 0x02E | 0x03A | 0x03E => 0x0FFF, // reference points' high halves
-        0x020..=0x046 => 0xFFFF,           // affine matrices, reference points' low halves, window edges
-        0x048 | 0x04A => 0x3F3F,           // WININ, WINOUT
-        0x04C => 0xFFFF,                   // MOSAIC
-        0x050 => 0x3FFF,                   // BLDCNT
-        0x052 => 0x1F1F,                   // BLDALPHA
-        0x054 => 0x001F,                   // BLDY
-        0x04E | 0x056 => 0x0000,           // not used
+        0x020..=0x046 => 0xFFFF,                 // affine matrices, reference points' low halves, window edges
+        0x048 | 0x04A => 0x3F3F,                 // WININ, WINOUT
+        0x04C => 0xFFFF,                         // MOSAIC
+        0x050 => 0x3FFF,                         // BLDCNT
+        0x052 => 0x1F1F,                         // BLDALPHA
+        0x054 => 0x001F,                         // BLDY
+        0x04E | 0x056 => 0x0000,                 // not used
         _ => unreachable!("not an LCD register this test covers: {offset:#x}"),
     }
 }
@@ -84,11 +84,7 @@ fn write_only_registers_dont_echo() {
 fn reading_bg3y_is_write_only() {
     let mut hw = Hardware::default();
     hw.write32(BG3Y, 0x1234_5678, Access::NonSeq);
-    assert_eq!(
-        (hw.state.ppu.lcd.stored[0x03C / 2], hw.state.ppu.lcd.stored[0x03E / 2]),
-        (0x5678, 0x0234),
-        "the write landed (the high half keeps 12 bits)"
-    );
+    assert_eq!((hw.state.ppu.lcd.stored[0x03C / 2], hw.state.ppu.lcd.stored[0x03E / 2]), (0x5678, 0x0234), "the write landed (the high half keeps 12 bits)");
     assert_eq!(hw.read32(BG3Y, Access::NonSeq).value, 0, "write-only: open bus, and the lines are zero");
 }
 

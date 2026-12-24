@@ -91,10 +91,7 @@ fn every_action_has_a_label() {
 /// from its name.
 #[test]
 fn layer_toggles_round_trip() {
-    let cases = [
-        (Action::ToggleLayer(Layer::Bg0), "toggle_bg0", egui::Key::Num1),
-        (Action::ToggleLayer(Layer::Obj), "toggle_obj", egui::Key::Num5),
-    ];
+    let cases = [(Action::ToggleLayer(Layer::Bg0), "toggle_bg0", egui::Key::Num1), (Action::ToggleLayer(Layer::Obj), "toggle_obj", egui::Key::Num5)];
     for (action, name, key) in cases {
         assert_eq!(action.name(), name);
         assert_eq!(Action::from_name(name), Some(action), "`{name}` reads back");
@@ -124,16 +121,36 @@ fn every_action_has_one_unique_name() {
 #[test]
 fn web_unavailable_actions() {
     let unavailable = [
-        Action::Quit, Action::Fullscreen, Action::ScaleUp, Action::ScaleDown, Action::Screenshot, Action::Report,
-        Action::ReplayRecord, Action::TimelineToggle, Action::Dump, Action::Overlay, Action::FrameAdvance,
-        Action::ToggleLayer(Layer::Bg0), Action::SaveState(1), Action::LoadState(9), Action::OpenRom,
+        Action::Quit,
+        Action::Fullscreen,
+        Action::ScaleUp,
+        Action::ScaleDown,
+        Action::Screenshot,
+        Action::Report,
+        Action::ReplayRecord,
+        Action::TimelineToggle,
+        Action::Dump,
+        Action::Overlay,
+        Action::FrameAdvance,
+        Action::ToggleLayer(Layer::Bg0),
+        Action::SaveState(1),
+        Action::LoadState(9),
+        Action::OpenRom,
     ];
     for action in unavailable {
         assert!(action.web_unavailable(), "{action:?}");
     }
     let available = [
-        Action::FastForward, Action::FastForwardToggle, Action::Pause, Action::Reset,
-        Action::SlowMotion, Action::Rewind, Action::RewindToggle, Action::Mute, Action::VolumeUp, Action::VolumeDown,
+        Action::FastForward,
+        Action::FastForwardToggle,
+        Action::Pause,
+        Action::Reset,
+        Action::SlowMotion,
+        Action::Rewind,
+        Action::RewindToggle,
+        Action::Mute,
+        Action::VolumeUp,
+        Action::VolumeDown,
     ];
     for action in available {
         assert!(!action.web_unavailable(), "{action:?}");

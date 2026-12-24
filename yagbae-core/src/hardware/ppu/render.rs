@@ -1,13 +1,15 @@
 use super::affine::AffineLine;
-use super::compositor::{BACKGROUND_COUNT, Candidate, LOWEST_PRIORITY, Layer, Layers, PRIORITY_BITS, sort_backgrounds, top_two};
-use super::frame::{CYCLES_PER_PIXEL, WIDTH};
 use super::affine_tiles::AffineBackground;
+use super::compositor::{BACKGROUND_COUNT, Candidate, LOWEST_PRIORITY, Layer, Layers, PRIORITY_BITS, sort_backgrounds, top_two};
 use super::effects::Effects;
 use super::frame::COLOR_BITS;
+use super::frame::{CYCLES_PER_PIXEL, WIDTH};
 use super::mosaic::Mosaic;
-use super::registers::{AFFINE_BG2, AFFINE_BG3, BLDALPHA, BLDCNT, BLDY, DISPCNT, GREEN_SWAP, MOSAIC, WIN0H, WIN0V, WIN1H, WIN1V, WININ, WINOUT, bgcnt, hofs, vofs};
-use super::window::Windows;
+use super::registers::{
+    AFFINE_BG2, AFFINE_BG3, BLDALPHA, BLDCNT, BLDY, DISPCNT, GREEN_SWAP, MOSAIC, WIN0H, WIN0V, WIN1H, WIN1V, WININ, WINOUT, bgcnt, hofs, vofs,
+};
 use super::text::{TextBackground, TextRow};
+use super::window::Windows;
 use super::{LINES_PER_FRAME, Ppu, Region, Rendering, VBLANK_START_LINE, bitmap};
 use crate::field::Field;
 
@@ -126,11 +128,7 @@ impl Ppu {
             let sprite = self.sprite_line.0[x];
             let window = stretch.windows.at(x, y, obj_shown && sprite.window);
             for (candidate, &layer) in candidates.iter_mut().zip(order.as_slice()) {
-                let color = if window.layers.contains(layer) {
-                    self.background_pixel(&stretch, layer, x, y, &mut text_row)
-                } else {
-                    None
-                };
+                let color = if window.layers.contains(layer) { self.background_pixel(&stretch, layer, x, y, &mut text_row) } else { None };
                 *candidate = Candidate { layer, priority: priorities[layer as usize], color };
             }
             let obj = match sprite.entry {

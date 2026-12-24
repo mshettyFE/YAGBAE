@@ -35,7 +35,7 @@ fn register_fields() {
 
 use crate::cpu::instruction::{ArmInstruction, ThumbInstruction};
 
-use crate::test_rng::{seeded, Rng};
+use crate::test_rng::{Rng, seeded};
 
 /// Whether `op` is in the ARM data-processing class rather than one of the classes that
 /// share its encoding space (bits 27–26 = 00).
@@ -68,10 +68,7 @@ fn arm_data_processing_roundtrip() {
                 continue;
             }
             let instr = decode_arm(op);
-            assert!(
-                matches!(instr, ArmInstruction::DataProcessing(..)),
-                "{op:#010x} should be data processing, decoded as {instr:?}"
-            );
+            assert!(matches!(instr, ArmInstruction::DataProcessing(..)), "{op:#010x} should be data processing, decoded as {instr:?}");
             assert_eq!(decode_arm(encode_arm(instr)), instr, "{op:#010x} decoded as {instr:?}");
             tested += 1;
         }
@@ -85,10 +82,7 @@ fn arm_data_processing_roundtrip() {
 fn thumb_move_shifted_roundtrip_exhaustive() {
     for op in 0x0000..=0x17FFu16 {
         let instr = decode_thumb(op);
-        assert!(
-            matches!(instr, ThumbInstruction::MoveShifted { .. }),
-            "{op:#06x} should be format 1, decoded as {instr:?}"
-        );
+        assert!(matches!(instr, ThumbInstruction::MoveShifted { .. }), "{op:#06x} should be format 1, decoded as {instr:?}");
         assert_eq!(decode_thumb(encode_thumb(instr)), instr, "{op:#06x} decoded as {instr:?}");
         assert_eq!(encode_thumb(instr), op, "{op:#06x} decoded as {instr:?}");
     }

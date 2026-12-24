@@ -7,9 +7,8 @@
 //! determine a THUMB instruction's format.
 
 use super::instruction::{
-    AluOp, ArmInstruction, BlockTransfer, Branch, BranchExchange, Condition, DataProcessing, HalfwordKind,
-    HalfwordOffset, HalfwordTransfer, Indexing, Mrs, Msr, MsrOperand, Multiply, MultiplyLong, PsrKind,
-    RotatedImmediate, ShiftAmount, ShiftType, ShifterOperand, SingleTransfer, Swap, Swi, ThumbAddSubOperand,
+    AluOp, ArmInstruction, BlockTransfer, Branch, BranchExchange, Condition, DataProcessing, HalfwordKind, HalfwordOffset, HalfwordTransfer, Indexing, Mrs,
+    Msr, MsrOperand, Multiply, MultiplyLong, PsrKind, RotatedImmediate, ShiftAmount, ShiftType, ShifterOperand, SingleTransfer, Swap, Swi, ThumbAddSubOperand,
     ThumbAluOp, ThumbHiRegisterOp, ThumbImmediateOp, ThumbInstruction, ThumbSignedOp, TransferOffset, Undefined,
 };
 use super::registers::Reg;
@@ -18,7 +17,7 @@ use crate::bits::bits;
 use crate::bits::sign_extend;
 use crate::field::Field;
 
-/// Whether the bits selected by `mask` equal `pattern`. 
+/// Whether the bits selected by `mask` equal `pattern`.
 ///
 /// For example ARM `BX` is `matches(op, 0x0FFF_FFF0, 0x012F_FF10)`.
 #[inline]
@@ -210,22 +209,14 @@ pub fn decode_thumb(op: u16) -> ThumbInstruction {
 
     if T_FMT_ADD_SUBTRACT.matches(op) {
         // Format 2
-        let operand = if T_BIT_10.flag(op) {
-            ThumbAddSubOperand::Immediate(T_RO.get(op) as u8)
-        } else {
-            ThumbAddSubOperand::Register(ro)
-        };
+        let operand = if T_BIT_10.flag(op) { ThumbAddSubOperand::Immediate(T_RO.get(op) as u8) } else { ThumbAddSubOperand::Register(ro) };
         AddSubtract { subtract: T_BIT_9.flag(op), operand, rs, rd }
     } else if T_FMT_MOVE_SHIFTED.matches(op) {
         // Format 1 (Op != 11, which is format 2)
         MoveShifted { op: SHIFT_TYPES[T_OP_11.get(op) as usize], amount: imm5 as u8, rs, rd }
     } else if T_FMT_IMMEDIATE.matches(op) {
         // Format 3
-        Immediate {
-            op: THUMB_IMMEDIATE_OPS[T_OP_11.get(op) as usize],
-            rd: get_low(T_RD_HIGH, op),
-            imm: imm8 as u8,
-        }
+        Immediate { op: THUMB_IMMEDIATE_OPS[T_OP_11.get(op) as usize], rd: get_low(T_RD_HIGH, op), imm: imm8 as u8 }
     } else if T_FMT_ALU.matches(op) {
         // Format 4
         Alu { op: THUMB_ALU_OPS[T_ALU_OP.get(op) as usize], rs, rd }
@@ -276,10 +267,7 @@ pub fn decode_thumb(op: u16) -> ThumbInstruction {
         Swi { comment: imm8 as u8 }
     } else if T_FMT_CONDITIONAL_BRANCH.matches(op) && T_COND.get(op) != 0b1110 {
         // Format 16 (Cond = 1110 is undefined, 1111 is SWI)
-        ConditionalBranch {
-            cond: CONDITIONS[T_COND.get(op) as usize],
-            offset: (sign_extend(imm8, 8) * 2) as i16,
-        }
+        ConditionalBranch { cond: CONDITIONS[T_COND.get(op) as usize], offset: (sign_extend(imm8, 8) * 2) as i16 }
     } else if T_FMT_BRANCH.matches(op) {
         // Format 18
         Branch { offset: (sign_extend(T_IMM11.get(op), 11) * 2) as i16 }
@@ -312,12 +300,9 @@ pub fn encode_thumb(instr: ThumbInstruction) -> u16 {
                 ThumbAddSubOperand::Register(rn) => (false, put_low(T_RO, rn)),
                 ThumbAddSubOperand::Immediate(imm) => (true, T_RO.put(imm as u32)),
             };
-            T_FMT_ADD_SUBTRACT.pattern | T_BIT_10.put_flag(immediate) | T_BIT_9.put_flag(subtract) | field
-                | put_low(T_RS, rs) | put_low(T_RD, rd)
+            T_FMT_ADD_SUBTRACT.pattern | T_BIT_10.put_flag(immediate) | T_BIT_9.put_flag(subtract) | field | put_low(T_RS, rs) | put_low(T_RD, rd)
         }
-        Immediate { op, rd, imm } => {
-            T_FMT_IMMEDIATE.pattern | T_OP_11.put(op as u32) | put_low(T_RD_HIGH, rd) | T_IMM8.put(imm as u32)
-        }
+        Immediate { op, rd, imm } => T_FMT_IMMEDIATE.pattern | T_OP_11.put(op as u32) | put_low(T_RD_HIGH, rd) | T_IMM8.put(imm as u32),
         Alu { op, rs, rd } => T_FMT_ALU.pattern | T_ALU_OP.put(op as u32) | put_low(T_RS, rs) | put_low(T_RD, rd),
         HiRegister { op, rs, rd } => {
             let rd = rd as u32;
@@ -325,30 +310,23 @@ pub fn encode_thumb(instr: ThumbInstruction) -> u16 {
         }
         PcRelativeLoad { rd, offset } => T_FMT_PC_RELATIVE_LOAD.pattern | put_low(T_RD_HIGH, rd) | T_IMM8.put(scaled(offset as u32, 4)),
         LoadStoreRegister { load, byte, ro, rb, rd } => {
-            T_FMT_LOAD_STORE_REGISTER.pattern | T_BIT_11.put_flag(load) | T_BIT_10.put_flag(byte)
-                | put_low(T_RO, ro) | put_low(T_RS, rb) | put_low(T_RD, rd)
+            T_FMT_LOAD_STORE_REGISTER.pattern | T_BIT_11.put_flag(load) | T_BIT_10.put_flag(byte) | put_low(T_RO, ro) | put_low(T_RS, rb) | put_low(T_RD, rd)
         }
         LoadStoreSigned { op, ro, rb, rd } => {
             T_FMT_LOAD_STORE_SIGNED.pattern | T_HS_BITS.put(op as u32) | put_low(T_RO, ro) | put_low(T_RS, rb) | put_low(T_RD, rd)
         }
         LoadStoreImmediate { load, byte, offset, rb, rd } => {
             let imm5 = scaled(offset as u32, if byte { 1 } else { 4 });
-            T_FMT_LOAD_STORE_IMMEDIATE.pattern | T_BIT_12.put_flag(byte) | T_BIT_11.put_flag(load) | T_IMM5.put(imm5)
-                | put_low(T_RS, rb) | put_low(T_RD, rd)
+            T_FMT_LOAD_STORE_IMMEDIATE.pattern | T_BIT_12.put_flag(byte) | T_BIT_11.put_flag(load) | T_IMM5.put(imm5) | put_low(T_RS, rb) | put_low(T_RD, rd)
         }
         LoadStoreHalfword { load, offset, rb, rd } => {
-            T_FMT_LOAD_STORE_HALFWORD.pattern | T_BIT_11.put_flag(load) | T_IMM5.put(scaled(offset as u32, 2))
-                | put_low(T_RS, rb) | put_low(T_RD, rd)
+            T_FMT_LOAD_STORE_HALFWORD.pattern | T_BIT_11.put_flag(load) | T_IMM5.put(scaled(offset as u32, 2)) | put_low(T_RS, rb) | put_low(T_RD, rd)
         }
-        SpRelative { load, rd, offset } => {
-            T_FMT_SP_RELATIVE.pattern | T_BIT_11.put_flag(load) | put_low(T_RD_HIGH, rd) | T_IMM8.put(scaled(offset as u32, 4))
-        }
+        SpRelative { load, rd, offset } => T_FMT_SP_RELATIVE.pattern | T_BIT_11.put_flag(load) | put_low(T_RD_HIGH, rd) | T_IMM8.put(scaled(offset as u32, 4)),
         LoadAddress { from_sp, rd, offset } => {
             T_FMT_LOAD_ADDRESS.pattern | T_BIT_11.put_flag(from_sp) | put_low(T_RD_HIGH, rd) | T_IMM8.put(scaled(offset as u32, 4))
         }
-        AdjustSp { offset } => {
-            T_FMT_ADJUST_SP.pattern | T_BIT_7.put_flag(offset < 0) | T_IMM7.put(scaled(offset.unsigned_abs() as u32, 4))
-        }
+        AdjustSp { offset } => T_FMT_ADJUST_SP.pattern | T_BIT_7.put_flag(offset < 0) | T_IMM7.put(scaled(offset.unsigned_abs() as u32, 4)),
         PushPop { pop, include_lr_pc, registers } => {
             T_FMT_PUSH_POP.pattern | T_BIT_11.put_flag(pop) | T_BIT_8.put_flag(include_lr_pc) | T_IMM8.put(registers as u32)
         }
@@ -362,11 +340,7 @@ pub fn encode_thumb(instr: ThumbInstruction) -> u16 {
         Swi { comment } => T_FMT_SWI.pattern | T_IMM8.put(comment as u32),
         Branch { offset } => T_FMT_BRANCH.pattern | signed_scaled(offset as i32, 2, 11),
         LongBranchLink { second_half, offset } => {
-            let imm11 = if second_half {
-                T_IMM11.put(scaled(offset as u32, 2))
-            } else {
-                signed_scaled(offset, 1 << 12, 11)
-            };
+            let imm11 = if second_half { T_IMM11.put(scaled(offset as u32, 2)) } else { signed_scaled(offset, 1 << 12, 11) };
             T_FMT_LONG_BRANCH_LINK.pattern | T_BIT_11.put_flag(second_half) | imm11
         }
         Undefined { opcode } => opcode as u32,
@@ -386,10 +360,7 @@ fn scaled(offset: u32, scale: u32) -> u32 {
 fn signed_scaled(offset: i32, scale: i32, width: u32) -> u32 {
     debug_assert!(offset % scale == 0, "offset {offset} is not a multiple of {scale}");
     let field = offset / scale;
-    debug_assert!(
-        field >= -(1 << (width - 1)) && field < (1 << (width - 1)),
-        "offset {offset} does not fit {width} signed bits after / {scale}"
-    );
+    debug_assert!(field >= -(1 << (width - 1)) && field < (1 << (width - 1)), "offset {offset} does not fit {width} signed bits after / {scale}");
     (field as u32) & ((1 << width) - 1)
 }
 
@@ -490,8 +461,7 @@ const ALU_OPS: [AluOp; 16] = {
     [And, Eor, Sub, Rsb, Add, Adc, Sbc, Rsc, Tst, Teq, Cmp, Cmn, Orr, Mov, Bic, Mvn]
 };
 /// Indexed by S:H - 1 (S:H = 00 is not a halfword transfer).
-const HALFWORD_KINDS: [HalfwordKind; 3] =
-    [HalfwordKind::UnsignedHalfword, HalfwordKind::SignedByte, HalfwordKind::SignedHalfword];
+const HALFWORD_KINDS: [HalfwordKind; 3] = [HalfwordKind::UnsignedHalfword, HalfwordKind::SignedByte, HalfwordKind::SignedHalfword];
 
 fn get_reg(field: Field, op: u32) -> Reg {
     Reg::from_index(field.get(op))
@@ -541,15 +511,7 @@ pub fn decode_arm(op: u32) -> ArmInstruction {
     } else if A_FMT_MULTIPLY_LONG.matches(op) {
         A::MultiplyLong(
             cond,
-            MultiplyLong {
-                signed: A_BIT_22.flag(op),
-                accumulate: A_BIT_21.flag(op),
-                set_flags: A_BIT_20.flag(op),
-                rd_hi: rn,
-                rd_lo: rd,
-                rs,
-                rm,
-            },
+            MultiplyLong { signed: A_BIT_22.flag(op), accumulate: A_BIT_21.flag(op), set_flags: A_BIT_20.flag(op), rd_hi: rn, rd_lo: rd, rs, rm },
         )
     } else if A_FMT_SWAP.matches(op) {
         A::Swap(cond, Swap { byte: A_BIT_22.flag(op), rn, rd, rm })
@@ -595,11 +557,7 @@ pub fn decode_arm(op: u32) -> ArmInstruction {
     } else if A_FMT_SINGLE_TRANSFER.matches(op) {
         // Note the I bit is inverted relative to data processing: 1 means register offset.
         let offset = if A_BIT_25.flag(op) {
-            TransferOffset::Register {
-                rm,
-                shift: SHIFT_TYPES[A_SHIFT_TYPE.get(op) as usize],
-                amount: A_SHIFT_AMOUNT.get(op) as u8,
-            }
+            TransferOffset::Register { rm, shift: SHIFT_TYPES[A_SHIFT_TYPE.get(op) as usize], amount: A_SHIFT_AMOUNT.get(op) as u8 }
         } else {
             TransferOffset::Immediate(A_IMM12.get(op) as u16)
         };
@@ -637,50 +595,50 @@ pub fn decode_arm(op: u32) -> ArmInstruction {
 pub fn encode_arm(instr: ArmInstruction) -> u32 {
     use ArmInstruction as A;
     let body = match instr {
-        A::BranchExchange(_, BranchExchange { rm }) => {
-            A_FMT_BRANCH_EXCHANGE.pattern | A_BX_SBO.put(0xFFF) | put_reg(A_RM, rm)
-        }
+        A::BranchExchange(_, BranchExchange { rm }) => A_FMT_BRANCH_EXCHANGE.pattern | A_BX_SBO.put(0xFFF) | put_reg(A_RM, rm),
         A::Multiply(_, Multiply { accumulate, set_flags, rd, rn, rs, rm }) => {
-            A_FMT_MULTIPLY.pattern | A_BIT_21.put_flag(accumulate)
-                | A_BIT_20.put_flag(set_flags) | put_reg(A_RN, rd) | put_reg(A_RD, rn)
-                | put_reg(A_RS, rs) | put_reg(A_RM, rm)
+            A_FMT_MULTIPLY.pattern
+                | A_BIT_21.put_flag(accumulate)
+                | A_BIT_20.put_flag(set_flags)
+                | put_reg(A_RN, rd)
+                | put_reg(A_RD, rn)
+                | put_reg(A_RS, rs)
+                | put_reg(A_RM, rm)
         }
         A::MultiplyLong(_, MultiplyLong { signed, accumulate, set_flags, rd_hi, rd_lo, rs, rm }) => {
-            A_FMT_MULTIPLY_LONG.pattern | A_BIT_22.put_flag(signed)
-                | A_BIT_21.put_flag(accumulate) | A_BIT_20.put_flag(set_flags) | put_reg(A_RN, rd_hi)
-                | put_reg(A_RD, rd_lo) | put_reg(A_RS, rs) | put_reg(A_RM, rm)
+            A_FMT_MULTIPLY_LONG.pattern
+                | A_BIT_22.put_flag(signed)
+                | A_BIT_21.put_flag(accumulate)
+                | A_BIT_20.put_flag(set_flags)
+                | put_reg(A_RN, rd_hi)
+                | put_reg(A_RD, rd_lo)
+                | put_reg(A_RS, rs)
+                | put_reg(A_RM, rm)
         }
-        A::Swap(_, Swap { byte, rn, rd, rm }) => {
-            A_FMT_SWAP.pattern | A_BIT_22.put_flag(byte)
-                | put_reg(A_RN, rn) | put_reg(A_RD, rd) | put_reg(A_RM, rm)
-        }
+        A::Swap(_, Swap { byte, rn, rd, rm }) => A_FMT_SWAP.pattern | A_BIT_22.put_flag(byte) | put_reg(A_RN, rn) | put_reg(A_RD, rd) | put_reg(A_RM, rm),
         A::HalfwordTransfer(_, HalfwordTransfer { load, kind, indexing, rn, rd, offset }) => {
             let offset = match offset {
-                HalfwordOffset::Immediate(imm) => {
-                    A_BIT_22.put_flag(true) | A_HALF_IMM_HI.put(imm as u32 >> 4) | A_HALF_IMM_LO.put(imm as u32 & 0xF)
-                }
+                HalfwordOffset::Immediate(imm) => A_BIT_22.put_flag(true) | A_HALF_IMM_HI.put(imm as u32 >> 4) | A_HALF_IMM_LO.put(imm as u32 & 0xF),
                 HalfwordOffset::Register(rm) => put_reg(A_RM, rm),
             };
-            A_FMT_HALFWORD_TRANSFER.pattern | put_indexing(indexing)
-                | A_BIT_20.put_flag(load) | A_SH.put(kind as u32 + 1) | put_reg(A_RN, rn) | put_reg(A_RD, rd) | offset
+            A_FMT_HALFWORD_TRANSFER.pattern
+                | put_indexing(indexing)
+                | A_BIT_20.put_flag(load)
+                | A_SH.put(kind as u32 + 1)
+                | put_reg(A_RN, rn)
+                | put_reg(A_RD, rd)
+                | offset
         }
-        A::Mrs(_, Mrs { psr, rd }) => {
-            A_FMT_MRS.pattern | A_BIT_22.put_flag(psr == PsrKind::Spsr)
-                | A_MRS_SBO.put(0xF) | put_reg(A_RD, rd)
-        }
+        A::Mrs(_, Mrs { psr, rd }) => A_FMT_MRS.pattern | A_BIT_22.put_flag(psr == PsrKind::Spsr) | A_MRS_SBO.put(0xF) | put_reg(A_RD, rd),
         A::Msr(_, Msr { psr, field_mask, operand }) => {
             let (format, operand) = match operand {
                 MsrOperand::Register(rm) => (A_FMT_MSR_REGISTER, put_reg(A_RM, rm)),
                 MsrOperand::Immediate(imm) => (A_FMT_MSR_IMMEDIATE, put_rotated_immediate(imm)),
             };
-            format.pattern | A_BIT_22.put_flag(psr == PsrKind::Spsr)
-                | A_PSR_FIELDS.put(field_mask as u32) | A_MSR_SBO.put(0xF) | operand
+            format.pattern | A_BIT_22.put_flag(psr == PsrKind::Spsr) | A_PSR_FIELDS.put(field_mask as u32) | A_MSR_SBO.put(0xF) | operand
         }
         A::DataProcessing(_, DataProcessing { op, set_flags, rn, rd, operand2 }) => {
-            debug_assert!(
-                set_flags || !matches!(op, AluOp::Tst | AluOp::Teq | AluOp::Cmp | AluOp::Cmn),
-                "{op:?} without S is MRS/MSR space"
-            );
+            debug_assert!(set_flags || !matches!(op, AluOp::Tst | AluOp::Teq | AluOp::Cmp | AluOp::Cmn), "{op:?} without S is MRS/MSR space");
             let operand2 = match operand2 {
                 ShifterOperand::Immediate(imm) => A_BIT_25.put_flag(true) | put_rotated_immediate(imm),
                 ShifterOperand::Register { rm, shift, amount } => {
@@ -691,28 +649,34 @@ pub fn encode_arm(instr: ArmInstruction) -> u32 {
                     A_SHIFT_TYPE.put(shift as u32) | amount | put_reg(A_RM, rm)
                 }
             };
-            A_FMT_DATA_PROCESSING.pattern | A_OPCODE.put(op as u32)
-                | A_BIT_20.put_flag(set_flags) | put_reg(A_RN, rn) | put_reg(A_RD, rd) | operand2
+            A_FMT_DATA_PROCESSING.pattern | A_OPCODE.put(op as u32) | A_BIT_20.put_flag(set_flags) | put_reg(A_RN, rn) | put_reg(A_RD, rd) | operand2
         }
         A::SingleTransfer(_, SingleTransfer { load, byte, indexing, rn, rd, offset }) => {
             let offset = match offset {
                 TransferOffset::Immediate(imm) => A_IMM12.put(imm as u32),
                 TransferOffset::Register { rm, shift, amount } => {
-                    A_BIT_25.put_flag(true) | A_SHIFT_AMOUNT.put(amount as u32) | A_SHIFT_TYPE.put(shift as u32)
-                        | put_reg(A_RM, rm)
+                    A_BIT_25.put_flag(true) | A_SHIFT_AMOUNT.put(amount as u32) | A_SHIFT_TYPE.put(shift as u32) | put_reg(A_RM, rm)
                 }
             };
-            A_FMT_SINGLE_TRANSFER.pattern | put_indexing(indexing)
-                | A_BIT_22.put_flag(byte) | A_BIT_20.put_flag(load) | put_reg(A_RN, rn) | put_reg(A_RD, rd) | offset
+            A_FMT_SINGLE_TRANSFER.pattern
+                | put_indexing(indexing)
+                | A_BIT_22.put_flag(byte)
+                | A_BIT_20.put_flag(load)
+                | put_reg(A_RN, rn)
+                | put_reg(A_RD, rd)
+                | offset
         }
         A::BlockTransfer(_, BlockTransfer { load, pre_index, up, psr_or_user, writeback, rn, registers }) => {
-            A_FMT_BLOCK_TRANSFER.pattern | A_BIT_24.put_flag(pre_index)
-                | A_BIT_23.put_flag(up) | A_BIT_22.put_flag(psr_or_user) | A_BIT_21.put_flag(writeback)
-                | A_BIT_20.put_flag(load) | put_reg(A_RN, rn) | A_REGISTER_LIST.put(registers as u32)
+            A_FMT_BLOCK_TRANSFER.pattern
+                | A_BIT_24.put_flag(pre_index)
+                | A_BIT_23.put_flag(up)
+                | A_BIT_22.put_flag(psr_or_user)
+                | A_BIT_21.put_flag(writeback)
+                | A_BIT_20.put_flag(load)
+                | put_reg(A_RN, rn)
+                | A_REGISTER_LIST.put(registers as u32)
         }
-        A::Branch(_, Branch { link, offset }) => {
-            A_FMT_BRANCH.pattern | A_BIT_24.put_flag(link) | signed_scaled(offset, 4, 24)
-        }
+        A::Branch(_, Branch { link, offset }) => A_FMT_BRANCH.pattern | A_BIT_24.put_flag(link) | signed_scaled(offset, 4, 24),
         A::Swi(_, Swi { comment }) => A_FMT_SWI.pattern | A_IMM24.put(comment),
         A::Undefined(_, Undefined { opcode }) => {
             debug_assert!(A_COND.get(opcode) == instr.cond() as u32, "Undefined cond doesn't match its opcode");

@@ -2,7 +2,7 @@
 //! amount against a naive reference.
 
 use super::*;
-use crate::test_rng::{seeded, Rng};
+use crate::test_rng::{Rng, seeded};
 use ShiftType::*;
 
 // ---------------------------------------------------------------------------------------------
@@ -98,12 +98,7 @@ fn rotated_immediates_match_reference() {
         for rotate in 0..16u8 {
             for carry in [false, true] {
                 let expected = reference(Ror, value as u32, 2 * rotate as u32, carry);
-                assert_eq!(
-                    rotated_immediate(RotatedImmediate { value, rotate }, carry),
-                    expected,
-                    "#{value:#x} ror {}, carry in {carry}",
-                    2 * rotate
-                );
+                assert_eq!(rotated_immediate(RotatedImmediate { value, rotate }, carry), expected, "#{value:#x} ror {}, carry in {carry}", 2 * rotate);
             }
         }
     }

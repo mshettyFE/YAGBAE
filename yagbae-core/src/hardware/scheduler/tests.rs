@@ -1,7 +1,7 @@
 //! The queue: ordering, ties, replacement, and a random comparison against a naive model.
 
 use super::*;
-use crate::test_rng::{seeded, RngExt};
+use crate::test_rng::{RngExt, seeded};
 
 const HBLANK_START: Event = Event::Ppu(PpuEvent::HBlankStart);
 const LINE_END: Event = Event::Ppu(PpuEvent::LineEnd);
@@ -133,8 +133,5 @@ fn state_snapshot() {
     s.now = 100;
     let snapshot = s.state();
     assert_eq!(snapshot.now, 100);
-    assert_eq!(
-        snapshot.pending,
-        [(960, HBLANK_START), (1232, LINE_END)]
-    );
+    assert_eq!(snapshot.pending, [(960, HBLANK_START), (1232, LINE_END)]);
 }

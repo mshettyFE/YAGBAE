@@ -3,9 +3,9 @@
 //! and the basic step (halfword fetches, PC += 2). Everything else is checked by
 //! `thumb_arm_equivalence`.
 
-use crate::bus::test_bus::{Transaction};
-use crate::bus::Size;
 use crate::bus::Access;
+use crate::bus::Size;
+use crate::bus::test_bus::Transaction;
 use crate::cpu::instruction::Condition;
 use crate::cpu::registers::{Mode, Reg::*, RegisterAccess};
 use crate::cpu::test_asm::*;
@@ -20,10 +20,7 @@ fn t_halt() -> u16 {
 fn step_fetches_halfwords_and_advances_by_2() {
     let (cpu, bus) = run_thumb(&[t_nop(), t_nop(), t_nop()], 1, |_| {});
     assert_eq!(cpu.pc(), 6);
-    assert_eq!(
-        bus.transactions,
-        [Transaction::Read { addr: 4, size: Size::Half, access: Access::Seq, value: t_nop() as u32 }]
-    );
+    assert_eq!(bus.transactions, [Transaction::Read { addr: 4, size: Size::Half, access: Access::Seq, value: t_nop() as u32 }]);
 }
 
 #[test]
@@ -81,10 +78,10 @@ fn branches() {
 fn bl_call_and_return() {
     let [bl_hi, bl_lo] = t_bl(t_branch_offset(0x00, 0x40));
     let mut program = vec![
-        bl_hi,           // 0x00
-        bl_lo,           // 0x02
-        t_mov(R1, 2),    // 0x04: returns here
-        t_halt(),        // 0x06
+        bl_hi,        // 0x00
+        bl_lo,        // 0x02
+        t_mov(R1, 2), // 0x04: returns here
+        t_halt(),     // 0x06
     ];
     program.resize(0x40 / 2, t_halt());
     program.extend([t_mov(R0, 1), t_bx(LR)]); // 0x40: subroutine
@@ -148,7 +145,6 @@ fn push_lr_and_pop_pc() {
     assert_eq!(cpu.pc(), 0x80 + 4, "popped 0x81, bit 0 ignored");
     assert_eq!(cpu.read_reg(SP), 0x900);
 }
-
 
 /// THUMB's empty-list STMIA stores PC as this instruction + 6 (one instruction past what PC
 /// reads), and moves the base by 0x40 as in ARM. Checked by gba-tests THUMB 229.

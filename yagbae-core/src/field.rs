@@ -10,7 +10,7 @@ use std::marker::PhantomData;
 use crate::bits::{bit, bits, merge_bits};
 use crate::bus::Width;
 
-/// A bit field of a `T`: `width` bits starting at bit `lo`, of an opcode or a register. 
+/// A bit field of a `T`: `width` bits starting at bit `lo`, of an opcode or a register.
 /// `T` is the register's width (`u16`, or `u32` by default, which opcodes use) Enables compile time
 /// sanity checks in `Field::new(lo, width)`.
 pub(crate) struct Field<T = u32> {

@@ -42,11 +42,17 @@ impl WebHandle {
         // this build. Native keeps the wgpu default.
         let options = eframe::WebOptions { renderer: eframe::Renderer::Glow, ..Default::default() };
         let pending = self.pending.clone();
-        self.runner.start(canvas, options, Box::new(move |_cc| {
-            let mut emulator = emulator(&files);
-            emulator.web_rom = Some(pending.clone());
-            Ok(Box::new(emulator))
-        })).await
+        self.runner
+            .start(
+                canvas,
+                options,
+                Box::new(move |_cc| {
+                    let mut emulator = emulator(&files);
+                    emulator.web_rom = Some(pending.clone());
+                    Ok(Box::new(emulator))
+                }),
+            )
+            .await
     }
 
     /// JavaScript hands the picked ROM here (its bytes and name). The app opens it on its next

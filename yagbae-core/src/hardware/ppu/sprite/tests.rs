@@ -67,10 +67,7 @@ fn bit_9_disables_a_regular_sprite() {
 fn the_size_table() {
     let size = |shape: u16, size: u16| Sprite::new(shape << 14, size << 14, 0).size;
     let all: Vec<_> = (0..3).flat_map(|shape| (0..4).map(move |n| size(shape, n).unwrap())).collect();
-    assert_eq!(
-        all,
-        [(8, 8), (16, 16), (32, 32), (64, 64), (16, 8), (32, 8), (32, 16), (64, 32), (8, 16), (8, 32), (16, 32), (32, 64)]
-    );
+    assert_eq!(all, [(8, 8), (16, 16), (32, 32), (64, 64), (16, 8), (32, 8), (32, 16), (64, 32), (8, 16), (8, 32), (16, 32), (32, 64)]);
     assert_eq!(size(3, 0), None);
     assert!(!Sprite::new(3 << 14, 0, 0).shown());
 }
@@ -337,9 +334,7 @@ mod drawing {
                     set_sprite(hw, i as u32, [30, attribute_1, 1]);
                 }
             });
-            assert_screen(&hw, &format!("{rendering:?}"), |x, y| {
-                (0..4).find_map(|i| tile1_at((10 + 10 * i, 30), 0, flips[i], x, y)).unwrap_or(BACKDROP_COLOR)
-            });
+            assert_screen(&hw, &format!("{rendering:?}"), |x, y| (0..4).find_map(|i| tile1_at((10 + 10 * i, 30), 0, flips[i], x, y)).unwrap_or(BACKDROP_COLOR));
         }
     }
 
@@ -472,7 +467,8 @@ mod drawing {
     fn sprites_are_drawn_a_line_ahead() {
         let at = |line: u64, dot: u64| FRAME + line * LINE + dot;
         for rendering in RENDERINGS {
-            for (dispcnt, moved_at, first_moved_line) in [(0, at(30, PIXEL * 100), 31), (HBLANK_FREE, at(30, 1000), 32), (HBLANK_FREE, at(30, PIXEL * 100), 31)] {
+            for (dispcnt, moved_at, first_moved_line) in [(0, at(30, PIXEL * 100), 31), (HBLANK_FREE, at(30, 1000), 32), (HBLANK_FREE, at(30, PIXEL * 100), 31)]
+            {
                 let mut hw = sprite_hw(rendering, dispcnt, |hw| {
                     write_tile4(hw, 2, index1);
                     write_tile4(hw, 33, index1);
@@ -485,9 +481,8 @@ mod drawing {
                 for line in 25..41usize {
                     let x = if line >= first_moved_line { 120 } else { 50 };
                     let row = line - 25;
-                    let expected: Vec<u16> = (0..WIDTH)
-                        .map(|sx| if (x..x + 16).contains(&sx) { color(index1((sx - x) % 8, row % 8) as usize) } else { BACKDROP_COLOR })
-                        .collect();
+                    let expected: Vec<u16> =
+                        (0..WIDTH).map(|sx| if (x..x + 16).contains(&sx) { color(index1((sx - x) % 8, row % 8) as usize) } else { BACKDROP_COLOR }).collect();
                     assert_eq!(hw.state.ppu.frame.line(line), expected, "{rendering:?}, DISPCNT {dispcnt:#x}, moved at {moved_at}: line {line}");
                 }
             }
@@ -514,9 +509,7 @@ mod drawing {
                 set_sprite(hw, 1, [252, 30, 1]); // Y 252: rows 4-7 on lines 0-3
             });
             assert_screen(&hw, &format!("{rendering:?}"), |x, y| {
-                tile1_at((0, 100), 0, (false, false), x + 4, y)
-                    .or_else(|| tile1_at((30, 0), 0, (false, false), x, y + 4))
-                    .unwrap_or(BACKDROP_COLOR)
+                tile1_at((0, 100), 0, (false, false), x + 4, y).or_else(|| tile1_at((30, 0), 0, (false, false), x, y + 4)).unwrap_or(BACKDROP_COLOR)
             });
         }
     }

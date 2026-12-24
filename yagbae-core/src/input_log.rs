@@ -139,9 +139,7 @@ impl FromStr for InputLog {
             if line.is_empty() {
                 continue;
             }
-            let (stamp, held) = line
-                .split_once(char::is_whitespace)
-                .ok_or_else(|| InputLogError::Line(line.to_string()))?;
+            let (stamp, held) = line.split_once(char::is_whitespace).ok_or_else(|| InputLogError::Line(line.to_string()))?;
             let cycle = match stamp.strip_prefix('+') {
                 Some(gap) => {
                     let base = previous.ok_or(InputLogError::NoPreviousChange)?;
@@ -180,11 +178,7 @@ mod tests {
         log.record(280_912, keys(&[Button::A, Button::B]));
         log.record(842_688, Keys::default());
         let text = log.to_string();
-        assert_eq!(
-            text,
-            "0 -\n+280896 A\n+16 A+B\n+561776 -",
-            "gaps since the previous change, the first line absolute"
-        );
+        assert_eq!(text, "0 -\n+280896 A\n+16 A+B\n+561776 -", "gaps since the previous change, the first line absolute");
         assert_eq!(text.parse::<InputLog>().unwrap(), log);
     }
 

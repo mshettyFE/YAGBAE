@@ -167,23 +167,22 @@ mod eeprom {
 
     #[test]
     fn with_a_rom_up_to_16_mb_the_upper_half_of_the_third_window() {
-        check(MB as usize, &[
-            (RomWindow::Ws2, 16 * MB, true),
-            (RomWindow::Ws2, 32 * MB - 2, true),
-            (RomWindow::Ws2, 16 * MB - 2, false),
-            (RomWindow::Ws0, 16 * MB, false),
-            (RomWindow::Ws1, 16 * MB, false),
-        ]);
+        check(
+            MB as usize,
+            &[
+                (RomWindow::Ws2, 16 * MB, true),
+                (RomWindow::Ws2, 32 * MB - 2, true),
+                (RomWindow::Ws2, 16 * MB - 2, false),
+                (RomWindow::Ws0, 16 * MB, false),
+                (RomWindow::Ws1, 16 * MB, false),
+            ],
+        );
         check(16 * MB as usize, &[(RomWindow::Ws2, 16 * MB - 2, false), (RomWindow::Ws2, 16 * MB, true)]);
     }
 
     #[test]
     fn with_a_larger_rom_only_its_last_256_bytes() {
-        check(16 * MB as usize + 4, &[
-            (RomWindow::Ws2, 32 * MB - 256, true),
-            (RomWindow::Ws2, 32 * MB - 258, false),
-            (RomWindow::Ws2, 16 * MB + 4, false),
-        ]);
+        check(16 * MB as usize + 4, &[(RomWindow::Ws2, 32 * MB - 256, true), (RomWindow::Ws2, 32 * MB - 258, false), (RomWindow::Ws2, 16 * MB + 4, false)]);
     }
 
     #[test]

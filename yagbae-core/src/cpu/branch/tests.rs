@@ -1,8 +1,8 @@
 //! Branch execution: targets, the link register, state switching and refill fetches.
 
-use crate::bus::test_bus::{Transaction};
-use crate::bus::Size;
 use crate::bus::Access;
+use crate::bus::Size;
+use crate::bus::test_bus::Transaction;
 use crate::cpu::instruction::Condition;
 use crate::cpu::registers::Reg::*;
 use crate::cpu::test_asm::*;
@@ -24,11 +24,7 @@ fn b_jumps_and_refills() {
     let (cpu, bus) = run_arm(&[b(branch_offset(0, 0x40))], 1, |_| {});
     assert_eq!(cpu.pc(), 0x48);
     assert_eq!(cpu.read_reg(LR), 0, "B doesn't touch LR");
-    assert_eq!(
-        reads(&bus.transactions),
-        [(8, Size::Word, Access::Seq), (0x40, Size::Word, Access::NonSeq), (0x44, Size::Word, Access::Seq)],
-        "2S + 1N"
-    );
+    assert_eq!(reads(&bus.transactions), [(8, Size::Word, Access::Seq), (0x40, Size::Word, Access::NonSeq), (0x44, Size::Word, Access::Seq)], "2S + 1N");
 }
 
 #[test]
@@ -80,10 +76,10 @@ fn call_and_return() {
         bl(branch_offset(0x00, 0x10)), // 0x00: call the subroutine
         mov(R1, imm(2)),               // 0x04: return lands here
         halt(),                        // 0x08: stop
-        mov(R3, imm(0xEE)),           // 0x0C: trap: skipped by the call
+        mov(R3, imm(0xEE)),            // 0x0C: trap: skipped by the call
         mov(R0, imm(1)),               // 0x10: subroutine
         mov(PC, reg(LR)),              // 0x14: return
-        mov(R4, imm(0xEE)),           // 0x18: trap: fell through the return
+        mov(R4, imm(0xEE)),            // 0x18: trap: fell through the return
     ];
     let (cpu, _) = run_arm(&program, 20, |_| {});
     assert_eq!(cpu.read_reg(LR), 0x04, "BL at 0x00 links to 0x04");

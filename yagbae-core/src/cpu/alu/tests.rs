@@ -2,7 +2,7 @@
 //! checks from the manual.
 
 use super::*;
-use crate::test_rng::{seeded, Rng};
+use crate::test_rng::{Rng, seeded};
 use AluOp::*;
 
 const OPS: [AluOp; 16] = [And, Eor, Sub, Rsb, Add, Adc, Sbc, Rsc, Tst, Teq, Cmp, Cmn, Orr, Mov, Bic, Mvn];

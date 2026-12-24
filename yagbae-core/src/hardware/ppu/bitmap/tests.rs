@@ -4,10 +4,13 @@
 //! per-line advance and VBlank reload). Then each mode's picture from a table: every pixel,
 //! in the frame selected; and mode 4's index 0 transparent, and mode 5 scrolled.
 
-use super::super::Rendering;
 use super::super::Layer;
+use super::super::Rendering;
 use super::super::frame::{HEIGHT, WIDTH};
-use super::super::test_support::{BACKDROP, BG2PA, BG2PB, BG2PC, BG2PD, BG2X, BG2Y, DISPCNT, FRAME, FRAME_1, LINE, MODE_3, MODE_4, MODE_5, ONE, PIXEL, RENDERINGS, SHOW_BG2, VRAM, VRAM_FRAME_1, run_to, write_at};
+use super::super::test_support::{
+    BACKDROP, BG2PA, BG2PB, BG2PC, BG2PD, BG2X, BG2Y, DISPCNT, FRAME, FRAME_1, LINE, MODE_3, MODE_4, MODE_5, ONE, PIXEL, RENDERINGS, SHOW_BG2, VRAM,
+    VRAM_FRAME_1, run_to, write_at,
+};
 use crate::hardware::Hardware;
 use crate::hardware::clocked::Timing;
 

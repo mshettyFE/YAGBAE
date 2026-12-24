@@ -7,9 +7,9 @@
 //!
 //! All three flush the pipeline: with `step`'s own fetch that is 2S + 1N.
 
+use super::CPU;
 use super::instruction::{Branch, BranchExchange};
 use super::registers::Reg;
-use super::CPU;
 use crate::bus::Bus;
 
 impl CPU {

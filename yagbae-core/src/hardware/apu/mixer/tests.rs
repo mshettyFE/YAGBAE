@@ -1,6 +1,6 @@
 //! The mixer: the shares, the global volumes, the enables, the bias and the clip.
 
-use super::super::level::{master_gain, psg_volume_gain, Gain, FULL};
+use super::super::level::{FULL, Gain, master_gain, psg_volume_gain};
 use super::*;
 
 /// The DAC's reset bias (`SOUNDBIAS`): the silence code, with a zero mix.

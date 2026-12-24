@@ -13,7 +13,7 @@ pub enum Mode {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Reg{
+pub enum Reg {
     R0,
     R1,
     R2,
@@ -108,14 +108,14 @@ impl Reg {
 
 #[derive(serde::Serialize, serde::Deserialize, Clone, Debug)]
 pub struct RegisterFile {
-      base: [u32; 16],   // R0–R15 as seen by User/System
-      fiq:  [u32; 7],    // R8_fiq–R14_fiq
-      irq:  [u32; 2],    // R13_irq, R14_irq
-      svc:  [u32; 2],
-      abt:  [u32; 2],
-      und:  [u32; 2],
-      cpsr: u32,
-      spsr: [u32; 5],    // fiq, irq, svc, abt, und
+    base: [u32; 16], // R0–R15 as seen by User/System
+    fiq: [u32; 7],   // R8_fiq–R14_fiq
+    irq: [u32; 2],   // R13_irq, R14_irq
+    svc: [u32; 2],
+    abt: [u32; 2],
+    und: [u32; 2],
+    cpsr: u32,
+    spsr: [u32; 5], // fiq, irq, svc, abt, und
 }
 
 /// The ARM7TDMI's state right after a hardware reset: Supervisor mode, ARM state, IRQs and
@@ -151,31 +151,30 @@ pub trait RegisterAccess {
     fn set_spsr(&mut self, mode: Mode, value: u32);
 }
 
-
-impl RegisterFile{
+impl RegisterFile {
     // deal with non-status registers
     fn slot_mut(&mut self, reg: Reg, mode: Mode) -> &mut u32 {
-      let r = reg as usize;
-      match (mode, r) {
-          (Mode::Fiq, 8..=14)  => &mut self.fiq[r - 8],
-          (Mode::Irq, 13..=14) => &mut self.irq[r - 13],
-          (Mode::Supervisor, 13..=14) => &mut self.svc[r - 13],
-          (Mode::Abort, 13..=14) => &mut self.abt[r - 13],
-          (Mode::Undefined, 13..=14) => &mut self.und[r - 13],
-          _ => &mut self.base[r],
-      }
+        let r = reg as usize;
+        match (mode, r) {
+            (Mode::Fiq, 8..=14) => &mut self.fiq[r - 8],
+            (Mode::Irq, 13..=14) => &mut self.irq[r - 13],
+            (Mode::Supervisor, 13..=14) => &mut self.svc[r - 13],
+            (Mode::Abort, 13..=14) => &mut self.abt[r - 13],
+            (Mode::Undefined, 13..=14) => &mut self.und[r - 13],
+            _ => &mut self.base[r],
+        }
     }
 
-    fn slot(&self, reg: Reg, mode: Mode) -> & u32 {
-      let r = reg as usize;
-      match (mode, r) {
-          (Mode::Fiq, 8..=14)  => &self.fiq[r - 8],
-          (Mode::Irq, 13..=14) => &self.irq[r - 13],
-          (Mode::Supervisor, 13..=14) => &self.svc[r - 13],
-          (Mode::Abort, 13..=14) => &self.abt[r - 13],
-          (Mode::Undefined, 13..=14) => &self.und[r - 13],
-          _ => &self.base[r],
-      }
+    fn slot(&self, reg: Reg, mode: Mode) -> &u32 {
+        let r = reg as usize;
+        match (mode, r) {
+            (Mode::Fiq, 8..=14) => &self.fiq[r - 8],
+            (Mode::Irq, 13..=14) => &self.irq[r - 13],
+            (Mode::Supervisor, 13..=14) => &self.svc[r - 13],
+            (Mode::Abort, 13..=14) => &self.abt[r - 13],
+            (Mode::Undefined, 13..=14) => &self.und[r - 13],
+            _ => &self.base[r],
+        }
     }
 
     /// Index into `spsr` for a mode, or `None` for USR/SYS, which have no SPSR.
@@ -231,15 +230,7 @@ mod tests {
     use super::*;
     use std::collections::HashMap;
 
-    const ALL_MODES: [Mode; 7] = [
-        Mode::User,
-        Mode::Fiq,
-        Mode::Irq,
-        Mode::Supervisor,
-        Mode::Abort,
-        Mode::Undefined,
-        Mode::System,
-    ];
+    const ALL_MODES: [Mode; 7] = [Mode::User, Mode::Fiq, Mode::Irq, Mode::Supervisor, Mode::Abort, Mode::Undefined, Mode::System];
 
     /// Which physical register `(mode, reg)` refers to, written straight from the ARM7TDMI manual
 
@@ -294,11 +285,7 @@ mod tests {
         for mode in ALL_MODES {
             for i in 0..16 {
                 let reg = Reg::from_index(i);
-                assert_eq!(
-                    regs.read(reg, mode),
-                    expected[&physical_register(mode, reg)],
-                    "{mode:?} {reg:?} reads the wrong physical register"
-                );
+                assert_eq!(regs.read(reg, mode), expected[&physical_register(mode, reg)], "{mode:?} {reg:?} reads the wrong physical register");
             }
         }
     }

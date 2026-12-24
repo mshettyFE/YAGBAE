@@ -73,7 +73,7 @@ const DRQ: Field<u16> = Field::bit(11);
 const START_TIMING: Field<u16> = Field::new(12, 2);
 const IRQ_AT_END: Field<u16> = Field::bit(14);
 const ENABLE: Field<u16> = Field::bit(15);
-/// The bits that exist: 5–15. Bit 11 (Game Pak DRQ) only on DMA3 
+/// The bits that exist: 5–15. Bit 11 (Game Pak DRQ) only on DMA3
 /// need to verify that DMA0–2 read it back as 0). Little endian
 const CONTROL_BITS: u16 = DESTINATION_CONTROL.mask()
     | SOURCE_CONTROL.mask()
@@ -129,7 +129,6 @@ const WIDTHS: [Widths; CHANNELS] = [
     Widths { source: ANY_ADDRESS, destination: ANY_ADDRESS, count: LONG_COUNT },
 ];
 
-
 #[derive(serde::Serialize, serde::Deserialize, Clone, Copy, Debug, Default, PartialEq, Eq)]
 struct Channel {
     /// As last written (`SAD`, `DAD`, `CNT_L` are write-only), masked to the channel's width.
@@ -145,7 +144,7 @@ struct Channel {
     /// Whether the bus's last access was this channel's previous unit, so the next one is
     /// sequential. Cleared when the channel (re)starts and when another channel moves a unit.
     sequential: bool,
-    /// The next unit is a transfer's first, which pays the startup cost. 
+    /// The next unit is a transfer's first, which pays the startup cost.
     starting: bool,
     /// A sound FIFO (`Special`) burst: 32-bit words left in the current 4-word request.
     burst: u8,
@@ -154,7 +153,7 @@ struct Channel {
 /// The interrupt each channel requests at the end of a transfer (`CNT_H` bit 14).
 const END_INTERRUPTS: [Interrupt; CHANNELS] = [Interrupt::Dma0, Interrupt::Dma1, Interrupt::Dma2, Interrupt::Dma3];
 
-/// One unit to move: the read at `source` and the write at `destination` of a fixed size 
+/// One unit to move: the read at `source` and the write at `destination` of a fixed size
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Transfer {
     pub channel: usize,
@@ -216,8 +215,6 @@ impl Channel {
 pub struct Dma {
     channels: [Channel; CHANNELS],
 }
-
-
 
 /// The channel and register a DMA IO offset (halfword-aligned, as the dispatch delivers) names.
 fn locate(offset: u32) -> (usize, Register) {
@@ -320,11 +317,7 @@ impl Dma {
                     destination: channel.destination,
                     count: channel.count,
                     control: channel.control,
-                    internal: DmaInternalState {
-                        source: channel.internal.source,
-                        destination: channel.internal.destination,
-                        count: channel.internal.count,
-                    },
+                    internal: DmaInternalState { source: channel.internal.source, destination: channel.internal.destination, count: channel.internal.count },
                     active: channel.active,
                     enabled: ENABLE.flag(channel.control),
                     start_timing: channel.start_timing(),
@@ -365,7 +358,7 @@ impl Dma {
         }
     }
 
-    /// The transfer the highest-priority active channel moves next, or `None` if no channel wants the bus. 
+    /// The transfer the highest-priority active channel moves next, or `None` if no channel wants the bus.
     /// Asked again before every unit, so a channel that becomes active mid-transfer takes over after the current unit
     /// and the lower one resumes when it's done.
     pub fn next(&self) -> Option<Transfer> {

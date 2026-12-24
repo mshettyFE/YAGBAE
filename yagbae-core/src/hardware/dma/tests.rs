@@ -18,8 +18,7 @@ const IMMEDIATE: u16 = 0;
 const VBLANK: u16 = 1 << 12;
 const HBLANK_TIMING: u16 = 2 << 12;
 
-const REGISTERS: [Register; 6] =
-    [Source(Half::Low), Source(Half::High), Destination(Half::Low), Destination(Half::High), Count, Control];
+const REGISTERS: [Register; 6] = [Source(Half::Low), Source(Half::High), Destination(Half::Low), Destination(Half::High), Count, Control];
 
 /// `locate` and `offset` agree: every register of every channel maps back to itself.
 #[test]
@@ -64,12 +63,7 @@ fn widths_per_channel() {
     let written: Vec<(u32, u32, u16)> = dma.channels.iter().map(|c| (c.source, c.destination, c.count)).collect();
     assert_eq!(
         written,
-        [
-            (0x07FF_FFFF, 0x07FF_FFFF, 0x3FFF),
-            (0x0FFF_FFFF, 0x07FF_FFFF, 0x3FFF),
-            (0x0FFF_FFFF, 0x07FF_FFFF, 0x3FFF),
-            (0x0FFF_FFFF, 0x0FFF_FFFF, 0xFFFF),
-        ]
+        [(0x07FF_FFFF, 0x07FF_FFFF, 0x3FFF), (0x0FFF_FFFF, 0x07FF_FFFF, 0x3FFF), (0x0FFF_FFFF, 0x07FF_FFFF, 0x3FFF), (0x0FFF_FFFF, 0x0FFF_FFFF, 0xFFFF),]
     );
 }
 
@@ -141,11 +135,7 @@ fn state_shows_registers_and_internal_copies() {
 
     let channel = dma.state().channels[2];
     assert_eq!((channel.source, channel.destination, channel.count), (0x0300_0000, 0x0400_0000, 4));
-    assert_eq!(
-        (channel.internal.source, channel.internal.destination, channel.internal.count),
-        (0x0300_0000, 0x0400_0000, 4),
-        "latched on enable"
-    );
+    assert_eq!((channel.internal.source, channel.internal.destination, channel.internal.count), (0x0300_0000, 0x0400_0000, 4), "latched on enable");
     assert_eq!(channel.start_timing, StartTiming::VBlank);
     assert_eq!(channel.unit, crate::bus::Size::Word);
     assert!(channel.enabled && channel.irq && !channel.repeat);
@@ -319,14 +309,7 @@ mod transfers {
         let order: Vec<(usize, u32, Access)> = moved.iter().map(|t| (t.channel, t.source, t.access)).collect();
         assert_eq!(
             order,
-            [
-                (3, 0x0300_0000, NonSeq),
-                (3, 0x0300_0002, Seq),
-                (0, 0x0300_1000, NonSeq),
-                (0, 0x0300_1002, Seq),
-                (3, 0x0300_0004, NonSeq),
-                (3, 0x0300_0006, Seq),
-            ]
+            [(3, 0x0300_0000, NonSeq), (3, 0x0300_0002, Seq), (0, 0x0300_1000, NonSeq), (0, 0x0300_1002, Seq), (3, 0x0300_0004, NonSeq), (3, 0x0300_0006, Seq),]
         );
     }
 
@@ -401,10 +384,7 @@ mod transfers {
         dma.trigger(StartTiming::HBlank);
         moved.extend(run(&mut dma, &mut interrupts));
         let order: Vec<(usize, bool, Access)> = moved.iter().map(|t| (t.channel, t.first, t.access)).collect();
-        assert_eq!(
-            order,
-            [(3, true, NonSeq), (0, true, NonSeq), (3, false, NonSeq), (3, false, Seq), (0, true, NonSeq)]
-        );
+        assert_eq!(order, [(3, true, NonSeq), (0, true, NonSeq), (3, false, NonSeq), (3, false, Seq), (0, true, NonSeq)]);
     }
 
     /// A sound FIFO request runs one 4-word burst to the fixed destination, then waits — enabled,

@@ -34,7 +34,10 @@ fn booted(rom: &[u8]) -> Gba {
 const IO_DIFFERENCES: [(u32, &str); 4] = [
     (0x004, "DISPSTAT: its flags depend on the line the boot ended on"),
     (0x006, "VCOUNT: the line the boot ended on"),
-    (0x158, "JOYSTAT: RegisterRamReset clears JOY_TRANS, and writing JOY_TRANS sets bit 1 (GBATEK); whether the official BIOS's does is unknown, so skip_bios leaves it 0"),
+    (
+        0x158,
+        "JOYSTAT: RegisterRamReset clears JOY_TRANS, and writing JOY_TRANS sets bit 1 (GBATEK); whether the official BIOS's does is unknown, so skip_bios leaves it 0",
+    ),
     (0x300, "POSTFLG: this BIOS doesn't set it; the official one does (GBATEK), and skip_bios follows that"),
 ];
 
@@ -64,8 +67,7 @@ fn booting_ends_where_skip_bios_starts() {
     assert_eq!(booted.timer_state(), skipped.timer_state());
     assert_eq!((booted.halted(), skipped.halted()), (false, false));
 
-    let differing: Vec<u32> =
-        (0..0x400).step_by(2).filter(|&offset| booted.peek16(0x0400_0000 + offset) != skipped.peek16(0x0400_0000 + offset)).collect();
+    let differing: Vec<u32> = (0..0x400).step_by(2).filter(|&offset| booted.peek16(0x0400_0000 + offset) != skipped.peek16(0x0400_0000 + offset)).collect();
     assert_eq!(differing, IO_DIFFERENCES.map(|(offset, _)| offset), "IO halfwords that differ");
 
     for region in MEMORY {

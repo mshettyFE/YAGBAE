@@ -5,7 +5,7 @@
 
 use super::{Consumer, Resampler, Sample};
 
-/// How many queued samples to pull at a time when the resampler runs dry. 
+/// How many queued samples to pull at a time when the resampler runs dry.
 const REFILL: usize = 256;
 
 /// The consumer end of the audio queue, resampled to the device's rate on demand.

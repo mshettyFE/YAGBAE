@@ -1,0 +1,7 @@
+# The project's house style is deliberately dense: function calls, struct literals, arrays and
+# method chains stay on one line up to `max_width`, rather than rustfmt's smaller per-construct
+# defaults. `use_small_heuristics = "Max"` raises all of those limits to `max_width`.
+#
+# Run `cargo fmt --all` to format, and `cargo fmt --all -- --check` in CI to enforce it.
+max_width = 160
+use_small_heuristics = "Max"

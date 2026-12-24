@@ -117,50 +117,50 @@ use Register::{Computed, ReadWrite, Unused, WriteOnly};
 
 /// Every halfword from `LCD_FIRST`, in address order.
 const LAYOUT: [Register; HALFWORDS] = [
-    ReadWrite(DISPCNT_BITS),                    // 0x000 DISPCNT
-    ReadWrite(GREEN_SWAP_BITS),                 // 0x002 green swap
-    ReadWrite(DISPSTAT_WRITABLE),               // 0x004 DISPSTAT (the flags, 0–2, from the timing)
-    Computed,                                   // 0x006 VCOUNT
-    ReadWrite(BG01CNT_BITS),                    // 0x008 BG0CNT
-    ReadWrite(BG01CNT_BITS),                    // 0x00A BG1CNT
-    ReadWrite(ALL),                             // 0x00C BG2CNT
-    ReadWrite(ALL),                             // 0x00E BG3CNT
-    WriteOnly(SCROLL_BITS),                     // 0x010 BG0HOFS
-    WriteOnly(SCROLL_BITS),                     // 0x012 BG0VOFS
-    WriteOnly(SCROLL_BITS),                     // 0x014 BG1HOFS
-    WriteOnly(SCROLL_BITS),                     // 0x016 BG1VOFS
-    WriteOnly(SCROLL_BITS),                     // 0x018 BG2HOFS
-    WriteOnly(SCROLL_BITS),                     // 0x01A BG2VOFS
-    WriteOnly(SCROLL_BITS),                     // 0x01C BG3HOFS
-    WriteOnly(SCROLL_BITS),                     // 0x01E BG3VOFS
-    WriteOnly(ALL),                             // 0x020 BG2PA
-    WriteOnly(ALL),                             // 0x022 BG2PB
-    WriteOnly(ALL),                             // 0x024 BG2PC
-    WriteOnly(ALL),                             // 0x026 BG2PD
-    WriteOnly(ALL),                             // 0x028 BG2X_L
-    WriteOnly(REFERENCE_HIGH_BITS),             // 0x02A BG2X_H
-    WriteOnly(ALL),                             // 0x02C BG2Y_L
-    WriteOnly(REFERENCE_HIGH_BITS),             // 0x02E BG2Y_H
-    WriteOnly(ALL),                             // 0x030 BG3PA
-    WriteOnly(ALL),                             // 0x032 BG3PB
-    WriteOnly(ALL),                             // 0x034 BG3PC
-    WriteOnly(ALL),                             // 0x036 BG3PD
-    WriteOnly(ALL),                             // 0x038 BG3X_L
-    WriteOnly(REFERENCE_HIGH_BITS),             // 0x03A BG3X_H
-    WriteOnly(ALL),                             // 0x03C BG3Y_L
-    WriteOnly(REFERENCE_HIGH_BITS),             // 0x03E BG3Y_H
-    WriteOnly(ALL),                             // 0x040 WIN0H
-    WriteOnly(ALL),                             // 0x042 WIN1H
-    WriteOnly(ALL),                             // 0x044 WIN0V
-    WriteOnly(ALL),                             // 0x046 WIN1V
-    ReadWrite(WINDOW_BITS),                     // 0x048 WININ
-    ReadWrite(WINDOW_BITS),                     // 0x04A WINOUT
-    WriteOnly(ALL),                             // 0x04C MOSAIC
-    Unused,                                     // 0x04E
-    ReadWrite(BLDCNT_BITS),                     // 0x050 BLDCNT
-    ReadWrite(BLDALPHA_BITS),                   // 0x052 BLDALPHA
-    WriteOnly(COEFFICIENT_BITS),                // 0x054 BLDY
-    Unused,                                     // 0x056
+    ReadWrite(DISPCNT_BITS),        // 0x000 DISPCNT
+    ReadWrite(GREEN_SWAP_BITS),     // 0x002 green swap
+    ReadWrite(DISPSTAT_WRITABLE),   // 0x004 DISPSTAT (the flags, 0–2, from the timing)
+    Computed,                       // 0x006 VCOUNT
+    ReadWrite(BG01CNT_BITS),        // 0x008 BG0CNT
+    ReadWrite(BG01CNT_BITS),        // 0x00A BG1CNT
+    ReadWrite(ALL),                 // 0x00C BG2CNT
+    ReadWrite(ALL),                 // 0x00E BG3CNT
+    WriteOnly(SCROLL_BITS),         // 0x010 BG0HOFS
+    WriteOnly(SCROLL_BITS),         // 0x012 BG0VOFS
+    WriteOnly(SCROLL_BITS),         // 0x014 BG1HOFS
+    WriteOnly(SCROLL_BITS),         // 0x016 BG1VOFS
+    WriteOnly(SCROLL_BITS),         // 0x018 BG2HOFS
+    WriteOnly(SCROLL_BITS),         // 0x01A BG2VOFS
+    WriteOnly(SCROLL_BITS),         // 0x01C BG3HOFS
+    WriteOnly(SCROLL_BITS),         // 0x01E BG3VOFS
+    WriteOnly(ALL),                 // 0x020 BG2PA
+    WriteOnly(ALL),                 // 0x022 BG2PB
+    WriteOnly(ALL),                 // 0x024 BG2PC
+    WriteOnly(ALL),                 // 0x026 BG2PD
+    WriteOnly(ALL),                 // 0x028 BG2X_L
+    WriteOnly(REFERENCE_HIGH_BITS), // 0x02A BG2X_H
+    WriteOnly(ALL),                 // 0x02C BG2Y_L
+    WriteOnly(REFERENCE_HIGH_BITS), // 0x02E BG2Y_H
+    WriteOnly(ALL),                 // 0x030 BG3PA
+    WriteOnly(ALL),                 // 0x032 BG3PB
+    WriteOnly(ALL),                 // 0x034 BG3PC
+    WriteOnly(ALL),                 // 0x036 BG3PD
+    WriteOnly(ALL),                 // 0x038 BG3X_L
+    WriteOnly(REFERENCE_HIGH_BITS), // 0x03A BG3X_H
+    WriteOnly(ALL),                 // 0x03C BG3Y_L
+    WriteOnly(REFERENCE_HIGH_BITS), // 0x03E BG3Y_H
+    WriteOnly(ALL),                 // 0x040 WIN0H
+    WriteOnly(ALL),                 // 0x042 WIN1H
+    WriteOnly(ALL),                 // 0x044 WIN0V
+    WriteOnly(ALL),                 // 0x046 WIN1V
+    ReadWrite(WINDOW_BITS),         // 0x048 WININ
+    ReadWrite(WINDOW_BITS),         // 0x04A WINOUT
+    WriteOnly(ALL),                 // 0x04C MOSAIC
+    Unused,                         // 0x04E
+    ReadWrite(BLDCNT_BITS),         // 0x050 BLDCNT
+    ReadWrite(BLDALPHA_BITS),       // 0x052 BLDALPHA
+    WriteOnly(COEFFICIENT_BITS),    // 0x054 BLDY
+    Unused,                         // 0x056
 ];
 
 /// The halfword at IO `offset`: its index in the storage and its behaviour.

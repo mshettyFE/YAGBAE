@@ -20,13 +20,13 @@ mod snapshot;
 mod test_asm;
 #[cfg(test)]
 mod test_harness;
+mod thumb;
 #[cfg(test)]
 mod thumb_arm_equivalence;
-mod thumb;
 mod transfer;
 mod unpredictable;
 
-use crate::bus::{Bus, Access};
+use crate::bus::{Access, Bus};
 use decoder::decode_arm;
 use exception::Exception;
 use instruction::{ArmInstruction, Condition};
@@ -174,7 +174,6 @@ impl CPU {
                 self.take_exception(bus, Exception::Undefined, this_instruction);
             }
         }
-
     }
 
     /// A general-purpose register in the current mode's bank. PC reads as the next fetch
@@ -219,11 +218,7 @@ impl CPU {
     fn fetch<B: Bus>(&mut self, bus: &mut B, addr: u32) -> u32 {
         let access = self.next_fetch;
         self.next_fetch = Access::Seq;
-        if self.status_register().thumb {
-            bus.fetch16(addr, access).value as u32
-        } else {
-            bus.fetch32(addr, access).value
-        }
+        if self.status_register().thumb { bus.fetch16(addr, access).value as u32 } else { bus.fetch32(addr, access).value }
     }
 
     /// Take an exception: the entry sequence, then refill the pipeline from the vector.
@@ -352,8 +347,8 @@ mod tests {
         assert_eq!(cpu.registers.read(Reg::PC, Mode::Irq), 0x18, "PC = IRQ vector");
     }
 
+    use crate::bus::Size;
     use crate::bus::test_bus::{TestBus, Transaction};
-use crate::bus::Size;
     use test_asm::*;
 
     fn fetch_read(addr: u32, size: Size, access: Access, value: u32) -> Transaction {
@@ -372,13 +367,7 @@ use crate::bus::Size;
         assert_eq!(cpu.pipeline, [nop(), mov(Reg::R0, imm(1))]);
         assert_eq!(cpu.pc(), 8);
         assert_eq!(cpu.mode(), Mode::Supervisor);
-        assert_eq!(
-            bus.transactions,
-            [
-                fetch_read(0, Size::Word, Access::NonSeq, nop()),
-                fetch_read(4, Size::Word, Access::Seq, mov(Reg::R0, imm(1))),
-            ]
-        );
+        assert_eq!(bus.transactions, [fetch_read(0, Size::Word, Access::NonSeq, nop()), fetch_read(4, Size::Word, Access::Seq, mov(Reg::R0, imm(1))),]);
     }
 
     /// A flush in THUMB state fetches halfwords and forces PC to halfword alignment.
@@ -398,10 +387,7 @@ use crate::bus::Size;
         assert_eq!(cpu.pc(), 0x104);
         assert_eq!(
             bus.transactions,
-            [
-                fetch_read(0x100, Size::Half, Access::NonSeq, t_mov(Reg::R0, 1) as u32),
-                fetch_read(0x102, Size::Half, Access::Seq, t_nop() as u32),
-            ]
+            [fetch_read(0x100, Size::Half, Access::NonSeq, t_mov(Reg::R0, 1) as u32), fetch_read(0x102, Size::Half, Access::Seq, t_nop() as u32),]
         );
     }
 
@@ -424,13 +410,7 @@ use crate::bus::Size;
         assert_eq!(cpu.registers.read(Reg::LR, Mode::Irq), 0 + 4);
         assert_eq!(cpu.mode(), Mode::Irq);
         assert_eq!(cpu.pc(), 0x18 + 8);
-        assert_eq!(
-            bus.transactions,
-            [
-                fetch_read(0x18, Size::Word, Access::NonSeq, nop()),
-                fetch_read(0x1C, Size::Word, Access::Seq, nop()),
-            ]
-        );
+        assert_eq!(bus.transactions, [fetch_read(0x18, Size::Word, Access::NonSeq, nop()), fetch_read(0x1C, Size::Word, Access::Seq, nop()),]);
     }
 
     /// A masked IRQ is ignored (reset leaves IRQs masked): the instruction executes instead.
@@ -459,13 +439,7 @@ use crate::bus::Size;
         assert_eq!(cpu.pc(), 12);
         cpu.step(&mut bus, false);
         assert_eq!(cpu.pc(), 16);
-        assert_eq!(
-            bus.transactions,
-            [
-                fetch_read(8, Size::Word, Access::Seq, nop()),
-                fetch_read(12, Size::Word, Access::Seq, nop()),
-            ]
-        );
+        assert_eq!(bus.transactions, [fetch_read(8, Size::Word, Access::Seq, nop()), fetch_read(12, Size::Word, Access::Seq, nop()),]);
     }
 
     /// The CPU fetches instructions through `fetch*`, and nothing else does: an `ldr` is a fetch

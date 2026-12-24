@@ -86,12 +86,6 @@ fn vram_offset(offset: u32) -> u32 {
 impl fmt::Debug for VideoMemory {
     fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
         let used = |memory: &[u8]| memory.iter().filter(|&&byte| byte != 0).count();
-        write!(
-            f,
-            "VideoMemory(palette {} / vram {} / oam {} bytes not zero)",
-            used(&self.palette),
-            used(&self.vram),
-            used(&self.oam)
-        )
+        write!(f, "VideoMemory(palette {} / vram {} / oam {} bytes not zero)", used(&self.palette), used(&self.vram), used(&self.oam))
     }
 }

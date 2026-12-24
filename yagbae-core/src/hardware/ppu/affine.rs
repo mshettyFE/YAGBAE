@@ -1,7 +1,7 @@
 //! The affine (rotation / scaling) mapping from screen pixels to background pixels, for BG2
 //! and BG3. Values from GBATEK ("LCD I/O BG Rotation/Scaling").
 //!
-//! Per line, a background has an origin, the internal reference point, 
+//! Per line, a background has an origin, the internal reference point,
 //! and a step per pixel, `PA` / `PC`. Screen pixel `x` of the line shows background
 //! pixel `(origin x + PA·x, origin y + PC·x)`. All of it fixed point, 8 fractional bits.
 //!

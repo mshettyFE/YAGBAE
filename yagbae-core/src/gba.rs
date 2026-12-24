@@ -8,15 +8,17 @@ use std::collections::BTreeSet;
 
 use crate::audio::{Consumer, Source};
 
-use crate::cpu::{disassemble, CPU};
-use crate::state::{ApuState, BackupState, CpuState, DmaState, InterruptState, KeypadState, Keys, Layer, PpuState, SchedulerState, TimerState, WaitState, TIMERS};
-use crate::profile::Profile;
-use crate::trace::{CpuStep, StepKind, TimelineCapacity, TimelineEntry};
-use crate::hardware::{Hardware, HardwareState};
-use crate::input_log::InputLog;
-use crate::save::StateError;
+use crate::cpu::{CPU, disassemble};
 use crate::hardware::cartridge::{Cartridge, DateTime, RtcSettings};
 use crate::hardware::ppu::Frame;
+use crate::hardware::{Hardware, HardwareState};
+use crate::input_log::InputLog;
+use crate::profile::Profile;
+use crate::save::StateError;
+use crate::state::{
+    ApuState, BackupState, CpuState, DmaState, InterruptState, KeypadState, Keys, Layer, PpuState, SchedulerState, TIMERS, TimerState, WaitState,
+};
+use crate::trace::{CpuStep, StepKind, TimelineCapacity, TimelineEntry};
 use crate::watch::{Master, WatchHit, Watchpoint};
 
 /// Why `run` returned.
@@ -119,7 +121,16 @@ impl Gba {
         hardware.insert(cartridge);
         let mut cpu = CPU::default();
         cpu.reset(&mut hardware);
-        Gba { cpu, hardware, breakpoints: BTreeSet::new(), took_interrupt: false, input: InputLog::new(), input_cursor: 0, recording: None, history: InputLog::new() }
+        Gba {
+            cpu,
+            hardware,
+            breakpoints: BTreeSet::new(),
+            took_interrupt: false,
+            input: InputLog::new(),
+            input_cursor: 0,
+            recording: None,
+            history: InputLog::new(),
+        }
     }
 
     /// `new`, with the hardware's timers and PPU filling the scheduler as `timing` says: for
@@ -135,7 +146,16 @@ impl Gba {
         let mut cpu = CPU::default();
         hardware.skip_bios();
         cpu.skip_bios(&mut hardware);
-        Gba { cpu, hardware, breakpoints: BTreeSet::new(), took_interrupt: false, input: InputLog::new(), input_cursor: 0, recording: None, history: InputLog::new() }
+        Gba {
+            cpu,
+            hardware,
+            breakpoints: BTreeSet::new(),
+            took_interrupt: false,
+            input: InputLog::new(),
+            input_cursor: 0,
+            recording: None,
+            history: InputLog::new(),
+        }
     }
 
     /// Run until something stops it: the end of a frame, a breakpoint, a watchpoint, or

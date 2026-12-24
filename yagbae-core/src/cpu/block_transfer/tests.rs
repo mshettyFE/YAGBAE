@@ -1,13 +1,13 @@
 //! LDM/STM execution: addressing modes, writeback, the ARM7TDMI edge cases, `^`, and timing.
 //! Programs live at 0, data around 0x800.
 
-use crate::bus::test_bus::{Transaction};
-use crate::bus::Size;
 use crate::bus::Access;
+use crate::bus::Size;
+use crate::bus::test_bus::Transaction;
+use crate::cpu::CPU;
 use crate::cpu::registers::{Mode, Reg::*, RegisterAccess};
 use crate::cpu::test_asm::*;
 use crate::cpu::test_harness::{bus_with_words, run_arm, run_arm_on};
-use crate::cpu::CPU;
 
 /// Put the CPU in IRQ mode (keeping the rest of the CPSR).
 fn enter_irq_mode(cpu: &mut CPU) {
@@ -178,8 +178,5 @@ fn stm_timing() {
     });
     let write = |addr, access, value| Transaction::Write { addr, size: Size::Word, access, value };
     let read = |addr, access| Transaction::Read { addr, size: Size::Word, access, value: 0 };
-    assert_eq!(
-        bus.transactions,
-        [read(8, Access::Seq), write(0x800, Access::NonSeq, 1), write(0x804, Access::Seq, 2), read(12, Access::NonSeq)]
-    );
+    assert_eq!(bus.transactions, [read(8, Access::Seq), write(0x800, Access::NonSeq, 1), write(0x804, Access::Seq, 2), read(12, Access::NonSeq)]);
 }

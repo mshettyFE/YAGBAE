@@ -1,4 +1,4 @@
-//! The text backgrounds' decoding and address arithmetic, on plain values. 
+//! The text backgrounds' decoding and address arithmetic, on plain values.
 use super::*;
 
 /// `BGnCNT` with screen base 0 and everything else 0, at `size` (0–3, bits 14–15).
@@ -209,9 +209,7 @@ mod drawing {
     fn a_tile_lands_where_its_map_entry_puts_it() {
         for rendering in RENDERINGS {
             let hw = bg0_frame(rendering, 0, |hw| write_entry(hw, 0, 2, 1, 1));
-            assert_screen(&hw, &format!("{rendering:?}"), |x, y| {
-                ((16..24).contains(&x) && (8..16).contains(&y)).then(|| index1(x - 16, y - 8) as usize)
-            });
+            assert_screen(&hw, &format!("{rendering:?}"), |x, y| ((16..24).contains(&x) && (8..16).contains(&y)).then(|| index1(x - 16, y - 8) as usize));
         }
     }
 
@@ -443,9 +441,7 @@ mod drawing {
         fn a_transparent_pixel_shows_the_layer_behind() {
             for rendering in RENDERINGS {
                 let hw = layers_frame(rendering, MODE_0, &[0, 1], [0, 1, 0, 0], |hw| fill_map(hw, 0, 2));
-                assert_screen(&hw, &format!("{rendering:?}"), |x, y| {
-                    Some(if index2(x % 8, y % 8) == 0 { bg_entry(1, x, y) } else { bg_entry(0, x, y) })
-                });
+                assert_screen(&hw, &format!("{rendering:?}"), |x, y| Some(if index2(x % 8, y % 8) == 0 { bg_entry(1, x, y) } else { bg_entry(0, x, y) }));
             }
         }
 

@@ -2,9 +2,9 @@
 //! read/write behavior.
 
 use super::*;
-use crate::hardware::io::ByteMask;
 use crate::bus::Access::{NonSeq, Seq};
 use crate::bus::Size::{Byte, Half, Word};
+use crate::hardware::io::ByteMask;
 use crate::hardware::memory_map::mapping;
 
 /// Wait states with `WAITCNT` = `register`.
@@ -37,8 +37,8 @@ fn reset_costs_per_region() {
         ("OAM", [1, 1, 1]),
         ("Palette", [1, 1, 2]), // halfword bus: a word is two accesses
         ("VRAM", [1, 1, 2]),
-        ("EWRAM", [3, 3, 6]),   // 2 wait states per access
-        ("Save", [5, 5, 5]),    // byte bus, 4 wait states at reset; a word is still one access
+        ("EWRAM", [3, 3, 6]), // 2 wait states per access
+        ("Save", [5, 5, 5]),  // byte bus, 4 wait states at reset; a word is still one access
     ];
     for (name, [byte, half, word]) in cases {
         assert_eq!([cost(name, Byte, NonSeq), cost(name, Half, NonSeq), cost(name, Word, NonSeq)], [byte, half, word], "{name}");
@@ -50,11 +50,7 @@ fn reset_costs_per_region() {
 #[test]
 fn reset_rom_costs() {
     // (window, halfword N, halfword S, word N, word S)
-    let cases = [
-        ("ROM (wait state 0)", 5, 3, 5 + 3, 3 + 3),
-        ("ROM (wait state 1)", 5, 5, 5 + 5, 5 + 5),
-        ("ROM (wait state 2)", 5, 9, 5 + 9, 9 + 9),
-    ];
+    let cases = [("ROM (wait state 0)", 5, 3, 5 + 3, 3 + 3), ("ROM (wait state 1)", 5, 5, 5 + 5, 5 + 5), ("ROM (wait state 2)", 5, 9, 5 + 9, 9 + 9)];
     for (name, half_n, half_s, word_n, word_s) in cases {
         assert_eq!(
             [cost(name, Half, NonSeq), cost(name, Half, Seq), cost(name, Word, NonSeq), cost(name, Word, Seq)],

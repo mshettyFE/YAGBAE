@@ -7,8 +7,8 @@ use super::*;
 use crate::hardware::Hardware;
 use crate::hardware::clocked::Timing;
 use crate::hardware::interrupts::IF;
+use crate::test_rng::{RngExt, seeded};
 use crate::trace::TimelineCapacity;
-use crate::test_rng::{seeded, RngExt};
 
 use super::test_support::{FRAME, LINE, TIMINGS, run_to};
 

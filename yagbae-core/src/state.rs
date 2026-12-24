@@ -10,19 +10,19 @@ use std::fmt;
 
 // The emulator's own value types, shared rather than mirrored: small, stable, plain data.
 pub use crate::bus::Size;
+pub use crate::cpu::psr::{Flags, Psr};
+pub use crate::cpu::registers::Mode;
 pub use crate::hardware::cartridge::BackupType;
 pub use crate::hardware::cartridge::eeprom::AddressWidth;
 pub use crate::hardware::cartridge::flash::FlashStep;
-pub use crate::cpu::psr::{Flags, Psr};
-pub use crate::cpu::registers::Mode;
+use crate::hardware::dma::CHANNELS;
+pub use crate::hardware::dma::StartTiming;
 pub use crate::hardware::interrupts::Interrupt;
 pub use crate::hardware::keypad::{Button, Keys, KeysError};
-pub use crate::hardware::ppu::{Layer, Layers};
 pub use crate::hardware::ppu::PpuEvent;
+pub use crate::hardware::ppu::{Layer, Layers};
 pub use crate::hardware::scheduler::Event;
-pub use crate::hardware::timers::{TimerEvent, TIMERS};
-pub use crate::hardware::dma::StartTiming;
-use crate::hardware::dma::CHANNELS;
+pub use crate::hardware::timers::{TIMERS, TimerEvent};
 
 /// Every mode's own copy of the banked registers. User and System mode share theirs.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -357,12 +357,9 @@ impl fmt::Display for CpuState {
                 lines.push(word(&format!("banks.{mode}.{name}"), value));
             }
         }
-        for (mode, registers) in [
-            ("irq", self.banks.irq),
-            ("supervisor", self.banks.supervisor),
-            ("abort", self.banks.abort),
-            ("undefined", self.banks.undefined),
-        ] {
+        for (mode, registers) in
+            [("irq", self.banks.irq), ("supervisor", self.banks.supervisor), ("abort", self.banks.abort), ("undefined", self.banks.undefined)]
+        {
             lines.push(word(&format!("banks.{mode}.sp"), registers[0]));
             lines.push(word(&format!("banks.{mode}.lr"), registers[1]));
         }
@@ -402,17 +399,9 @@ impl fmt::Display for PpuState {
 
 impl fmt::Display for InterruptState {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let pending = if self.pending.is_empty() {
-            "-".to_string()
-        } else {
-            self.pending.iter().map(|source| format!("{source:?}")).collect::<Vec<_>>().join("+")
-        };
-        let lines = [
-            half("ie", self.enable),
-            half("if", self.requested),
-            number("ime", self.master_enable),
-            format!("pending: {pending}"),
-        ];
+        let pending =
+            if self.pending.is_empty() { "-".to_string() } else { self.pending.iter().map(|source| format!("{source:?}")).collect::<Vec<_>>().join("+") };
+        let lines = [half("ie", self.enable), half("if", self.requested), number("ime", self.master_enable), format!("pending: {pending}")];
         f.write_str(&lines.join("\n"))
     }
 }
@@ -499,12 +488,8 @@ impl fmt::Display for WaitState {
 impl fmt::Display for BackupState {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         let size = self.size.map_or_else(|| "-".to_string(), |size| size.to_string());
-        let lines = [
-            format!("kind: {:?}", self.kind),
-            format!("size: {size}"),
-            number("save_changed", self.save_changed),
-            format!("chip: {}", chip(&self.chip)),
-        ];
+        let lines =
+            [format!("kind: {:?}", self.kind), format!("size: {size}"), number("save_changed", self.save_changed), format!("chip: {}", chip(&self.chip))];
         f.write_str(&lines.join("\n"))
     }
 }
@@ -546,19 +531,10 @@ fn chip(state: &ChipState) -> String {
     match state {
         ChipState::None => "none".to_string(),
         ChipState::Sram => "sram".to_string(),
-        ChipState::Flash(flash) => format!(
-            "flash step={:?} id={:#06x} bank={} id_mode={}",
-            flash.step, flash.id, flash.bank, flash.id_mode
-        ),
+        ChipState::Flash(flash) => format!("flash step={:?} id={:#06x} bank={} id_mode={}", flash.step, flash.id, flash.bank, flash.id_mode),
         ChipState::Eeprom(eeprom) => {
             let width = eeprom.width.map_or_else(|| "-".to_string(), |width| format!("{width:?}"));
-            format!(
-                "eeprom width={width} input={} output={} ready_at={} busy={}",
-                eeprom.input.len(),
-                eeprom.output.len(),
-                eeprom.ready_at,
-                eeprom.busy
-            )
+            format!("eeprom width={width} input={} output={} ready_at={} busy={}", eeprom.input.len(), eeprom.output.len(), eeprom.ready_at, eeprom.busy)
         }
     }
 }

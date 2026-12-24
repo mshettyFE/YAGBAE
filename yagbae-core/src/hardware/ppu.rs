@@ -21,12 +21,12 @@ use super::scheduler::Scheduler;
 use crate::bus::Width;
 use crate::field::Field;
 use crate::state::PpuState;
-use frame::{CYCLES_PER_PIXEL, WIDTH};
 pub use frame::Frame;
+use frame::{CYCLES_PER_PIXEL, WIDTH};
 use registers::LcdRegisters;
 use sprite::SpriteLine;
-use video_memory::VideoMemory;
 pub use video_memory::Region;
+use video_memory::VideoMemory;
 
 mod affine;
 mod affine_tiles;
@@ -39,9 +39,9 @@ mod mosaic;
 mod registers;
 mod render;
 mod sprite;
-mod text;
 #[cfg(test)]
 mod test_support;
+mod text;
 mod video_memory;
 mod window;
 pub use registers::{LCD_FIRST, LCD_LAST};
@@ -115,7 +115,7 @@ pub struct Ppu {
     /// and nothing else may read it: not a beam position.
     poll_dot: u32,
     /// When the current line started (cycles since power-on): where the beam is, in both
-    /// timing modes, is `now - line_start`. 
+    /// timing modes, is `now - line_start`.
     line_start: u64,
     /// The LCD registers as written, `DISPSTAT`'s enables and LYC included.
     lcd: LcdRegisters,
@@ -210,10 +210,7 @@ impl Ppu {
     pub fn read(&self, offset: u32) -> u16 {
         match offset {
             DISPSTAT => {
-                self.lcd.read(DISPSTAT)
-                    | VBLANK_FLAG.put_flag(self.vblank)
-                    | HBLANK_FLAG.put_flag(self.hblank)
-                    | VCOUNT_FLAG.put_flag(self.vcount_matches())
+                self.lcd.read(DISPSTAT) | VBLANK_FLAG.put_flag(self.vblank) | HBLANK_FLAG.put_flag(self.hblank) | VCOUNT_FLAG.put_flag(self.vcount_matches())
             }
             VCOUNT => self.vcount,
             _ => self.lcd.read(offset),
@@ -222,7 +219,7 @@ impl Ppu {
 
     /// Write the LCD register at IO `offset`, at time `now`. `DISPSTAT`'s flags and `VCOUNT`
     /// are read-only (`registers`' layout says so). `from_bios`: the CPU is running BIOS code
-    /// (see `registers`, `DISPCNT`). 
+    /// (see `registers`, `DISPCNT`).
     pub fn write(&mut self, offset: u32, value: u16, mask: ByteMask, from_bios: bool, now: u64) {
         // Catches up first, whichever register it is.
         self.catch_up(now);
@@ -235,7 +232,7 @@ impl Ppu {
     }
 
     /// Write palette RAM, VRAM or OAM at time `now`, with their byte-write quirks (see
-    /// `video_memory`). 
+    /// `video_memory`).
     pub fn write_video<T: Width>(&mut self, region: Region, offset: u32, data: T, now: u64) {
         // Catches up first, whichever register it is.
         self.catch_up(now);

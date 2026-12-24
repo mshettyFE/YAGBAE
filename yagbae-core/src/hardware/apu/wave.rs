@@ -16,7 +16,7 @@
 use crate::bits::{bits, merge_bits};
 use crate::hardware::io::ByteMask;
 
-use super::level::{wave_level, Gain, Level};
+use super::level::{Gain, Level, wave_level};
 use super::{WAVE_FIRST, WAVE_LAST};
 
 /// A 4-bit digit: the wave channel's sample, and the unit the register shifts by.
@@ -94,7 +94,7 @@ impl WaveRam {
         (word, half * HALFWORD_BITS)
     }
 
-    /// The halfword at `offset`, from the accessed bank. 
+    /// The halfword at `offset`, from the accessed bank.
     pub fn read(&self, offset: u32, mode: WaveMode) -> u16 {
         let (word, shift) = Self::lane(offset);
         let at = Self::accessed_bank(mode) * BANK_WORDS + word;
@@ -111,7 +111,7 @@ impl WaveRam {
     }
 
     /// Output the next 4-bit digit, rotating the played range one digit: one bank its own four
-    /// words, two banks all eight. 
+    /// words, two banks all eight.
     pub fn next_digit(&mut self, mode: WaveMode) -> u8 {
         let (first, count) = if mode.two_banks { (0, WAVE_WORDS) } else { (mode.play_bank * BANK_WORDS, BANK_WORDS) };
         let mut carry = self.words[first] & CARRY;

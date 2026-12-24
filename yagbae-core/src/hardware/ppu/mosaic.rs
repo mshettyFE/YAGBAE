@@ -42,10 +42,7 @@ pub struct Mosaic {
 impl Mosaic {
     pub fn new(register: u16) -> Mosaic {
         let size = |field: Field<u16>| field.get(register) as usize + 1;
-        Mosaic {
-            backgrounds: Block { width: size(BG_WIDTH), height: size(BG_HEIGHT) },
-            sprites: Block { width: size(OBJ_WIDTH), height: size(OBJ_HEIGHT) },
-        }
+        Mosaic { backgrounds: Block { width: size(BG_WIDTH), height: size(BG_HEIGHT) }, sprites: Block { width: size(OBJ_WIDTH), height: size(OBJ_HEIGHT) } }
     }
 }
 

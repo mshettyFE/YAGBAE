@@ -7,7 +7,7 @@ use std::time::Duration;
 
 use eframe::egui::{self, Color32, ColorImage};
 use yagbae_core::state::{Button, Keys};
-use yagbae_core::{BackupType, Cartridge, DateTime, Frame, Gba, Header, InputLog, MachineState, Replay, RtcSettings, crc32, SCREEN_HEIGHT, SCREEN_WIDTH};
+use yagbae_core::{BackupType, Cartridge, DateTime, Frame, Gba, Header, InputLog, MachineState, Replay, RtcSettings, SCREEN_HEIGHT, SCREEN_WIDTH, crc32};
 
 use crate::config::MAX_SCALE;
 use crate::games::GAME_CODE_LENGTH;
@@ -106,14 +106,10 @@ const MIN_GUTTER: f32 = 72.0;
 pub fn picture_fit(available: egui::Vec2) -> egui::Vec2 {
     const ASPECT: f32 = SCREEN_WIDTH as f32 / SCREEN_HEIGHT as f32;
     let by_width = egui::vec2(available.x, available.x / ASPECT);
-    if by_width.y <= available.y {
-        by_width
-    } else {
-        egui::vec2(available.y * ASPECT, available.y)
-    }
+    if by_width.y <= available.y { by_width } else { egui::vec2(available.y * ASPECT, available.y) }
 }
 
-/// Where the touch controls go for `device` in `available` (points). 
+/// Where the touch controls go for `device` in `available` (points).
 pub fn controls(device: Device, available: egui::Vec2) -> TouchControls {
     if device == Device::Desktop {
         return TouchControls::None;

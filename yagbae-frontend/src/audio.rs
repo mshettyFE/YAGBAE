@@ -8,7 +8,7 @@
 //! The driver (`Output::fill`) is shared with the headless `wav` dump; only the sink differs.
 
 use std::sync::Arc;
-use std::sync::atomic::{AtomicU16, AtomicU32, AtomicU8, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicU8, AtomicU16, AtomicU32, AtomicUsize, Ordering};
 
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
 use yagbae_core::audio::{Consumer, Output, Sample};
@@ -51,42 +51,54 @@ impl Audio {
         // F32 and I16 cover the common outputs; anything else runs silent rather than guessing.
         let stream = match sample_format {
             cpal::SampleFormat::F32 => {
-                let (mut output, rate, bias, underruns, volume, mut scratch) = (output, Arc::clone(&rate), Arc::clone(&bias), Arc::clone(&underruns), Arc::clone(&volume), Vec::new());
-                device.build_output_stream(config, move |data: &mut [f32], _| {
-                    let frames = data.len() / channels;
-                    let produced = resample(&mut output, &rate, &mut scratch, frames);
-                    if produced < frames {
-                        underruns.fetch_add(frames - produced, Ordering::Relaxed);
-                    }
-                    let bias = bias.load(Ordering::Relaxed);
-                    let gain = volume.load(Ordering::Relaxed) as f32 / 100.0;
-                    for (frame, chunk) in data.chunks_mut(channels).enumerate().take(produced) {
-                        let [left, right] = scratch[frame].to_f32(bias);
-                        interleave(chunk, left * gain, right * gain);
-                    }
-                    for out in &mut data[produced * channels..] {
-                        *out = 0.0; // underrun: silence
-                    }
-                }, |error| eprintln!("audio: {error}"), None)
+                let (mut output, rate, bias, underruns, volume, mut scratch) =
+                    (output, Arc::clone(&rate), Arc::clone(&bias), Arc::clone(&underruns), Arc::clone(&volume), Vec::new());
+                device.build_output_stream(
+                    config,
+                    move |data: &mut [f32], _| {
+                        let frames = data.len() / channels;
+                        let produced = resample(&mut output, &rate, &mut scratch, frames);
+                        if produced < frames {
+                            underruns.fetch_add(frames - produced, Ordering::Relaxed);
+                        }
+                        let bias = bias.load(Ordering::Relaxed);
+                        let gain = volume.load(Ordering::Relaxed) as f32 / 100.0;
+                        for (frame, chunk) in data.chunks_mut(channels).enumerate().take(produced) {
+                            let [left, right] = scratch[frame].to_f32(bias);
+                            interleave(chunk, left * gain, right * gain);
+                        }
+                        for out in &mut data[produced * channels..] {
+                            *out = 0.0; // underrun: silence
+                        }
+                    },
+                    |error| eprintln!("audio: {error}"),
+                    None,
+                )
             }
             cpal::SampleFormat::I16 => {
-                let (mut output, rate, bias, underruns, volume, mut scratch) = (output, Arc::clone(&rate), Arc::clone(&bias), Arc::clone(&underruns), Arc::clone(&volume), Vec::new());
-                device.build_output_stream(config, move |data: &mut [i16], _| {
-                    let frames = data.len() / channels;
-                    let produced = resample(&mut output, &rate, &mut scratch, frames);
-                    if produced < frames {
-                        underruns.fetch_add(frames - produced, Ordering::Relaxed);
-                    }
-                    let bias = bias.load(Ordering::Relaxed);
-                    let gain = volume.load(Ordering::Relaxed) as i32;
-                    for (frame, chunk) in data.chunks_mut(channels).enumerate().take(produced) {
-                        let [left, right] = scratch[frame].to_i16(bias);
-                        interleave(chunk, (left as i32 * gain / 100) as i16, (right as i32 * gain / 100) as i16);
-                    }
-                    for out in &mut data[produced * channels..] {
-                        *out = 0; // underrun: silence
-                    }
-                }, |error| eprintln!("audio: {error}"), None)
+                let (mut output, rate, bias, underruns, volume, mut scratch) =
+                    (output, Arc::clone(&rate), Arc::clone(&bias), Arc::clone(&underruns), Arc::clone(&volume), Vec::new());
+                device.build_output_stream(
+                    config,
+                    move |data: &mut [i16], _| {
+                        let frames = data.len() / channels;
+                        let produced = resample(&mut output, &rate, &mut scratch, frames);
+                        if produced < frames {
+                            underruns.fetch_add(frames - produced, Ordering::Relaxed);
+                        }
+                        let bias = bias.load(Ordering::Relaxed);
+                        let gain = volume.load(Ordering::Relaxed) as i32;
+                        for (frame, chunk) in data.chunks_mut(channels).enumerate().take(produced) {
+                            let [left, right] = scratch[frame].to_i16(bias);
+                            interleave(chunk, (left as i32 * gain / 100) as i16, (right as i32 * gain / 100) as i16);
+                        }
+                        for out in &mut data[produced * channels..] {
+                            *out = 0; // underrun: silence
+                        }
+                    },
+                    |error| eprintln!("audio: {error}"),
+                    None,
+                )
             }
             format => return Err(format!("unsupported sample format {format:?}")),
         }
@@ -127,6 +139,12 @@ fn resample(output: &mut Output, dac_rate: &AtomicU32, scratch: &mut Vec<Sample>
 /// One frame into the device's interleaved channels: left, right, then silence on any extra.
 fn interleave<T: Copy + Default>(chunk: &mut [T], left: T, right: T) {
     for (channel, out) in chunk.iter_mut().enumerate() {
-        *out = if channel == 0 { left } else if channel == 1 { right } else { T::default() };
+        *out = if channel == 0 {
+            left
+        } else if channel == 1 {
+            right
+        } else {
+            T::default()
+        };
     }
 }

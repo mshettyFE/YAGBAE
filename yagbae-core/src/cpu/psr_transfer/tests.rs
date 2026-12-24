@@ -1,11 +1,11 @@
 //! MRS/MSR execution, plus SWI and undefined-instruction exceptions (which, like MSR, are
 //! about status registers and modes).
 
+use crate::cpu::CPU;
 use crate::cpu::instruction::PsrKind::*;
 use crate::cpu::registers::{Mode, Reg::*, RegisterAccess};
 use crate::cpu::test_asm::*;
 use crate::cpu::test_harness::{bus_with_code, run_arm, run_arm_on};
-use crate::cpu::CPU;
 
 /// Put the CPU in `mode` with IRQs/FIQs as reset left them.
 fn set_mode(cpu: &mut CPU, mode: Mode) {

@@ -6,8 +6,8 @@
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
-use yagbae_core::BackupType;
 use serde::{Deserialize, Serialize};
+use yagbae_core::BackupType;
 
 /// The file's name, in the configuration file's directory.
 pub const FILE_NAME: &str = "games.toml";

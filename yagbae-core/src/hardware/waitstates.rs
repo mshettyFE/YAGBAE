@@ -38,8 +38,8 @@
 use super::io::ByteMask;
 use super::memory_map::{Mapping, RomWindow, Target};
 use crate::bus::{Access, Size};
-use crate::state::{RomWaits, WaitState};
 use crate::field::Field;
+use crate::state::{RomWaits, WaitState};
 
 /// IO offset of `WAITCNT`.
 pub const WAITCNT: u32 = 0x204;
@@ -128,7 +128,11 @@ impl WaitStates {
         match access {
             Access::NonSeq => NON_SEQUENTIAL[non_seq.get(self.register) as usize],
             Access::Seq => {
-                if seq.flag(self.register) { 1 } else { seq_slow }
+                if seq.flag(self.register) {
+                    1
+                } else {
+                    seq_slow
+                }
             }
         }
     }

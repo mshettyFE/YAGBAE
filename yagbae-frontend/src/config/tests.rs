@@ -164,7 +164,7 @@ fn mistakes() {
         ("[input.buttons]\nb = \"X\"", "input.buttons: X is both A's and B's"),
         ("[input.buttons]\na = \"Kay\"", "unknown variant `Kay`"),
         ("[input.hotkeys]\npause = \"Tab\"", "input.hotkeys.pause"), // Tab is fast_forward's
-        ("[input.hotkeys]\npause = \"S\"", "input.hotkeys.pause"), // S is button R's
+        ("[input.hotkeys]\npause = \"S\"", "input.hotkeys.pause"),   // S is button R's
         ("[video]\npacing = \"fast\"", "fast"),
         ("[video]\nscale = 17", "video.scale is 17"),
         ("[video]\nslow_motion = 0", "video.slow_motion"),
@@ -260,7 +260,8 @@ mod rebinding {
     #[test]
     fn keeps_every_key_to_one_use() {
         let mut input = Input::default();
-        let asked = [(Button::A, egui::Key::Z), (Button::Up, egui::Key::Q), (Button::Start, egui::Key::Q), (Button::L, egui::Key::W), (Button::Right, egui::Key::X)];
+        let asked =
+            [(Button::A, egui::Key::Z), (Button::Up, egui::Key::Q), (Button::Start, egui::Key::Q), (Button::L, egui::Key::W), (Button::Right, egui::Key::X)];
         for (button, key) in asked {
             let _ = input.rebind_button(button, key);
             assert_eq!(input.check(), Ok(()), "after {button:?} -> {key:?}");

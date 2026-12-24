@@ -31,11 +31,7 @@ pub fn shift_by_immediate(shift: ShiftType, value: u32, amount: u8, carry_in: bo
 
 /// `Rm, <shift> Rs`, where `amount` is the bottom byte of Rs.
 pub fn shift_by_register(shift: ShiftType, value: u32, amount: u8, carry_in: bool) -> Shifted {
-    if amount == 0 {
-        Shifted { value, carry: carry_in }
-    } else {
-        shift_nonzero(shift, value, amount as u32)
-    }
+    if amount == 0 { Shifted { value, carry: carry_in } } else { shift_nonzero(shift, value, amount as u32) }
 }
 
 /// `#imm`: the 8-bit value rotated right by `2 * rotate`. Rotation 0 leaves the carry alone;

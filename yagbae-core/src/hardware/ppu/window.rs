@@ -124,10 +124,7 @@ impl Windows {
             return WindowControl::everything();
         };
         let inside = |window: &Option<Rectangle>| window.filter(|w| w.contains(x, y)).map(|w| w.control);
-        inside(window_0)
-            .or_else(|| inside(window_1))
-            .or_else(|| obj_window.filter(|_| in_obj_window))
-            .unwrap_or(*outside)
+        inside(window_0).or_else(|| inside(window_1)).or_else(|| obj_window.filter(|_| in_obj_window)).unwrap_or(*outside)
     }
 }
 

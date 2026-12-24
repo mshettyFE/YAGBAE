@@ -1,14 +1,14 @@
 //! Hardware is flat data of all the non-CPU components of the core, so that they can talk to each
 //! properly
 
-mod bus_latch;
 pub(crate) mod apu;
+mod bus_latch;
 pub(crate) mod cartridge;
 mod clocked;
 pub(crate) mod dma;
 pub(crate) mod interrupts;
-pub(crate) mod keypad;
 mod io;
+pub(crate) mod keypad;
 mod memory_map;
 pub(crate) mod ppu;
 pub(crate) mod scheduler;
@@ -18,29 +18,29 @@ pub(crate) mod timers;
 mod unpredictable;
 mod waitstates;
 
-use crate::bus::{Access, Bus, Size, Timed, Width};
 use crate::audio::{Consumer, Producer, Source};
-use crate::state::{ApuState, BackupState, DmaState, InterruptState, KeypadState, PpuState, SchedulerState, TimerState, WaitState};
+use crate::bits::{align, lane, repeat_byte};
+use crate::bus::{Access, Bus, Size, Timed, Width};
 use crate::profile::{AccessKey, AccessKind, Profile, ProfileCounts};
-use crate::watch::{Watches, Watchpoint};
+use crate::state::{ApuState, BackupState, DmaState, InterruptState, KeypadState, PpuState, SchedulerState, TimerState, WaitState};
 use crate::trace::{BackupCommand, CpuStep, DmaStep, IoAccess, IoDirection, Timeline, TimelineCapacity, TimelineEntry};
-use clocked::{Clocked, Signals, dispatch};
+use crate::watch::{Watches, Watchpoint};
+use apu::{Apu, ApuEvent};
+use bus_latch::BusLatches;
+use cartridge::{Cartridge, Save};
 pub(crate) use clocked::Timing;
+use clocked::{Clocked, Signals, dispatch};
+use dma::{DMA_FIRST, DMA_LAST, Dma, Transfer};
 use interrupts::Interrupts;
 use keypad::{Keypad, Keys};
 use memory_map::{Mapping, Target, decode};
-use ppu::{Layer, Ppu, Region};
 pub(crate) use ppu::Rendering;
-use bus_latch::BusLatches;
-use apu::{Apu, ApuEvent};
-use cartridge::{Cartridge, Save};
-use dma::{DMA_FIRST, DMA_LAST, Dma, Transfer};
+use ppu::{Layer, Ppu, Region};
 use scheduler::{Event, Scheduler};
 use serial::Serial;
 use system_control::{PowerDown, SystemControl};
 use timers::{TimerEvent, Timers};
 use waitstates::WaitStates;
-use crate::bits::{align, lane, repeat_byte};
 
 const KB: u32 = 1024;
 const MB: u32 = 1024 * KB;
@@ -55,16 +55,8 @@ const IWRAM_SIZE: u32 = 32 * KB;
 /// BIOS copies from the official one ("setup IO registers in the same way the official BIOS
 /// does"); the boot equivalence test (`gba/bios_tests.rs`) checks it against that BIOS's real
 /// boot. *verify* against Nintendo's BIOS.
-const BIOS_BOOT_IO: [(u32, u16); 8] = [
-    (0x000, 0x0080),
-    (0x020, 0x0100),
-    (0x026, 0x0100),
-    (0x030, 0x0100),
-    (0x036, 0x0100),
-    (0x082, 0x880E),
-    (0x088, 0x0200),
-    (0x134, 0x8000),
-];
+const BIOS_BOOT_IO: [(u32, u16); 8] =
+    [(0x000, 0x0080), (0x020, 0x0100), (0x026, 0x0100), (0x030, 0x0100), (0x036, 0x0100), (0x082, 0x880E), (0x088, 0x0200), (0x134, 0x8000)];
 
 /// The console's hardware. Holds the mutable machine (`state`) plus what a save state leaves
 /// out: the ROM and BIOS (inputs) and the session's debugging state (timeline, profile,
@@ -89,7 +81,7 @@ pub(crate) struct Hardware {
     audio: Option<Producer>,
 }
 
-/// The mutable half of the machine: every field a save state keeps, and nothing else. 
+/// The mutable half of the machine: every field a save state keeps, and nothing else.
 /// The CPU sits beside that in `Gba` (a sibling on purpose: the CPU mutably borrows the hardware it drives).
 #[derive(Clone, serde::Serialize, serde::Deserialize)]
 pub(crate) struct HardwareState {
@@ -189,7 +181,7 @@ impl Hardware {
         self.bios[..kept].copy_from_slice(&image[..kept]);
     }
 
-    /// Insert `cartridge` (or a ROM, with its backup detected). 
+    /// Insert `cartridge` (or a ROM, with its backup detected).
     pub fn insert(&mut self, cartridge: impl Into<Cartridge>) {
         let (rom, save) = cartridge.into().into_parts();
         self.rom = rom;
@@ -798,7 +790,11 @@ impl Hardware {
     /// Advance time by an access's cost and hand it back with the value.
     fn charge<T>(&mut self, value: T, cycles: u32) -> Timed<T> {
         self.advance(cycles);
-        Timed { value, #[cfg(test)] cycles }
+        Timed {
+            value,
+            #[cfg(test)]
+            cycles,
+        }
     }
 }
 

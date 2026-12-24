@@ -29,8 +29,8 @@ pub mod audio;
 mod bits;
 mod bitset;
 mod bus;
-mod field;
 mod cpu;
+mod field;
 mod gba;
 mod hardware;
 mod input_log;
@@ -43,10 +43,10 @@ pub mod watch;
 
 pub use cpu::disassemble;
 pub use gba::{Gba, MachineState, Stop};
-pub use input_log::{InputChange, InputLog, InputLogError};
-pub use save::{Thumbnail, crc32, StateError};
 pub use hardware::cartridge::{BackupType, Cartridge, DateTime, MAX_ROM_SIZE, RtcSettings};
 pub use hardware::ppu::Frame;
+pub use input_log::{InputChange, InputLog, InputLogError};
 pub use replay::{Header, Replay, ReplayError};
+pub use save::{StateError, Thumbnail, crc32};
 #[cfg(any(test, feature = "test-rng"))]
 pub mod test_rng;

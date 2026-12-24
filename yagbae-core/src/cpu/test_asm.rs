@@ -187,15 +187,7 @@ pub fn reg_list(registers: &[Reg]) -> u16 {
 /// Any LDM/STM. `pre_index`/`up` are the P/U bits (see `ldmia` etc. for the named forms),
 /// `psr_or_user` is the `^` suffix.
 pub fn block_transfer(load: bool, pre_index: bool, up: bool, psr_or_user: bool, writeback: bool, rn: Reg, registers: &[Reg]) -> u32 {
-    encode_arm(ArmInstruction::BlockTransfer(Condition::Al, BlockTransfer {
-        load,
-        pre_index,
-        up,
-        psr_or_user,
-        writeback,
-        rn,
-        registers: reg_list(registers),
-    }))
+    encode_arm(ArmInstruction::BlockTransfer(Condition::Al, BlockTransfer { load, pre_index, up, psr_or_user, writeback, rn, registers: reg_list(registers) }))
 }
 pub fn ldmia(rn: Reg, writeback: bool, registers: &[Reg]) -> u32 {
     block_transfer(true, false, true, false, writeback, rn, registers)
@@ -460,8 +452,16 @@ mod tests {
             (ldrh(R0, R1, 6), 0xE1D1_00B6, "ldrh r0, [r1, #6]"),
             (strh(R2, R3, -2), 0xE143_20B2, "strh r2, [r3, #-2]"),
             (ldrsb(R4, R5, 1), 0xE1D5_40D1, "ldrsb r4, [r5, #1]"),
-            (halfword_transfer(true, HalfwordKind::SignedHalfword, R6, R7, HalfwordOffset::Register(R0), Indexing::offset(true)), 0xE197_60F0, "ldrsh r6, [r7, r0]"),
-            (halfword_transfer(true, HalfwordKind::UnsignedHalfword, R1, R2, HalfwordOffset::Immediate(2), Indexing::post_indexed(true)), 0xE0D2_10B2, "ldrh r1, [r2], #2"),
+            (
+                halfword_transfer(true, HalfwordKind::SignedHalfword, R6, R7, HalfwordOffset::Register(R0), Indexing::offset(true)),
+                0xE197_60F0,
+                "ldrsh r6, [r7, r0]",
+            ),
+            (
+                halfword_transfer(true, HalfwordKind::UnsignedHalfword, R1, R2, HalfwordOffset::Immediate(2), Indexing::post_indexed(true)),
+                0xE0D2_10B2,
+                "ldrh r1, [r2], #2",
+            ),
             (swp(R0, R1, R2), 0xE102_0091, "swp r0, r1, [r2]"),
             (swpb(R3, R4, R5), 0xE145_3094, "swpb r3, r4, [r5]"),
         ];

@@ -5,7 +5,10 @@
 //! `DISPCNT`, `BG2CNT`, BG2's affine registers).
 
 use super::super::frame::{Frame, HEIGHT, WIDTH};
-use super::super::test_support::{BACKDROP, BG0CNT, BG0HOFS, BG2CNT, BG2PA, BG2PD, BG2X, BG2Y, BG3PA, BG3PD, BLDCNT, DISPCNT, FRAME, FRAME_1, GREEN_SWAP, IO, LINE, MODE_3, MODE_5, MOSAIC, ONE, PIXEL, SHOW_BG0, SHOW_BG2, TIMINGS, VRAM, WIN0H, WIN0_ON, combinations, run_to, write_at};
+use super::super::test_support::{
+    BACKDROP, BG0CNT, BG0HOFS, BG2CNT, BG2PA, BG2PD, BG2X, BG2Y, BG3PA, BG3PD, BLDCNT, DISPCNT, FRAME, FRAME_1, GREEN_SWAP, IO, LINE, MODE_3, MODE_5, MOSAIC,
+    ONE, PIXEL, SHOW_BG0, SHOW_BG2, TIMINGS, VRAM, WIN0_ON, WIN0H, combinations, run_to, write_at,
+};
 use super::super::{HBLANK_START_DOT, Rendering};
 use crate::bus::{Access, Bus};
 use crate::hardware::Hardware;

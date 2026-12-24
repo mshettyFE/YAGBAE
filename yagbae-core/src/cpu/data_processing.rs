@@ -1,12 +1,12 @@
 //! Executing ARM data-processing instructions (AND ... MVN).
 
+use super::CPU;
 use super::alu::alu;
 use super::instruction::{DataProcessing, ShiftAmount, ShifterOperand};
 use super::psr::Psr;
 use super::registers::{Reg, RegisterAccess};
 use super::shifter::{rotated_immediate, shift_by_immediate, shift_by_register};
 use super::unpredictable;
-use super::CPU;
 use crate::bus::Bus;
 
 impl CPU {

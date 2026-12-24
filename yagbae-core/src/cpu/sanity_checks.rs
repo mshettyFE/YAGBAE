@@ -28,14 +28,14 @@
 
 #![cfg(not(feature = "strict"))]
 
+use super::CPU;
 use super::decoder::{decode_arm, decode_thumb};
 use super::psr::Psr;
-use crate::test_rng::{rng_for, Rng, RngExt};
 use super::registers::{Mode, Reg, RegisterAccess};
-use super::CPU;
-use crate::bus::test_bus::{TestBus, Transaction};
-use crate::bus::Size;
 use crate::bus::Access;
+use crate::bus::Size;
+use crate::bus::test_bus::{TestBus, Transaction};
+use crate::test_rng::{Rng, RngExt, rng_for};
 
 const MEMORY_SIZE: usize = 0x1000;
 /// Runs in a normal `cargo test` (see the module docs for the environment variables).
@@ -197,7 +197,13 @@ fn step_and_check(cpu: &mut CPU, bus: &mut TestBus) -> Result<Step, Violation> {
         let width = fetch_size(after.thumb);
         let expected = [(pc_after.wrapping_sub(2 * size), width, Access::NonSeq), (pc_after.wrapping_sub(size), width, Access::Seq)];
         ensure!(reads.len() >= 3, Invariant::PcAdvanceOrRefill, ctx, "a flush needs the fetch plus two refill reads: {reads:x?}; {states}");
-        ensure!(reads[reads.len() - 2..] == expected, Invariant::PcAdvanceOrRefill, ctx, "refill fetches {:x?}, expected {expected:x?}; {states}", &reads[reads.len() - 2..]);
+        ensure!(
+            reads[reads.len() - 2..] == expected,
+            Invariant::PcAdvanceOrRefill,
+            ctx,
+            "refill fetches {:x?}, expected {expected:x?}; {states}",
+            &reads[reads.len() - 2..]
+        );
     } else {
         let expected = pc_before.wrapping_add(instruction_size(before.thumb));
         ensure!(pc_after == expected, Invariant::PcAdvanceOrRefill, ctx, "PC {pc_after:#x} after the step, expected {expected:#x} (no flush); {states}");
@@ -214,7 +220,12 @@ fn step_and_check(cpu: &mut CPU, bus: &mut TestBus) -> Result<Step, Violation> {
     for (mode, state_before) in others_before {
         let involved = mode == before.mode || mode == after.mode || matches!(mode, Mode::User | Mode::System);
         let state_after = banked_state(cpu, mode);
-        ensure!(involved || state_after == state_before, Invariant::OtherBanksUntouched, ctx, "{mode:?} bank changed: {state_before:x?} -> {state_after:x?}; {states}");
+        ensure!(
+            involved || state_after == state_before,
+            Invariant::OtherBanksUntouched,
+            ctx,
+            "{mode:?} bank changed: {state_before:x?} -> {state_after:x?}; {states}"
+        );
     }
     Ok(Step::Ok)
 }
@@ -232,7 +243,9 @@ fn check_run(seed: u64, run: u64) -> Option<(usize, Violation)> {
             Ok(Ok(Step::Incoherent)) => return None,
             Ok(Err(violation)) => violation,
             Err(panic) => {
-                let message = panic.downcast_ref::<String>().cloned()
+                let message = panic
+                    .downcast_ref::<String>()
+                    .cloned()
                     .or_else(|| panic.downcast_ref::<&str>().map(|s| s.to_string()))
                     .unwrap_or_else(|| "<non-string panic>".to_string());
                 Violation { invariant: Invariant::NoPanic, opcode, thumb, detail: format!("step panicked: {message}") }
@@ -308,10 +321,7 @@ fn report(seed: u64, runs: u64, groups: &Groups) -> String {
     let mut sorted: Vec<(&GroupKey, &Group)> = groups.iter().collect();
     sorted.sort_by_key(|(key, group)| (std::cmp::Reverse(group.count), (*key).clone()));
 
-    let mut out = format!(
-        "sanity burn-in: SANITY_SEED={seed}, {runs} runs x {STEPS_PER_RUN} steps: {failing} failing runs in {} groups\n",
-        sorted.len()
-    );
+    let mut out = format!("sanity burn-in: SANITY_SEED={seed}, {runs} runs x {STEPS_PER_RUN} steps: {failing} failing runs in {} groups\n", sorted.len());
     for (key, group) in sorted {
         let Failure { run, step, violation: v } = &group.example;
         let state = if key.thumb { "THUMB" } else { "ARM" };
@@ -352,8 +362,8 @@ fn invariants_hold_for_random_instructions() {
 /// Burn-in: check every run on all cores, collecting violations, reporting progress live, then
 /// a final report.
 fn collect(seed: u64, runs: std::ops::Range<u64>) {
-    use std::sync::atomic::{AtomicBool, AtomicU64, Ordering::Relaxed};
     use std::sync::Mutex;
+    use std::sync::atomic::{AtomicBool, AtomicU64, Ordering::Relaxed};
     use std::time::{Duration, Instant};
 
     const PROGRESS_EVERY: Duration = Duration::from_secs(10);

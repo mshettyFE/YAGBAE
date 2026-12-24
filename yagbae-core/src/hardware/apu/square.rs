@@ -11,7 +11,7 @@
 //! of the 8 steps are high, and that step 0 is first, is a choice.
 
 use super::envelope::Envelope;
-use super::level::{psg_gain, psg_level, Level};
+use super::level::{Level, psg_gain, psg_level};
 
 /// The duty patterns: the level at each of the 8 steps of one period, giving 12.5%, 25%, 50%
 /// and 75% duty.

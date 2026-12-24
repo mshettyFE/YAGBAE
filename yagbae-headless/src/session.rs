@@ -27,13 +27,7 @@ pub struct Session {
 
 impl Session {
     pub fn new(gba: Gba, dir: PathBuf) -> Session {
-        Session {
-            gba,
-            dir,
-            slots: HashMap::new(),
-            interrupted: Arc::new(AtomicBool::new(false)),
-            last_stop: StopReply::Trap,
-        }
+        Session { gba, dir, slots: HashMap::new(), interrupted: Arc::new(AtomicBool::new(false)), last_stop: StopReply::Trap }
     }
 
     /// `Gba::run_until`, with the interrupt flag ORed into the condition. A `Stop::Condition`
@@ -41,8 +35,7 @@ impl Session {
     /// which.
     pub fn run_until(&mut self, max_steps: u64, mut condition: impl FnMut(&Gba) -> bool) -> Stop {
         let flag = self.interrupted.clone();
-        self.gba
-            .run_until(max_steps, |gba| condition(gba) || flag.load(Ordering::Relaxed))
+        self.gba.run_until(max_steps, |gba| condition(gba) || flag.load(Ordering::Relaxed))
     }
 
     /// Whether an interrupt (`0x03`) is pending.
@@ -56,7 +49,9 @@ impl Session {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Halt {
     Frame,
-    Break { addr: u32 },
+    Break {
+        addr: u32,
+    },
     Watch(WatchHit),
     Stopped,
     /// A `run_until` condition held, or an interrupt arrived.

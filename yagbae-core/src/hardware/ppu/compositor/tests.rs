@@ -86,11 +86,7 @@ fn every_sort_matches_the_reference() {
             for (number, priority) in priorities.iter_mut().enumerate() {
                 *priority = (packed / priority_values.pow(number as u32) % priority_values) as u8;
             }
-            assert_eq!(
-                sort_backgrounds(enabled, priorities).as_slice(),
-                reference(enabled, priorities),
-                "enabled {enabled:?}, priorities {priorities:?}"
-            );
+            assert_eq!(sort_backgrounds(enabled, priorities).as_slice(), reference(enabled, priorities), "enabled {enabled:?}, priorities {priorities:?}");
         }
     }
 }
@@ -174,10 +170,7 @@ fn nothing_opaque_is_the_backdrop_alone() {
 fn top_two_reference(backgrounds: &[Candidate], obj: Candidate) -> (Opaque, Option<Opaque>) {
     let mut all: Vec<Candidate> = backgrounds.iter().copied().chain([obj]).collect();
     all.sort_by_key(|candidate| (candidate.priority, candidate.layer != Obj, candidate.layer as u8));
-    let mut opaque = all
-        .into_iter()
-        .filter_map(|candidate| candidate.color.map(|color| Opaque { layer: candidate.layer, color }))
-        .chain([BACKDROP_PIXEL]);
+    let mut opaque = all.into_iter().filter_map(|candidate| candidate.color.map(|color| Opaque { layer: candidate.layer, color })).chain([BACKDROP_PIXEL]);
     (opaque.next().unwrap(), opaque.next())
 }
 
@@ -204,10 +197,7 @@ fn every_top_two_matches_the_reference() {
             states[number] = STATES[digit / priority_values];
             priorities[number] = (digit % priority_values) as u8;
         }
-        let enabled: Layers = Layer::BACKGROUNDS
-            .into_iter()
-            .filter(|&layer| !matches!(states[layer as usize], Background::Disabled))
-            .collect();
+        let enabled: Layers = Layer::BACKGROUNDS.into_iter().filter(|&layer| !matches!(states[layer as usize], Background::Disabled)).collect();
         let candidate = |layer: Layer| {
             let priority = priorities[layer as usize];
             if matches!(states[layer as usize], Background::Opaque) { opaque(layer, priority) } else { transparent(layer, priority) }
@@ -215,11 +205,7 @@ fn every_top_two_matches_the_reference() {
         let backgrounds: Vec<Candidate> = sort_backgrounds(enabled, priorities).as_slice().iter().map(|&layer| candidate(layer)).collect();
         for obj_priority in 0..=LOWEST_PRIORITY {
             for obj in [opaque(Obj, obj_priority), transparent(Obj, obj_priority)] {
-                assert_eq!(
-                    top_two(&backgrounds, obj, BACKDROP),
-                    top_two_reference(&backgrounds, obj),
-                    "backgrounds {backgrounds:?}, obj {obj:?}"
-                );
+                assert_eq!(top_two(&backgrounds, obj, BACKDROP), top_two_reference(&backgrounds, obj), "backgrounds {backgrounds:?}, obj {obj:?}");
             }
         }
     }

@@ -161,10 +161,10 @@ fn a_save_waits_for_the_width() {
 #[test]
 fn a_command_that_isnt_one_is_ignored() {
     let not_commands = [
-        vec![true; 10],                                          // no command is 10 bits
-        [vec![false], read_request(6, 0)[1..].to_vec()].concat(), // start bit 0
-        [vec![true, false], vec![false; 6], vec![false]].concat(),  // a read's length, a write's bit
-        read_request(14, 0),                                     // after a 6-bit command
+        vec![true; 10],                                            // no command is 10 bits
+        [vec![false], read_request(6, 0)[1..].to_vec()].concat(),  // start bit 0
+        [vec![true, false], vec![false; 6], vec![false]].concat(), // a read's length, a write's bit
+        read_request(14, 0),                                       // after a 6-bit command
     ];
     for bits in not_commands {
         let mut eeprom = Eeprom::new(Some(AddressWidth::Six), &[]);

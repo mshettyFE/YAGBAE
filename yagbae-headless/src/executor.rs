@@ -32,19 +32,14 @@ pub fn execute(session: &mut Session, command: Monitor) -> Result<Output, Refusa
         }
         Monitor::Keys { buttons } => {
             session.gba.set_keys(keys(&buttons));
-            Ok(Output {
-                lines: Vec::new(),
-                stop: None,
-            })
+            Ok(Output { lines: Vec::new(), stop: None })
         }
         Monitor::Press { buttons, frames } => {
             let reason = press(session, keys(&buttons), frames);
             Ok(running(session, reason))
         }
         Monitor::Cpu => Ok(looked(look::cpu(&session.gba))),
-        Monitor::Disasm { addr, count, state } => {
-            Ok(looked(look::disasm(&session.gba, addr, count, state)))
-        }
+        Monitor::Disasm { addr, count, state } => Ok(looked(look::disasm(&session.gba, addr, count, state))),
         Monitor::Device { device } => Ok(looked(look::device(&session.gba, device))),
         Monitor::Text { bg, offset } => match look::text(&session.gba, bg, offset) {
             Some(lines) => Ok(looked(lines)),
@@ -52,17 +47,11 @@ pub fn execute(session: &mut Session, command: Monitor) -> Result<Output, Refusa
         },
         Monitor::TimelineOn { capacity } => {
             session.gba.enable_timeline(capacity);
-            Ok(Output {
-                lines: Vec::new(),
-                stop: None,
-            })
+            Ok(Output { lines: Vec::new(), stop: None })
         }
         Monitor::TimelineOff => {
             session.gba.disable_timeline();
-            Ok(Output {
-                lines: Vec::new(),
-                stop: None,
-            })
+            Ok(Output { lines: Vec::new(), stop: None })
         }
         Monitor::TimelineTail { count, rings } => Ok(looked(look::timeline_tail(&session.gba, count, &rings))),
         Monitor::Shot { name } => output::shot(session, &name).map(|path| looked(vec![path])),
@@ -70,22 +59,12 @@ pub fn execute(session: &mut Session, command: Monitor) -> Result<Output, Refusa
         Monitor::Save { name } => output::save(session, &name).map(|path| looked(vec![path])),
         Monitor::StateSave { slot } => {
             session.slots.insert(slot, session.gba.machine());
-            Ok(Output {
-                lines: Vec::new(),
-                stop: None,
-            })
+            Ok(Output { lines: Vec::new(), stop: None })
         }
         Monitor::StateLoad { slot } => {
-            let machine = session
-                .slots
-                .get(&slot)
-                .cloned()
-                .ok_or_else(|| Refusal::new(format!("no state saved in `{slot}`")))?;
+            let machine = session.slots.get(&slot).cloned().ok_or_else(|| Refusal::new(format!("no state saved in `{slot}`")))?;
             session.gba.restore(machine);
-            Ok(Output {
-                lines: Vec::new(),
-                stop: None,
-            })
+            Ok(Output { lines: Vec::new(), stop: None })
         }
         Monitor::Replay { name } => replay(session, &name),
     }
@@ -146,10 +125,7 @@ fn drain(audio: &mut AudioOutput, samples: &mut Vec<i16>, scratch: &mut [Sample]
 
 fn help(command: Option<String>) -> Result<Output, Refusal> {
     let text = monitor::help(command.as_deref())?;
-    Ok(Output {
-        lines: text.lines().map(str::to_string).collect(),
-        stop: None,
-    })
+    Ok(Output { lines: text.lines().map(str::to_string).collect(), stop: None })
 }
 
 /// `replay`: load the paired start state, then run the input log to the recording's end.
@@ -174,24 +150,13 @@ fn replay(session: &mut Session, name: &str) -> Result<Output, Refusal> {
 
 /// The `Output` for a command that only looked: its lines, and no stop line.
 fn looked(lines: Vec<String>) -> Output {
-    Output {
-        lines,
-        stop: None,
-    }
+    Output { lines, stop: None }
 }
 
 /// The `Output` for a command that ran the machine: just its terminal stop line.
 fn running(session: &Session, reason: StopReason) -> Output {
     let state = session.gba.cpu_state();
-    Output {
-        lines: Vec::new(),
-        stop: Some(StopLine {
-            reason,
-            frame: session.gba.frames(),
-            cycle: session.gba.cycles(),
-            pc: state.pipeline.next_instruction,
-        }),
-    }
+    Output { lines: Vec::new(), stop: Some(StopLine { reason, frame: session.gba.frames(), cycle: session.gba.cycles(), pc: state.pipeline.next_instruction }) }
 }
 
 fn keys(buttons: &[yagbae_core::state::Button]) -> Keys {
@@ -237,15 +202,8 @@ fn until(session: &mut Session, condition: &Condition, max: u32) -> StopReason {
             reason
         }
         Condition::Read { addr, count } => until_watch(session, *addr, WatchKind::Read, *count, max),
-        Condition::Write { addr, count } => {
-            until_watch(session, *addr, WatchKind::Write, *count, max)
-        }
-        Condition::Mem {
-            size,
-            addr,
-            equal,
-            value,
-        } => {
+        Condition::Write { addr, count } => until_watch(session, *addr, WatchKind::Write, *count, max),
+        Condition::Mem { size, addr, equal, value } => {
             let (size, addr, equal, value) = (*size, *addr, *equal, *value);
             advance(session, max, 0, None, move |gba| {
                 let read = match size {
@@ -267,23 +225,13 @@ fn until(session: &mut Session, condition: &Condition, max: u32) -> StopReason {
 /// The one runner for `until`: run, stopping on the condition — a predicate, a breakpoint at
 /// `condition_break`, or `watch_hits` watchpoint hits (0 = any watchpoint is a real stop) — on
 /// any other stop, or after `max` frames.
-fn advance(
-    session: &mut Session,
-    max: u32,
-    watch_hits: u32,
-    condition_break: Option<u32>,
-    mut condition: impl FnMut(&Gba) -> bool,
-) -> StopReason {
+fn advance(session: &mut Session, max: u32, watch_hits: u32, condition_break: Option<u32>, mut condition: impl FnMut(&Gba) -> bool) -> StopReason {
     let mut frames = 0u64;
     let mut remaining = watch_hits;
     loop {
         match Halt::of(session.run_until(u64::MAX, &mut condition)) {
             Halt::Condition => {
-                return if session.interrupted() {
-                    StopReason::Interrupt
-                } else {
-                    StopReason::Until
-                };
+                return if session.interrupted() { StopReason::Interrupt } else { StopReason::Until };
             }
             Halt::Break { addr } if condition_break == Some(addr) => return StopReason::Until,
             Halt::Break { addr } => return StopReason::Break { addr },
@@ -310,10 +258,7 @@ fn advance(
 
 /// `read`/`write <addr> count <n>`: a watchpoint, armed and counted down to the nth hit.
 fn until_watch(session: &mut Session, addr: u32, kind: WatchKind, count: u32, max: u32) -> StopReason {
-    let watchpoint = Watchpoint {
-        range: addr..=addr,
-        kind,
-    };
+    let watchpoint = Watchpoint { range: addr..=addr, kind };
     session.gba.add_watchpoint(watchpoint.clone());
     let reason = advance(session, max, count.max(1), None, |_| false);
     session.gba.remove_watchpoint(&watchpoint);
@@ -324,9 +269,9 @@ fn until_watch(session: &mut Session, addr: u32, kind: WatchKind, count: u32, ma
 mod tests {
     use super::*;
     use crate::monitor::parse;
+    use std::sync::atomic::Ordering;
     use yagbae_core::state::{Button, Mode};
     use yagbae_core::{Header, InputLog};
-    use std::sync::atomic::Ordering;
 
     const MOV_R0_1: u32 = 0xE3A0_0001; // mov r0, #1
     const B_SELF: u32 = 0xEAFF_FFFE; // b .
@@ -341,10 +286,7 @@ mod tests {
     }
 
     fn run(session: &mut Session, line: &str) -> StopLine {
-        execute(session, parse(line).unwrap())
-            .unwrap()
-            .stop
-            .expect("a running command stops")
+        execute(session, parse(line).unwrap()).unwrap().stop.expect("a running command stops")
     }
 
     #[test]
@@ -435,10 +377,7 @@ mod tests {
     fn keys_and_press() {
         let mut session = session(&[B_SELF]);
         execute(&mut session, parse("keys A B").unwrap()).unwrap();
-        assert_eq!(
-            (session.gba.keypad_state().held.contains(Button::A), session.gba.keypad_state().held.contains(Button::B)),
-            (true, true)
-        );
+        assert_eq!((session.gba.keypad_state().held.contains(Button::A), session.gba.keypad_state().held.contains(Button::B)), (true, true));
         execute(&mut session, parse("keys").unwrap()).unwrap();
         assert_eq!(session.gba.keypad_state().held, Keys::default());
 

@@ -47,7 +47,7 @@ pub(crate) struct Record<K> {
     /// place in shared order
     seq: u64,
     /// When it happened
-    time: u64, 
+    time: u64,
     /// What the data is
     what: K,
 }
@@ -61,7 +61,7 @@ pub(crate) struct Timeline {
     io: Ring<Record<IoAccess>>,
     /// What the CPU did each step.
     steps: Ring<Record<CpuStep>>,
-    /// Each DMA unit. 
+    /// Each DMA unit.
     dma: Ring<Record<DmaStep>>,
     /// Each change in the keys held, as the host set them.
     input: Ring<Record<Keys>>,
@@ -119,7 +119,10 @@ impl Timeline {
 
     /// Every ring's entries, merged into the order they happened in, oldest first.
     pub fn merged(&self) -> Vec<TimelineEntry> {
-        let mut entries: Vec<TimelineEntry> = public(&self.events).chain(public(&self.io)).chain(public(&self.steps)).chain(public(&self.dma))
+        let mut entries: Vec<TimelineEntry> = public(&self.events)
+            .chain(public(&self.io))
+            .chain(public(&self.steps))
+            .chain(public(&self.dma))
             .chain(public(&self.input))
             .chain(public(&self.backup))
             .collect();
@@ -136,10 +139,8 @@ impl Timeline {
             return "# timeline: empty\n".to_string();
         }
         let (first, last) = (entries[0].time, entries[entries.len() - 1].time);
-        let coverage: Vec<String> = TimelineRing::ALL
-            .iter()
-            .filter_map(|ring| self.coverage(*ring).map(|time| format!("{} from {time}", ring.name())))
-            .collect();
+        let coverage: Vec<String> =
+            TimelineRing::ALL.iter().filter_map(|ring| self.coverage(*ring).map(|time| format!("{} from {time}", ring.name()))).collect();
         let mut out = format!("# timeline: {} entries, cycles {first}..{last}\n", entries.len());
         out.push_str(&format!("# coverage: {}\n", coverage.join(", ")));
         for entry in &entries {
@@ -267,14 +268,8 @@ pub enum TimelineRing {
 
 impl TimelineRing {
     /// Every ring, in the order the monitor's `events io steps dma input backup` names them.
-    pub const ALL: [TimelineRing; 6] = [
-        TimelineRing::Events,
-        TimelineRing::Io,
-        TimelineRing::Steps,
-        TimelineRing::Dma,
-        TimelineRing::Input,
-        TimelineRing::Backup,
-    ];
+    pub const ALL: [TimelineRing; 6] =
+        [TimelineRing::Events, TimelineRing::Io, TimelineRing::Steps, TimelineRing::Dma, TimelineRing::Input, TimelineRing::Backup];
 
     /// The ring's name: `events`, `io`, `steps`, `dma`, `input`, `backup`.
     pub const fn name(self) -> &'static str {
@@ -419,29 +414,54 @@ pub enum IoDirection {
 pub enum BackupCommand {
     /// A write to the save area (`0x0E00_0000`) with no chip to take it: no backup detected
     /// (no ID string in the ROM), and none given. The usual reason saves don't work.
-    NoChip { offset: u32, value: u8 },
+    NoChip {
+        offset: u32,
+        value: u8,
+    },
     /// A byte written to SRAM.
-    SramWrite { offset: u32, value: u8 },
+    SramWrite {
+        offset: u32,
+        value: u8,
+    },
     /// Flash's ID mode switched on (reads at 0 and 1 show the chip's ID) or off.
-    FlashIdMode { on: bool },
+    FlashIdMode {
+        on: bool,
+    },
     /// A byte written to Flash: `value` written, `stored` what the byte holds after (a write
     /// can only clear bits, so they differ if the byte wasn't erased first).
-    FlashWrite { offset: u32, value: u8, stored: u8 },
+    FlashWrite {
+        offset: u32,
+        value: u8,
+        stored: u8,
+    },
     /// A 4 KB sector erased: `offset` its first byte.
-    FlashEraseSector { offset: u32 },
+    FlashEraseSector {
+        offset: u32,
+    },
     FlashEraseChip,
     /// The 64 KB bank the save area shows (128 KB chips).
-    FlashBank { bank: u8 },
+    FlashBank {
+        bank: u8,
+    },
     /// A write to Flash that no command expects (a broken unlock sequence, data written as if to
     /// SRAM): ignored.
-    FlashUnexpected { offset: u32, value: u8 },
+    FlashUnexpected {
+        offset: u32,
+        value: u8,
+    },
     /// An EEPROM read request ran: the block's 64 bits are being read out.
-    EepromRead { block: u16 },
+    EepromRead {
+        block: u16,
+    },
     /// An EEPROM write ran: the block's 8 bytes stored.
-    EepromWrite { block: u16 },
+    EepromWrite {
+        block: u16,
+    },
     /// Bits written to EEPROM that weren't a command (the length, the start bits, or the other
     /// address width than the first command's): ignored.
-    EepromInvalid { bits: u16 },
+    EepromInvalid {
+        bits: u16,
+    },
 }
 
 impl BackupCommand {

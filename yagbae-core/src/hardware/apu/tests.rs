@@ -1,8 +1,8 @@
 //! The APU registers: reset values, which bits are writable and readable, byte writes, Wave
 //! RAM, the FIFOs, and the `SOUNDCNT_X` / `SOUNDCNT_H` side effects.
 
-use super::*;
 use super::sample_clocks::{noise_reload, square_reload, wave_reload};
+use super::*;
 
 /// `Apu::write` with a throwaway scheduler: these register tests don't exercise the sample
 /// event's timing.
@@ -416,11 +416,11 @@ fn a_half_empty_fifo_requests_a_dma_refill() {
 /// modes handling the same events.
 mod clocked {
     use crate::bus::Bus;
+    use crate::hardware::Hardware;
     use crate::hardware::apu::ApuEvent;
     use crate::hardware::clocked::Timing;
-    use crate::hardware::Hardware;
     use crate::state::Event;
-    use crate::test_rng::{seeded, RngExt};
+    use crate::test_rng::{RngExt, seeded};
     use crate::trace::{TimelineCapacity, TimelineKind};
 
     const IO: u32 = 0x0400_0000;
@@ -616,12 +616,8 @@ mod clocked {
         hw.poke(SOUNDBIAS, 3u16 << 14); // 6-bit: 64 cycles
         hw.poke(SOUNDCNT_X, ENABLE);
         run_to(&mut hw, 4 * 64);
-        let samples: Vec<u64> = hw
-            .timeline()
-            .iter()
-            .filter(|entry| matches!(entry.kind, TimelineKind::Event(Event::Apu(ApuEvent::Sample))))
-            .map(|entry| entry.time)
-            .collect();
+        let samples: Vec<u64> =
+            hw.timeline().iter().filter(|entry| matches!(entry.kind, TimelineKind::Event(Event::Apu(ApuEvent::Sample)))).map(|entry| entry.time).collect();
         assert_eq!(samples, [64, 128, 192, 256]);
     }
 

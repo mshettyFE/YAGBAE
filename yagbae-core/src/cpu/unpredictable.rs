@@ -16,9 +16,7 @@ pub(super) fn spsr_read_without_spsr(mode: Mode) -> u32 {
 
 /// Writing the SPSR in User/System mode, which have no SPSR. The write is ignored.
 pub(super) fn spsr_write_without_spsr(mode: Mode, value: u32) {
-    strict_violation!(
-        "SPSR write of {value:#010x} in {mode:?} mode (no SPSR exists; unpredictable on hardware)"
-    );
+    strict_violation!("SPSR write of {value:#010x} in {mode:?} mode (no SPSR exists; unpredictable on hardware)");
 }
 
 /// Writing mode bits M[4:0] that are not a valid ARM7TDMI mode (e.g. `0b00000`).
@@ -26,10 +24,7 @@ pub(super) fn spsr_write_without_spsr(mode: Mode, value: u32) {
 /// the PSR back returns `current`'s mode bits, not the invalid bits that were written.
 /// Probably not a problem...
 pub(super) fn invalid_mode_bits(psr_bits: u32, current: Mode) -> Mode {
-    strict_violation!(
-        "invalid mode bits {:#07b} in PSR value {psr_bits:#010x} (unpredictable on hardware)",
-        psr_bits & 0b11111
-    );
+    strict_violation!("invalid mode bits {:#07b} in PSR value {psr_bits:#010x} (unpredictable on hardware)", psr_bits & 0b11111);
     current
 }
 

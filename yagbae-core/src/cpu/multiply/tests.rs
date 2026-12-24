@@ -3,11 +3,11 @@
 
 use super::multiplier_cycles;
 use crate::bus::test_bus::Transaction;
+use crate::cpu::CPU;
 use crate::cpu::registers::Reg::*;
 use crate::cpu::test_asm::*;
 use crate::cpu::test_harness::run_arm;
-use crate::test_rng::{seeded, Rng};
-use crate::cpu::CPU;
+use crate::test_rng::{Rng, seeded};
 
 // ---------------------------------------------------------------------------------------------
 // Cycle counts
@@ -154,12 +154,7 @@ fn s_sets_n_and_z_and_leaves_c_and_v() {
 /// Internal cycles: MUL m, MLA m + 1, MULL m + 1, MLAL m + 2 (Rs = 0x100 gives m = 2).
 #[test]
 fn internal_cycles() {
-    let cases = [
-        (mul(R0, R1, R2), 2),
-        (mla(R0, R1, R2, R3), 3),
-        (umull(R5, R6, R1, R2), 3),
-        (smlal(R3, R4, R1, R2), 4),
-    ];
+    let cases = [(mul(R0, R1, R2), 2), (mla(R0, R1, R2, R3), 3), (umull(R5, R6, R1, R2), 3), (smlal(R3, R4, R1, R2), 4)];
     for (program, cycles) in cases {
         let (_, bus) = run_arm(&[program], 1, |cpu| cpu.write_reg(R2, 0x100));
         let internal: Vec<_> = bus.transactions.iter().filter(|t| matches!(t, Transaction::Internal { .. })).collect();

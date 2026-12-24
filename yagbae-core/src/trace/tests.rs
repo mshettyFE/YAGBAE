@@ -188,7 +188,13 @@ fn backup_entries_print() {
 #[test]
 fn which_backup_commands_change_the_save() {
     use BackupCommand as C;
-    let changes = [C::SramWrite { offset: 0, value: 0 }, C::FlashWrite { offset: 0, value: 0, stored: 0 }, C::FlashEraseSector { offset: 0 }, C::FlashEraseChip, C::EepromWrite { block: 0 }];
+    let changes = [
+        C::SramWrite { offset: 0, value: 0 },
+        C::FlashWrite { offset: 0, value: 0, stored: 0 },
+        C::FlashEraseSector { offset: 0 },
+        C::FlashEraseChip,
+        C::EepromWrite { block: 0 },
+    ];
     let leaves = [
         C::NoChip { offset: 0, value: 0 },
         C::FlashIdMode { on: true },

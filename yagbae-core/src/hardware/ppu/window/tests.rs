@@ -118,8 +118,8 @@ mod drawing {
     use crate::hardware::ppu::Rendering;
     use crate::hardware::ppu::frame::{HEIGHT, WIDTH};
     use crate::hardware::ppu::test_support::{
-        BACKDROP, BG0CNT, BG1CNT, DISPCNT, FRAME, MODE_0, RENDERINGS, SHOW_BG0, SHOW_BG1, VRAM, WIN0_ON, WIN0H, WIN0V, WIN1_ON, WIN1H, WIN1V, WININ,
-        WINOUT, run_to,
+        BACKDROP, BG0CNT, BG1CNT, DISPCNT, FRAME, MODE_0, RENDERINGS, SHOW_BG0, SHOW_BG1, VRAM, WIN0_ON, WIN0H, WIN0V, WIN1_ON, WIN1H, WIN1V, WININ, WINOUT,
+        run_to,
     };
 
     const BACKDROP_COLOR: u16 = 0x7C00;

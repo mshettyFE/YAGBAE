@@ -97,7 +97,7 @@ struct Timer {
     /// `CNT_H`.
     control: u16,
     /// In Scheduling mode, while counting cycles:
-    ///     the counter at time `since`; the current counter is calculated 
+    ///     the counter at time `since`; the current counter is calculated
     /// Polling Mode or not counting:
     ///     the counter itself.
     base: u16,
@@ -126,7 +126,7 @@ pub struct Timers {
     timing: Timing,
 }
 
-/// Whether timer `n` should be counting cycles. 
+/// Whether timer `n` should be counting cycles.
 fn counts_cycles(n: usize, timer: &Timer) -> bool {
     START.flag(timer.control) && !counts_up(n, timer)
 }

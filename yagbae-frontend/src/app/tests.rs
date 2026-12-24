@@ -15,13 +15,7 @@ fn emulator(dir: &std::path::Path) -> Emulator {
 
 /// An emulator built with `config`, for the tests that need a non-default setting (rewind on).
 fn emulator_with(dir: &std::path::Path, config: Config) -> Emulator {
-    let build = Build {
-        rom: B_SELF.to_le_bytes().to_vec(),
-        bios: Vec::new(),
-        skip_boot: true,
-        backup_type: None,
-        rtc: false,
-    };
+    let build = Build { rom: B_SELF.to_le_bytes().to_vec(), bios: Vec::new(), skip_boot: true, backup_type: None, rtc: false };
     let gba = Gba::new(B_SELF.to_le_bytes().to_vec());
     Emulator::new(Setup {
         gba,

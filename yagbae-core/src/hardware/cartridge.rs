@@ -5,20 +5,20 @@ pub(crate) mod flash;
 mod gpio;
 mod rtc;
 
-use super::{KB, MB, load, store};
 use super::memory_map::RomWindow;
+use super::{KB, MB, load, store};
+use crate::bits::{bits, lane, repeat_byte};
+use crate::bus::{Size, Width};
 use crate::state::{BackupState, ChipState};
 use crate::trace::BackupCommand;
-use serde::{Deserialize, Serialize};
+#[cfg(test)]
+pub(super) use eeprom::BUSY_CYCLES;
 use eeprom::{AddressWidth, Eeprom};
 use flash::{Flash, FlashSize};
 use gpio::Gpio;
 use rtc::Rtc;
 pub use rtc::{DateTime, RtcSettings};
-#[cfg(test)]
-pub(super) use eeprom::BUSY_CYCLES;
-use crate::bits::{bits, lane, repeat_byte};
-use crate::bus::{Size, Width};
+use serde::{Deserialize, Serialize};
 
 /// The most a Game Pak can hold: 32 MB, the span of the bus's ROM windows. A longer host image is
 /// truncated (see [`Cartridge::new`]) rather than panicking — the extra bytes are unaddressable.

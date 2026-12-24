@@ -1,12 +1,12 @@
 //! The real-time clock kept beside a game (`<rom name>.clock`): the time it reads and its control
 //! bits. It is **frozen between sessions** — the clock advances in emulated cycles only while
 //! playing, never re-synced to the host clock — so the file is what it read last time, and the
-//! user can edit `time` to set it. The battery is never reported dead. 
+//! user can edit `time` to set it. The battery is never reported dead.
 //!
 use std::path::{Path, PathBuf};
 
-use yagbae_core::{DateTime, RtcSettings};
 use serde::{Deserialize, Serialize};
+use yagbae_core::{DateTime, RtcSettings};
 
 use crate::store::Store;
 

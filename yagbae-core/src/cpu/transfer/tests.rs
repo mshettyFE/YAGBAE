@@ -1,14 +1,14 @@
 //! Load/store execution: addressing modes, widths, misaligned behavior, PC special cases and
 //! bus timing. Programs live at 0, data around 0x800.
 
-use crate::bus::test_bus::{TestBus, Transaction};
-use crate::bus::Size;
 use crate::bus::Access;
+use crate::bus::Size;
+use crate::bus::test_bus::{TestBus, Transaction};
+use crate::cpu::CPU;
 use crate::cpu::instruction::{HalfwordKind, HalfwordOffset, Indexing, ShiftType, TransferOffset};
 use crate::cpu::registers::Reg::*;
 use crate::cpu::test_asm::*;
 use crate::cpu::test_harness::{bus_with_words, run_arm_on};
-use crate::cpu::CPU;
 
 /// Run `program` with R1 = `base` (the usual base register here).
 fn run(bus: TestBus, program: &[u32], steps: usize, base: u32) -> (CPU, TestBus) {

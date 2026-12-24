@@ -99,9 +99,30 @@ pub const GBA_MEMORY_MAP: &[Mapping] = &[
     Mapping { name: "Palette", start: 0x0500_0000, end: 0x0600_0000, period: KB, bus_width: Size::Half, target: Target::Palette },
     Mapping { name: "VRAM", start: 0x0600_0000, end: 0x0700_0000, period: 128 * KB, bus_width: Size::Half, target: Target::Vram },
     Mapping { name: "OAM", start: 0x0700_0000, end: 0x0800_0000, period: KB, bus_width: Size::Word, target: Target::Oam },
-    Mapping { name: "ROM (wait state 0)", start: 0x0800_0000, end: 0x0A00_0000, period: 32 * MB, bus_width: Size::Half, target: Target::Rom { window: RomWindow::Ws0 } },
-    Mapping { name: "ROM (wait state 1)", start: 0x0A00_0000, end: 0x0C00_0000, period: 32 * MB, bus_width: Size::Half, target: Target::Rom { window: RomWindow::Ws1 } },
-    Mapping { name: "ROM (wait state 2)", start: 0x0C00_0000, end: 0x0E00_0000, period: 32 * MB, bus_width: Size::Half, target: Target::Rom { window: RomWindow::Ws2 } },
+    Mapping {
+        name: "ROM (wait state 0)",
+        start: 0x0800_0000,
+        end: 0x0A00_0000,
+        period: 32 * MB,
+        bus_width: Size::Half,
+        target: Target::Rom { window: RomWindow::Ws0 },
+    },
+    Mapping {
+        name: "ROM (wait state 1)",
+        start: 0x0A00_0000,
+        end: 0x0C00_0000,
+        period: 32 * MB,
+        bus_width: Size::Half,
+        target: Target::Rom { window: RomWindow::Ws1 },
+    },
+    Mapping {
+        name: "ROM (wait state 2)",
+        start: 0x0C00_0000,
+        end: 0x0E00_0000,
+        period: 32 * MB,
+        bus_width: Size::Half,
+        target: Target::Rom { window: RomWindow::Ws2 },
+    },
     Mapping { name: "Save", start: 0x0E00_0000, end: 0x1000_0000, period: 64 * KB, bus_width: Size::Byte, target: Target::Save },
 ];
 
@@ -187,14 +208,14 @@ mod tests {
     fn offsets_apply_mirroring() {
         let cases = [
             ("EWRAM", 0x0200_1234, 0x1234),
-            ("EWRAM", 0x0204_1234, 0x1234),     // one 256 KB mirror up
-            ("IWRAM", 0x03FF_FFFC, 0x7FFC),     // last word of the block: last word of IWRAM
-            ("Palette", 0x0500_0400, 0x000),    // 1 KB mirror
-            ("VRAM", 0x0602_0004, 0x0004),      // 128 KB mirror
-            ("VRAM", 0x0601_8000, 0x1_8000),    // the fold to 0x10000 is the VRAM handler's job
+            ("EWRAM", 0x0204_1234, 0x1234),  // one 256 KB mirror up
+            ("IWRAM", 0x03FF_FFFC, 0x7FFC),  // last word of the block: last word of IWRAM
+            ("Palette", 0x0500_0400, 0x000), // 1 KB mirror
+            ("VRAM", 0x0602_0004, 0x0004),   // 128 KB mirror
+            ("VRAM", 0x0601_8000, 0x1_8000), // the fold to 0x10000 is the VRAM handler's job
             ("OAM", 0x07FF_FFFF, 0x3FF),
             ("ROM (wait state 1)", 0x0A00_1234, 0x1234), // each window starts at ROM offset 0
-            ("Save", 0x0E01_0005, 0x0005),      // 64 KB mirror
+            ("Save", 0x0E01_0005, 0x0005),               // 64 KB mirror
             ("IO", 0x0400_0130, 0x130),
         ];
         for (name, addr, offset) in cases {

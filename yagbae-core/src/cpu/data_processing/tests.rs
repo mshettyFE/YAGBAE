@@ -2,9 +2,9 @@
 //! destination. ALU and shifter arithmetic are tested in their own modules; these check the
 //! wiring around them.
 
-use crate::bus::test_bus::{Transaction};
-use crate::bus::Size;
 use crate::bus::Access;
+use crate::bus::Size;
+use crate::bus::test_bus::Transaction;
 use crate::cpu::instruction::{Condition, ShiftType};
 use crate::cpu::registers::{Mode, Reg::*, RegisterAccess};
 use crate::cpu::test_asm::*;
@@ -45,11 +45,7 @@ fn pc_reads_as_plus_8_or_plus_12_with_register_shift() {
     assert_eq!(cpu.read_reg(R0), 0 + 8, "MOV R0, PC at 0");
     assert_eq!(cpu.read_reg(R1), 4 + 8, "ADD R1, PC, #0 at 4");
     assert_eq!(cpu.read_reg(R2), 8 + 12, "MOV R2, PC, LSL R3 at 8 (R3 = 0)");
-    assert!(
-        bus.transactions.contains(&Transaction::Internal { cycles: 1 }),
-        "register-specified shift costs an internal cycle: {:?}",
-        bus.transactions
-    );
+    assert!(bus.transactions.contains(&Transaction::Internal { cycles: 1 }), "register-specified shift costs an internal cycle: {:?}", bus.transactions);
 }
 
 #[test]

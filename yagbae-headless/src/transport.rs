@@ -165,11 +165,7 @@ pub fn encode_frame(data: &[u8]) -> Vec<u8> {
 
 /// The framed packets for one response, in order, ready to write.
 pub fn encode_response(response: &Response) -> Vec<Vec<u8>> {
-    response
-        .packets
-        .iter()
-        .map(|reply| encode_frame(&encode_reply(reply)))
-        .collect()
+    response.packets.iter().map(|reply| encode_frame(&encode_reply(reply))).collect()
 }
 
 /// One `Reply` as packet data (before framing).
@@ -254,11 +250,7 @@ fn hex_digit(byte: u8) -> Option<u8> {
 
 /// Serve RSP over `input`/`output` until the client detaches (`D`/`k`) or `input` ends.
 /// Acknowledgements (and `QStartNoAckMode`) are honoured.
-pub fn run(
-    session: &mut Session,
-    mut input: impl Read,
-    mut output: impl Write,
-) -> io::Result<()> {
+pub fn run(session: &mut Session, mut input: impl Read, mut output: impl Write) -> io::Result<()> {
     let mut decoder = Decoder::new();
     let mut no_ack = false;
     let mut chunk = [0u8; PACKET_SIZE];
@@ -323,7 +315,7 @@ mod tests {
     use super::*;
     use yagbae_core::profile::{AccessKey, AccessKind};
     use yagbae_core::state::Size;
-    use yagbae_core::test_rng::{seeded, RngExt};
+    use yagbae_core::test_rng::{RngExt, seeded};
     use yagbae_core::watch::{Master, WatchHit};
 
     /// Feed `bytes` and collect every event.
@@ -388,14 +380,8 @@ mod tests {
         assert_eq!(encode_reply(&Reply::Data(vec![0xAB, 0xCD])), b"abcd");
         assert_eq!(encode_reply(&Reply::Console("hi".into())), b"O6869");
         assert_eq!(encode_reply(&Reply::Raw(b"QC1".to_vec())), b"QC1");
-        assert_eq!(
-            encode_reply(&Reply::Xfer { more: true, bytes: vec![0x01] }),
-            b"m\x01"
-        );
-        assert_eq!(
-            encode_reply(&Reply::Xfer { more: false, bytes: vec![0x01] }),
-            b"l\x01"
-        );
+        assert_eq!(encode_reply(&Reply::Xfer { more: true, bytes: vec![0x01] }), b"m\x01");
+        assert_eq!(encode_reply(&Reply::Xfer { more: false, bytes: vec![0x01] }), b"l\x01");
     }
 
     #[test]
@@ -403,28 +389,16 @@ mod tests {
         assert_eq!(encode_reply(&Reply::Stop(StopReply::Trap)), b"T05");
         assert_eq!(encode_reply(&Reply::Stop(StopReply::Break)), b"T05swbreak:;");
         assert_eq!(encode_reply(&Reply::Stop(StopReply::Interrupt)), b"T02");
-        let hit = WatchHit {
-            by: Master::Cpu { pc: 0x0800_0000 },
-            access: AccessKey {
-                address: 0x0400_0004,
-                size: Size::Half,
-                kind: AccessKind::Write,
-            },
-            value: 0,
-        };
-        assert_eq!(
-            encode_reply(&Reply::Stop(StopReply::Watch(hit))),
-            b"T05watch:4000004;"
-        );
+        let hit =
+            WatchHit { by: Master::Cpu { pc: 0x0800_0000 }, access: AccessKey { address: 0x0400_0004, size: Size::Half, kind: AccessKind::Write }, value: 0 };
+        assert_eq!(encode_reply(&Reply::Stop(StopReply::Watch(hit))), b"T05watch:4000004;");
     }
 
     /// A whole response frames each packet, and the `Data` packet round-trips through the
     /// decoder.
     #[test]
     fn response_frames_each_packet() {
-        let response = Response {
-            packets: vec![Reply::Data(vec![0x00, 0xFF]), Reply::Ok],
-        };
+        let response = Response { packets: vec![Reply::Data(vec![0x00, 0xFF]), Reply::Ok] };
         let framed = encode_response(&response);
         assert_eq!(framed.len(), 2);
         assert_eq!(decode(&framed[0]), [Event::Packet(b"00ff".to_vec())]);

@@ -4,10 +4,10 @@
 pub mod test_bus;
 
 #[derive(serde::Serialize, serde::Deserialize, Clone, Copy, Debug, PartialEq, Eq, Default)]
-pub enum Access{
+pub enum Access {
     NonSeq,
-    #[default] 
-    Seq
+    #[default]
+    Seq,
 }
 
 /// The size of something on the bus: an access (how much it moves) or a device's data bus
@@ -74,7 +74,7 @@ pub struct Timed<T> {
     pub cycles: u32,
 }
 
-pub trait Bus{
+pub trait Bus {
     fn read8(&mut self, addr: u32, access: Access) -> Timed<u8>;
     fn read16(&mut self, addr: u32, access: Access) -> Timed<u16>;
     fn read32(&mut self, addr: u32, access: Access) -> Timed<u32>;

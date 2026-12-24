@@ -1,5 +1,5 @@
-use super::*;
 use super::super::rtc::{DateTime, RtcSettings};
+use super::*;
 
 const START: DateTime = DateTime { year: 2024, month: 2, day: 29, hour: 13, minute: 45, second: 30 };
 

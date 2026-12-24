@@ -1,5 +1,5 @@
 //! The serial EEPROM (512 bytes or 8 KB): one bit per access, on bit 0 of the data bus.
-//! GBATEK "GBA Cart Backup EEPROM". 
+//! GBATEK "GBA Cart Backup EEPROM".
 //!
 //! The game writes a command a bit at a time, then reads. A read request is `1 1`, the
 //! address (MSB first), `0`; the reads that follow return 4 bits to ignore, then the block's
@@ -75,8 +75,15 @@ impl AddressWidth {
 /// A complete command, decoded.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Command {
-    Read { width: AddressWidth, block: usize },
-    Write { width: AddressWidth, block: usize, data: [u8; BLOCK_BYTES] },
+    Read {
+        width: AddressWidth,
+        block: usize,
+    },
+    Write {
+        width: AddressWidth,
+        block: usize,
+        data: [u8; BLOCK_BYTES],
+    },
     /// A length no command has, the wrong start bits, or the other width than the first
     /// command's.
     Invalid,

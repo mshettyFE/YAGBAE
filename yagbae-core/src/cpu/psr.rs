@@ -10,8 +10,8 @@
 use std::fmt;
 
 use super::registers::Mode;
-use crate::field::Field;
 use super::unpredictable;
+use crate::field::Field;
 
 const N: Field = Field::bit(31);
 const Z: Field = Field::bit(30);
@@ -76,12 +76,7 @@ impl Psr {
     /// Every field from `bits`, except the mode, which the caller has already decided.
     fn with_mode(bits: u32, mode: Mode) -> Psr {
         Psr {
-            flags: Flags {
-                n: N.flag(bits),
-                z: Z.flag(bits),
-                c: C.flag(bits),
-                v: V.flag(bits),
-            },
+            flags: Flags { n: N.flag(bits), z: Z.flag(bits), c: C.flag(bits), v: V.flag(bits) },
             irq_disabled: I.flag(bits),
             fiq_disabled: F.flag(bits),
             thumb: T.flag(bits),

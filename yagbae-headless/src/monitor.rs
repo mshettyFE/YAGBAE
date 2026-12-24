@@ -138,12 +138,7 @@ pub enum Condition {
     Pc(u32),
     Read { addr: u32, count: u32 },
     Write { addr: u32, count: u32 },
-    Mem {
-        size: Size,
-        addr: u32,
-        equal: bool,
-        value: u32,
-    },
+    Mem { size: Size, addr: u32, equal: bool, value: u32 },
     Vcount(u16),
     Irq,
 }
@@ -200,13 +195,7 @@ impl std::fmt::Display for StopLine {
                     AccessKind::Read => 'r',
                     _ => 'w',
                 };
-                write!(
-                    f,
-                    "watch {direction} {} {:#x} = {:#x} by ",
-                    hit.access.size.bytes(),
-                    hit.access.address,
-                    hit.value,
-                )?;
+                write!(f, "watch {direction} {} {:#x} = {:#x} by ", hit.access.size.bytes(), hit.access.address, hit.value,)?;
                 match hit.by {
                     Master::Cpu { pc } => write!(f, "cpu pc={pc:#x}")?,
                     Master::Dma { channel } => write!(f, "dma{channel}")?,
@@ -285,9 +274,7 @@ impl<'a> Args<'a> {
     }
 
     pub fn number_u32(&mut self) -> Result<u32, Refusal> {
-        let word = self
-            .next_word()
-            .ok_or_else(|| Refusal::new("expected a number"))?;
+        let word = self.next_word().ok_or_else(|| Refusal::new("expected a number"))?;
         let number = parse_number(word)?;
         u32::try_from(number).map_err(|_| Refusal::new(format!("`{word}` is out of range")))
     }
@@ -324,18 +311,13 @@ fn parse_button(word: &str) -> Result<Button, Refusal> {
 }
 
 fn parse_timeline_ring(word: &str) -> Result<TimelineRing, Refusal> {
-    TimelineRing::ALL
-        .into_iter()
-        .find(|ring| ring.name() == word)
-        .ok_or_else(|| Refusal::new(format!("unknown timeline kind `{word}`")))
+    TimelineRing::ALL.into_iter().find(|ring| ring.name() == word).ok_or_else(|| Refusal::new(format!("unknown timeline kind `{word}`")))
 }
 
 impl Condition {
     /// A `until` condition: a keyword fixes how many operands follow it.
     fn parse(args: &mut Args) -> Result<Condition, Refusal> {
-        let kind = args
-            .next_word()
-            .ok_or_else(|| Refusal::new("expected a condition"))?;
+        let kind = args.next_word().ok_or_else(|| Refusal::new("expected a condition"))?;
         match kind {
             "pc" => Ok(Condition::Pc(args.address()?)),
             "read" => {
@@ -355,30 +337,20 @@ impl Condition {
                     _ => Size::Word,
                 };
                 let addr = args.address()?;
-                let operator = args
-                    .next_word()
-                    .ok_or_else(|| Refusal::new("expected `==` or `!=`"))?;
+                let operator = args.next_word().ok_or_else(|| Refusal::new("expected `==` or `!=`"))?;
                 let equal = match operator {
                     "==" => true,
                     "!=" => false,
                     _ => {
-                        return Err(Refusal::new(format!(
-                            "expected `==` or `!=`, got `{operator}`"
-                        )));
+                        return Err(Refusal::new(format!("expected `==` or `!=`, got `{operator}`")));
                     }
                 };
                 let value = args.number_u32()?;
-                Ok(Condition::Mem {
-                    size,
-                    addr,
-                    equal,
-                    value,
-                })
+                Ok(Condition::Mem { size, addr, equal, value })
             }
             "vcount" => {
                 let line = args.number_u32()?;
-                let line =
-                    u16::try_from(line).map_err(|_| Refusal::new("scanline out of range"))?;
+                let line = u16::try_from(line).map_err(|_| Refusal::new("scanline out of range"))?;
                 Ok(Condition::Vcount(line))
             }
             "irq" => Ok(Condition::Irq),
@@ -398,9 +370,7 @@ With no argument, list every command: its name, then a one-line description. Wit
 name, print that command's syntax, arguments with their defaults, output, and an example.";
     pub const EXAMPLE: &str = "help frame";
     pub fn parse(args: &mut Args) -> Result<Monitor, Refusal> {
-        Ok(Monitor::Help {
-            command: args.next_word().map(str::to_string),
-        })
+        Ok(Monitor::Help { command: args.next_word().map(str::to_string) })
     }
 }
 
@@ -481,9 +451,7 @@ release to settle. Ends with a stop line.
 Sugar for: keys <buttons>; frame n; keys; frame 2.";
     pub const EXAMPLE: &str = "press A";
     pub fn parse(args: &mut Args) -> Result<Monitor, Refusal> {
-        let word = args
-            .next_word()
-            .ok_or_else(|| Refusal::new("press needs a button"))?;
+        let word = args.next_word().ok_or_else(|| Refusal::new("press needs a button"))?;
         let mut buttons = Vec::new();
         for part in word.split('+') {
             buttons.push(parse_button(part)?);
@@ -548,12 +516,8 @@ Print the device's snapshot, one field per line as `path: value` (`timers[0].rel
 Names: ppu apu irq timers dma keypad sched waits backup";
     pub const EXAMPLE: &str = "device ppu";
     pub fn parse(args: &mut Args) -> Result<Monitor, Refusal> {
-        let name = args
-            .next_word()
-            .ok_or_else(|| Refusal::new("device needs a name"))?;
-        Device::from_name(name)
-            .map(|device| Monitor::Device { device })
-            .ok_or_else(|| Refusal::new(format!("unknown device `{name}`")))
+        let name = args.next_word().ok_or_else(|| Refusal::new("device needs a name"))?;
+        Device::from_name(name).map(|device| Monitor::Device { device }).ok_or_else(|| Refusal::new(format!("unknown device `{name}`")))
     }
 }
 
@@ -594,12 +558,8 @@ Write the current frame as PNG to `<dir>/<name>.png` and print the path, where `
 `--dir` directory. The name is a bare file name: no `/`, no `..`.";
     pub const EXAMPLE: &str = "shot frame";
     pub fn parse(args: &mut Args) -> Result<Monitor, Refusal> {
-        let name = args
-            .next_word()
-            .ok_or_else(|| Refusal::new("shot needs a name"))?;
-        Ok(Monitor::Shot {
-            name: name.to_string(),
-        })
+        let name = args.next_word().ok_or_else(|| Refusal::new("shot needs a name"))?;
+        Ok(Monitor::Shot { name: name.to_string() })
     }
 }
 
@@ -670,9 +630,7 @@ kinds, one per line.";
         match args.peek() {
             Some("on") => {
                 args.next_word();
-                Ok(Monitor::TimelineOn {
-                    capacity: parse_sizes(args)?,
-                })
+                Ok(Monitor::TimelineOn { capacity: parse_sizes(args)? })
             }
             Some("off") => {
                 args.next_word();
@@ -695,9 +653,7 @@ kinds, one per line.";
     fn parse_sizes(args: &mut Args) -> Result<TimelineCapacity, Refusal> {
         let mut capacity = TimelineCapacity::default();
         while let Some(word) = args.next_word() {
-            let (ring, size) = word
-                .split_once('=')
-                .ok_or_else(|| Refusal::new(format!("expected `<kind>=<n>`, got `{word}`")))?;
+            let (ring, size) = word.split_once('=').ok_or_else(|| Refusal::new(format!("expected `<kind>=<n>`, got `{word}`")))?;
             let ring = parse_timeline_ring(ring)?;
             let size = parse_number(size)?;
             let size = usize::try_from(size).map_err(|_| Refusal::new("ring size out of range"))?;
@@ -718,19 +674,12 @@ Save or load a snapshot of the whole machine, in memory. Slots are names, and la
 session.";
     pub const EXAMPLE: &str = "state save before";
     pub fn parse(args: &mut Args) -> Result<Monitor, Refusal> {
-        let operation = args
-            .next_word()
-            .ok_or_else(|| Refusal::new("state needs `save` or `load`"))?;
-        let slot = args
-            .next_word()
-            .ok_or_else(|| Refusal::new("state needs a slot"))?
-            .to_string();
+        let operation = args.next_word().ok_or_else(|| Refusal::new("state needs `save` or `load`"))?;
+        let slot = args.next_word().ok_or_else(|| Refusal::new("state needs a slot"))?.to_string();
         match operation {
             "save" => Ok(Monitor::StateSave { slot }),
             "load" => Ok(Monitor::StateLoad { slot }),
-            _ => Err(Refusal::new(format!(
-                "state takes `save` or `load`, not `{operation}`"
-            ))),
+            _ => Err(Refusal::new(format!("state takes `save` or `load`, not `{operation}`"))),
         }
     }
 }
@@ -745,10 +694,7 @@ Write the backup's contents to `<dir>/<name>.sav` and print the path, where `<di
 `--dir` directory. The name is a bare file name: no `/`, no `..`.";
     pub const EXAMPLE: &str = "save cool";
     pub fn parse(args: &mut Args) -> Result<Monitor, Refusal> {
-        let name = args
-            .next_word()
-            .ok_or_else(|| Refusal::new("save needs a name"))?
-            .to_string();
+        let name = args.next_word().ok_or_else(|| Refusal::new("save needs a name"))?.to_string();
         Ok(Monitor::Save { name })
     }
 }
@@ -765,10 +711,7 @@ the machine to each recorded change's cycle, apply its buttons, and carry on to 
 end. The name is a bare file name: no `/`, no `..`. Ends with a stop line.";
     pub const EXAMPLE: &str = "replay run";
     pub fn parse(args: &mut Args) -> Result<Monitor, Refusal> {
-        let name = args
-            .next_word()
-            .ok_or_else(|| Refusal::new("replay needs a name"))?
-            .to_string();
+        let name = args.next_word().ok_or_else(|| Refusal::new("replay needs a name"))?.to_string();
         Ok(Monitor::Replay { name })
     }
 }
@@ -787,111 +730,21 @@ pub struct Spec {
 }
 
 pub static COMMANDS: &[Spec] = &[
-    Spec {
-        name: "help",
-        summary: help::SUMMARY,
-        help: help::HELP,
-        example: help::EXAMPLE,
-        parse: help::parse,
-    },
-    Spec {
-        name: "frame",
-        summary: frame::SUMMARY,
-        help: frame::HELP,
-        example: frame::EXAMPLE,
-        parse: frame::parse,
-    },
-    Spec {
-        name: "until",
-        summary: until::SUMMARY,
-        help: until::HELP,
-        example: until::EXAMPLE,
-        parse: until::parse,
-    },
-    Spec {
-        name: "keys",
-        summary: keys::SUMMARY,
-        help: keys::HELP,
-        example: keys::EXAMPLE,
-        parse: keys::parse,
-    },
-    Spec {
-        name: "press",
-        summary: press::SUMMARY,
-        help: press::HELP,
-        example: press::EXAMPLE,
-        parse: press::parse,
-    },
-    Spec {
-        name: "cpu",
-        summary: cpu::SUMMARY,
-        help: cpu::HELP,
-        example: cpu::EXAMPLE,
-        parse: cpu::parse,
-    },
-    Spec {
-        name: "disasm",
-        summary: disasm::SUMMARY,
-        help: disasm::HELP,
-        example: disasm::EXAMPLE,
-        parse: disasm::parse,
-    },
-    Spec {
-        name: "device",
-        summary: device::SUMMARY,
-        help: device::HELP,
-        example: device::EXAMPLE,
-        parse: device::parse,
-    },
-    Spec {
-        name: "text",
-        summary: text::SUMMARY,
-        help: text::HELP,
-        example: text::EXAMPLE,
-        parse: text::parse,
-    },
-    Spec {
-        name: "shot",
-        summary: shot::SUMMARY,
-        help: shot::HELP,
-        example: shot::EXAMPLE,
-        parse: shot::parse,
-    },
-    Spec {
-        name: "wav",
-        summary: wav::SUMMARY,
-        help: wav::HELP,
-        example: wav::EXAMPLE,
-        parse: wav::parse,
-    },
-    Spec {
-        name: "timeline",
-        summary: timeline::SUMMARY,
-        help: timeline::HELP,
-        example: timeline::EXAMPLE,
-        parse: timeline::parse,
-    },
-    Spec {
-        name: "state",
-        summary: state::SUMMARY,
-        help: state::HELP,
-        example: state::EXAMPLE,
-        parse: state::parse,
-    },
-    Spec {
-        name: "save",
-        summary: save::SUMMARY,
-        help: save::HELP,
-        example: save::EXAMPLE,
-        parse: save::parse,
-    },
-    Spec {
-        name: "replay",
-        summary: replay::SUMMARY,
-        help: replay::HELP,
-        example: replay::EXAMPLE,
-        parse: replay::parse,
-    },
+    Spec { name: "help", summary: help::SUMMARY, help: help::HELP, example: help::EXAMPLE, parse: help::parse },
+    Spec { name: "frame", summary: frame::SUMMARY, help: frame::HELP, example: frame::EXAMPLE, parse: frame::parse },
+    Spec { name: "until", summary: until::SUMMARY, help: until::HELP, example: until::EXAMPLE, parse: until::parse },
+    Spec { name: "keys", summary: keys::SUMMARY, help: keys::HELP, example: keys::EXAMPLE, parse: keys::parse },
+    Spec { name: "press", summary: press::SUMMARY, help: press::HELP, example: press::EXAMPLE, parse: press::parse },
+    Spec { name: "cpu", summary: cpu::SUMMARY, help: cpu::HELP, example: cpu::EXAMPLE, parse: cpu::parse },
+    Spec { name: "disasm", summary: disasm::SUMMARY, help: disasm::HELP, example: disasm::EXAMPLE, parse: disasm::parse },
+    Spec { name: "device", summary: device::SUMMARY, help: device::HELP, example: device::EXAMPLE, parse: device::parse },
+    Spec { name: "text", summary: text::SUMMARY, help: text::HELP, example: text::EXAMPLE, parse: text::parse },
+    Spec { name: "shot", summary: shot::SUMMARY, help: shot::HELP, example: shot::EXAMPLE, parse: shot::parse },
+    Spec { name: "wav", summary: wav::SUMMARY, help: wav::HELP, example: wav::EXAMPLE, parse: wav::parse },
+    Spec { name: "timeline", summary: timeline::SUMMARY, help: timeline::HELP, example: timeline::EXAMPLE, parse: timeline::parse },
+    Spec { name: "state", summary: state::SUMMARY, help: state::HELP, example: state::EXAMPLE, parse: state::parse },
+    Spec { name: "save", summary: save::SUMMARY, help: save::HELP, example: save::EXAMPLE, parse: save::parse },
+    Spec { name: "replay", summary: replay::SUMMARY, help: replay::HELP, example: replay::EXAMPLE, parse: replay::parse },
 ];
 
 fn find(name: &str) -> Option<&'static Spec> {
@@ -986,33 +839,13 @@ mod tests {
     fn until_conditions_and_max() {
         assert_eq!(
             parse("until read 0x04000004 count 2 max 10").unwrap(),
-            Monitor::Until {
-                condition: Condition::Read {
-                    addr: 0x0400_0004,
-                    count: 2,
-                },
-                max: 10,
-            }
+            Monitor::Until { condition: Condition::Read { addr: 0x0400_0004, count: 2 }, max: 10 }
         );
         assert_eq!(
             parse("until mem16 0x04000208 == 0").unwrap(),
-            Monitor::Until {
-                condition: Condition::Mem {
-                    size: Size::Half,
-                    addr: 0x0400_0208,
-                    equal: true,
-                    value: 0,
-                },
-                max: 600,
-            }
+            Monitor::Until { condition: Condition::Mem { size: Size::Half, addr: 0x0400_0208, equal: true, value: 0 }, max: 600 }
         );
-        assert_eq!(
-            parse("until irq").unwrap(),
-            Monitor::Until {
-                condition: Condition::Irq,
-                max: 600,
-            }
-        );
+        assert_eq!(parse("until irq").unwrap(), Monitor::Until { condition: Condition::Irq, max: 600 });
     }
 
     #[test]
@@ -1028,35 +861,15 @@ mod tests {
 
     #[test]
     fn input_commands() {
-        assert_eq!(
-            parse("keys A B").unwrap(),
-            Monitor::Keys {
-                buttons: vec![Button::A, Button::B],
-            }
-        );
-        assert_eq!(
-            parse("press Up+A 1").unwrap(),
-            Monitor::Press {
-                buttons: vec![Button::Up, Button::A],
-                frames: 1,
-            }
-        );
+        assert_eq!(parse("keys A B").unwrap(), Monitor::Keys { buttons: vec![Button::A, Button::B] });
+        assert_eq!(parse("press Up+A 1").unwrap(), Monitor::Press { buttons: vec![Button::Up, Button::A], frames: 1 });
     }
 
     #[test]
     fn wav_solo_names_a_source() {
-        assert_eq!(
-            parse("wav clip 120 solo ch1").unwrap(),
-            Monitor::Wav { name: "clip".into(), frames: 120, solo: Some(Source::Psg(0)) }
-        );
-        assert_eq!(
-            parse("wav clip solo b").unwrap(),
-            Monitor::Wav { name: "clip".into(), frames: 60, solo: Some(Source::Fifo(1)) }
-        );
-        assert_eq!(
-            parse("wav clip").unwrap(),
-            Monitor::Wav { name: "clip".into(), frames: 60, solo: None }
-        );
+        assert_eq!(parse("wav clip 120 solo ch1").unwrap(), Monitor::Wav { name: "clip".into(), frames: 120, solo: Some(Source::Psg(0)) });
+        assert_eq!(parse("wav clip solo b").unwrap(), Monitor::Wav { name: "clip".into(), frames: 60, solo: Some(Source::Fifo(1)) });
+        assert_eq!(parse("wav clip").unwrap(), Monitor::Wav { name: "clip".into(), frames: 60, solo: None });
         assert!(parse("wav clip 120 solo ch9").is_err());
     }
 
@@ -1064,24 +877,9 @@ mod tests {
     fn timeline_forms() {
         let mut capacity = TimelineCapacity::default();
         capacity.set(TimelineRing::Events, 1024);
-        assert_eq!(
-            parse("timeline on events=1024").unwrap(),
-            Monitor::TimelineOn { capacity }
-        );
+        assert_eq!(parse("timeline on events=1024").unwrap(), Monitor::TimelineOn { capacity });
         assert_eq!(parse("timeline off").unwrap(), Monitor::TimelineOff);
-        assert_eq!(
-            parse("timeline 8 events io").unwrap(),
-            Monitor::TimelineTail {
-                count: 8,
-                rings: vec![TimelineRing::Events, TimelineRing::Io],
-            }
-        );
-        assert_eq!(
-            parse("timeline").unwrap(),
-            Monitor::TimelineTail {
-                count: 32,
-                rings: vec![],
-            }
-        );
+        assert_eq!(parse("timeline 8 events io").unwrap(), Monitor::TimelineTail { count: 8, rings: vec![TimelineRing::Events, TimelineRing::Io] });
+        assert_eq!(parse("timeline").unwrap(), Monitor::TimelineTail { count: 32, rings: vec![] });
     }
 }

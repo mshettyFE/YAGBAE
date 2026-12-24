@@ -64,7 +64,7 @@ impl Scheduler {
         self.push(event, at);
     }
 
-    /// Queue `event` for time `at`, keeping any pending occurrences. 
+    /// Queue `event` for time `at`, keeping any pending occurrences.
     /// Use with polling mode, since
     /// an event that happens every line is found once per line, and several lines can pass
     /// between sync points: each occurrence must be handled, in order.

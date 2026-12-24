@@ -163,15 +163,18 @@ fn the_snapshot_decodes_keycnt() {
     let mut hw = Hardware::default();
     hw.write16(KEYCNT_ADDR, 1 << 14 | WATCH_A_B, Access::NonSeq); // IRQ, OR
     hw.set_keys([Button::A].into_iter().collect());
-    assert_eq!(hw.keypad_state(), KeypadState {
-        held: [Button::A].into_iter().collect(),
-        keyinput: 0x03FF & !1,
-        control: 0x4003,
-        watched: [Button::A, Button::B].into_iter().collect(),
-        irq: true,
-        all_watched: false,
-        condition: true,
-    });
+    assert_eq!(
+        hw.keypad_state(),
+        KeypadState {
+            held: [Button::A].into_iter().collect(),
+            keyinput: 0x03FF & !1,
+            control: 0x4003,
+            watched: [Button::A, Button::B].into_iter().collect(),
+            irq: true,
+            all_watched: false,
+            condition: true,
+        }
+    );
     hw.write16(KEYCNT_ADDR, 1 << 15 | WATCH_A_B, Access::NonSeq); // no IRQ, AND
     let state = hw.keypad_state();
     assert_eq!((state.irq, state.all_watched, state.condition), (false, true, false));

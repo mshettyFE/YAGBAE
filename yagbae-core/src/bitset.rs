@@ -20,7 +20,7 @@ pub trait Member: Copy + fmt::Debug + 'static {
     fn position(self) -> u32;
 }
 
-/// A set of `E`s, as a register holds them: bit `n` set = `E::ALL[n]` in the set. 
+/// A set of `E`s, as a register holds them: bit `n` set = `E::ALL[n]` in the set.
 pub struct BitSet<E> {
     bits: u16,
     member: PhantomData<E>,

@@ -6,7 +6,7 @@
 //! ARM7TDMI behavior that isn't obvious:
 //! - Misaligned LDR reads the aligned word and rotates it right by 8 * (address & 3).
 //!   Misaligned LDRH rotates the halfword right by 8; misaligned LDRSH behaves like LDRSB of
-//!   the addressed byte. 
+//!   the addressed byte.
 //! - STR of PC stores this instruction + 12.
 //! - LDR with writeback and Rd = Rn: the loaded value wins over the written-back address.
 //! - LDR into PC branches; on ARMv4 bit 0 does not switch to THUMB.
@@ -15,11 +15,11 @@
 //! write, SWP a read, a write and an internal cycle. All of them make the next fetch
 //! non-sequential.
 
+use super::CPU;
 use super::instruction::{HalfwordKind, HalfwordOffset, HalfwordTransfer, Indexing, SingleTransfer, Swap, TransferOffset};
 use super::registers::Reg;
 use super::shifter::shift_by_immediate;
 use super::unpredictable;
-use super::CPU;
 use crate::bus::{Access, Bus, Size, Width};
 
 impl CPU {
@@ -36,11 +36,7 @@ impl CPU {
         let (addr, writeback) = self.transfer_address(rn, indexing, offset);
 
         if load {
-            let value = if byte {
-                bus.read8(addr, Access::NonSeq).value as u32
-            } else {
-                rotate_misaligned(bus.read32(addr, Access::NonSeq).value, addr)
-            };
+            let value = if byte { bus.read8(addr, Access::NonSeq).value as u32 } else { rotate_misaligned(bus.read32(addr, Access::NonSeq).value, addr) };
             self.finish_load(bus, rn, writeback, rd, value);
         } else {
             let value = self.store_value(rd);
@@ -63,13 +59,9 @@ impl CPU {
 
         if load {
             let value = match kind {
-                HalfwordKind::UnsignedHalfword => {
-                    rotate_misaligned(bus.read16(addr, Access::NonSeq).value, addr)
-                }
+                HalfwordKind::UnsignedHalfword => rotate_misaligned(bus.read16(addr, Access::NonSeq).value, addr),
                 HalfwordKind::SignedByte => bus.read8(addr, Access::NonSeq).value as i8 as i32 as u32,
-                HalfwordKind::SignedHalfword if addr & 1 != 0 => {
-                    bus.read8(addr, Access::NonSeq).value as i8 as i32 as u32
-                }
+                HalfwordKind::SignedHalfword if addr & 1 != 0 => bus.read8(addr, Access::NonSeq).value as i8 as i32 as u32,
                 HalfwordKind::SignedHalfword => bus.read16(addr, Access::NonSeq).value as i16 as i32 as u32,
             };
             self.finish_load(bus, rn, writeback, rd, value);
@@ -107,11 +99,7 @@ impl CPU {
     fn transfer_address(&self, rn: Reg, indexing: Indexing, offset: u32) -> (u32, Option<u32>) {
         let base = self.read_reg(rn);
         let offset_addr = if indexing.up { base.wrapping_add(offset) } else { base.wrapping_sub(offset) };
-        if indexing.pre_index {
-            (offset_addr, indexing.writeback.then_some(offset_addr))
-        } else {
-            (base, Some(offset_addr))
-        }
+        if indexing.pre_index { (offset_addr, indexing.writeback.then_some(offset_addr)) } else { (base, Some(offset_addr)) }
     }
 
     /// The value a store writes from Rd: PC stores this instruction + 12.
@@ -139,7 +127,6 @@ impl CPU {
             self.write_back_base(rn, addr);
         }
     }
-
 }
 
 /// A misaligned load's result, as the ARM7TDMI gives it: the bus returns the aligned `value`

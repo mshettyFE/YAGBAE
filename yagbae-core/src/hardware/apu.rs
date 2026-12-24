@@ -16,24 +16,24 @@ use super::clocked::{Clocked, Signals, Timing};
 use super::dma::Dma;
 use super::io::ByteMask;
 use super::scheduler::Scheduler;
-use crate::field::Field;
 use crate::audio::Source;
+use crate::field::Field;
 use crate::state::{ApuState, ChannelState, FifoState};
 
 mod envelope;
 mod frame_sequencer;
-mod level;
 mod length;
+mod level;
 mod mixer;
-mod sample_clocks;
 mod noise;
+mod sample_clocks;
 mod square;
 mod sweep;
 mod wave;
-use frame_sequencer::{SoundFrameSequencer, FRAME_CYCLES};
+use frame_sequencer::{FRAME_CYCLES, SoundFrameSequencer};
 use length::Length;
-use sample_clocks::SampleClocks;
 use noise::Noise;
+use sample_clocks::SampleClocks;
 use square::Square;
 use sweep::Sweep;
 use wave::{WaveMode, WaveRam};
@@ -472,11 +472,7 @@ impl Apu {
                 let (index, register) = register(offset);
                 let value = self.stored[index] & register.readable;
                 // `SOUNDCNT_X`'s channel status bits come from the channels, not a write.
-                if offset == SOUNDCNT_X {
-                    value | self.status()
-                } else {
-                    value
-                }
+                if offset == SOUNDCNT_X { value | self.status() } else { value }
             }
             _ => unreachable!("no APU register at IO offset {offset:#x}"),
         }
@@ -749,9 +745,15 @@ impl Clocked for Apu {
                     }
                 }
                 if tick.envelope {
-                    if self.playing[0] { self.ch1.envelope_step(); }
-                    if self.playing[1] { self.ch2.envelope_step(); }
-                    if self.playing[3] { self.ch4.envelope_step(); }
+                    if self.playing[0] {
+                        self.ch1.envelope_step();
+                    }
+                    if self.playing[1] {
+                        self.ch2.envelope_step();
+                    }
+                    if self.playing[3] {
+                        self.ch4.envelope_step();
+                    }
                 }
                 if tick.sweep && self.playing[0] {
                     self.sweep_tick();

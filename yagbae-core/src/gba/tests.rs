@@ -6,7 +6,7 @@ use crate::cpu::CARTRIDGE_ENTRY;
 
 const LINE: u64 = 1232;
 const FRAME: u64 = LINE * 228;
-const WIGGLE_ROOM:u64 = 20;
+const WIGGLE_ROOM: u64 = 20;
 
 /// ARM opcodes, little-endian, as a ROM image.
 fn rom(opcodes: &[u32]) -> Vec<u8> {
@@ -307,10 +307,14 @@ mod timeline {
         let mut gba = Gba::new(rom(&[MOV_R0_IO, LDRH_R1_DISPSTAT, B_SELF]));
         gba.enable_timeline(TimelineCapacity::all(100));
         gba.run(2);
-        let io: Vec<IoAccess> = gba.timeline().iter().filter_map(|e| match e.kind {
-            TimelineKind::Io(access) => Some(access),
-            _ => None,
-        }).collect();
+        let io: Vec<IoAccess> = gba
+            .timeline()
+            .iter()
+            .filter_map(|e| match e.kind {
+                TimelineKind::Io(access) => Some(access),
+                _ => None,
+            })
+            .collect();
         assert_eq!(io, [IoAccess { direction: IoDirection::Read, offset: 0x004, size: Size::Half, value: gba.cpu_state().registers[1] }]);
     }
 
@@ -324,16 +328,19 @@ mod timeline {
         let mut gba = Gba::new(rom(&[MOV_R0_IO, LDRH_R1_DISPSTAT, B_SELF]));
         gba.enable_timeline(TimelineCapacity::all(100));
         gba.run(2);
-        let summary: Vec<String> = gba.timeline().iter().map(|e| match e.kind {
-            TimelineKind::Cpu(CpuStep { kind: StepKind::Instruction, address, opcode, .. }) => format!("cpu {address:#x} {opcode:08x}"),
-            TimelineKind::Io(access) => format!("io {:#x}", access.offset),
-            other => format!("{other:?}"),
-        }).collect();
-        assert_eq!(summary, [
-            format!("cpu {CARTRIDGE_ENTRY:#x} {MOV_R0_IO:08x}"),
-            format!("cpu {:#x} {LDRH_R1_DISPSTAT:08x}", CARTRIDGE_ENTRY + 4),
-            "io 0x4".to_string(),
-        ]);
+        let summary: Vec<String> = gba
+            .timeline()
+            .iter()
+            .map(|e| match e.kind {
+                TimelineKind::Cpu(CpuStep { kind: StepKind::Instruction, address, opcode, .. }) => format!("cpu {address:#x} {opcode:08x}"),
+                TimelineKind::Io(access) => format!("io {:#x}", access.offset),
+                other => format!("{other:?}"),
+            })
+            .collect();
+        assert_eq!(
+            summary,
+            [format!("cpu {CARTRIDGE_ENTRY:#x} {MOV_R0_IO:08x}"), format!("cpu {:#x} {LDRH_R1_DISPSTAT:08x}", CARTRIDGE_ENTRY + 4), "io 0x4".to_string(),]
+        );
     }
 
     /// A step that takes an IRQ is recorded as such, at the instruction it didn't run.
@@ -723,12 +730,16 @@ mod dma {
         let mut gba = enabling_program();
         gba.enable_timeline(TimelineCapacity::all(100));
         gba.run(9);
-        let summary: Vec<String> = gba.timeline().iter().filter_map(|e| match e.kind {
-            TimelineKind::Cpu(step) => Some(format!("cpu {:#x}", step.address)),
-            TimelineKind::Io(access) => Some(format!("io {:#x}", access.offset)),
-            TimelineKind::Dma(DmaStep { channel, source, destination, .. }) => Some(format!("dma{channel} {source:#x} -> {destination:#x}")),
-            TimelineKind::Event(_) | TimelineKind::Input(_) | TimelineKind::Backup(_) => None,
-        }).collect();
+        let summary: Vec<String> = gba
+            .timeline()
+            .iter()
+            .filter_map(|e| match e.kind {
+                TimelineKind::Cpu(step) => Some(format!("cpu {:#x}", step.address)),
+                TimelineKind::Io(access) => Some(format!("io {:#x}", access.offset)),
+                TimelineKind::Dma(DmaStep { channel, source, destination, .. }) => Some(format!("dma{channel} {source:#x} -> {destination:#x}")),
+                TimelineKind::Event(_) | TimelineKind::Input(_) | TimelineKind::Backup(_) => None,
+            })
+            .collect();
         let cpu = |offset: u32| format!("cpu {:#x}", CARTRIDGE_ENTRY + offset);
         let unit = |n: u32| format!("dma3 {:#x} -> {:#x}", IWRAM + 2 * n, COPY + 2 * n);
         assert_eq!(summary, [cpu(0), cpu(4), cpu(8), cpu(12), "io 0xde".into(), unit(0), unit(1), unit(2), unit(3), cpu(16)]);
@@ -764,10 +775,13 @@ mod timers {
         let timeline = gba.timeline();
         let overflow = timeline.iter().find(|e| e.kind == TimelineKind::Event(Event::Timer(TimerEvent::Overflow(0)))).map(|e| e.time);
         assert_eq!(overflow, Some(started + 256), "the overflow, when predicted");
-        let steps: Vec<(u64, StepKind)> = timeline.iter().filter_map(|e| match e.kind {
-            TimelineKind::Cpu(step) => Some((e.time, step.kind)),
-            _ => None,
-        }).collect();
+        let steps: Vec<(u64, StepKind)> = timeline
+            .iter()
+            .filter_map(|e| match e.kind {
+                TimelineKind::Cpu(step) => Some((e.time, step.kind)),
+                _ => None,
+            })
+            .collect();
         let irq = steps.iter().position(|(_, kind)| *kind == StepKind::Interrupt).expect("the IRQ was taken");
         assert!(steps[irq - 1].0 < started + 256 && started + 256 <= steps[irq].0, "taken on the first step after the overflow: {steps:?}");
         assert_eq!(gba.cpu_state().cpsr.mode, crate::state::Mode::Irq);
@@ -911,10 +925,14 @@ mod halt {
         let mut gba = halted(Timing::Scheduling);
         gba.enable_timeline(TimelineCapacity::all(100));
         gba.run(2);
-        let steps: Vec<(StepKind, u32)> = gba.timeline().iter().filter_map(|e| match e.kind {
-            TimelineKind::Cpu(step) => Some((step.kind, step.address)),
-            _ => None,
-        }).collect();
+        let steps: Vec<(StepKind, u32)> = gba
+            .timeline()
+            .iter()
+            .filter_map(|e| match e.kind {
+                TimelineKind::Cpu(step) => Some((step.kind, step.address)),
+                _ => None,
+            })
+            .collect();
         assert_eq!(steps, [(StepKind::Halted, AFTER_HALT); 2]);
     }
 
@@ -938,10 +956,10 @@ mod halt {
 /// The keypad from the console's side: the host sets keys, a program reads them, and a held
 /// key wakes a halted program.
 mod keypad {
-    use super::*;
-    use crate::state::{Button, Keys};
     use super::halt::halted;
+    use super::*;
     use crate::hardware::Timing;
+    use crate::state::{Button, Keys};
 
     const MOV_R0_IO: u32 = 0xE3A0_0301; // mov r0, #0x04000000
     const ADD_R0_KEYINPUT: u32 = 0xE280_0E13; // add r0, r0, #0x130
@@ -970,10 +988,14 @@ mod keypad {
         gba.set_keys(a);
         gba.run(10);
         gba.set_keys(Keys::default());
-        let inputs: Vec<(u64, Keys)> = gba.timeline().iter().filter_map(|entry| match entry.kind {
-            TimelineKind::Input(held) => Some((entry.time, held)),
-            _ => None,
-        }).collect();
+        let inputs: Vec<(u64, Keys)> = gba
+            .timeline()
+            .iter()
+            .filter_map(|entry| match entry.kind {
+                TimelineKind::Input(held) => Some((entry.time, held)),
+                _ => None,
+            })
+            .collect();
         assert_eq!(inputs, [(pressed_at, a), (gba.cycles(), Keys::default())]);
         let timeline = gba.timeline();
         assert!(matches!(timeline.first().map(|e| e.kind), Some(TimelineKind::Input(_))), "first: pressed before any step");
@@ -1124,7 +1146,13 @@ mod frame {
         assert_eq!(line, STOP_LINE as usize);
         let frame = gba.frame();
         for y in 0..HEIGHT {
-            let new = if y < line { WIDTH } else if y == line { beam.min(WIDTH) } else { 0 };
+            let new = if y < line {
+                WIDTH
+            } else if y == line {
+                beam.min(WIDTH)
+            } else {
+                0
+            };
             let expected: Vec<u16> = (0..WIDTH).map(|x| if x < new { BLUE } else { RED }).collect();
             assert_eq!(frame.line(y), expected, "line {y} (beam at line {line}, pixel {beam})");
         }

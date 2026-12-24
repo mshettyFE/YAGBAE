@@ -10,15 +10,14 @@
 //!
 //! Neither instruction touches memory; both take just the fetch (1S).
 
+use super::CPU;
 use super::instruction::{Mrs, Msr, MsrOperand, PsrKind};
-use crate::bits::{merge_bits, one_positions};
 use super::psr::{Psr, T};
 use super::registers::{Mode, RegisterAccess};
 use super::shifter::rotated_immediate;
 use super::unpredictable;
-use super::CPU;
+use crate::bits::{merge_bits, one_positions};
 use crate::bus::Bus;
-
 
 impl CPU {
     pub(super) fn execute_mrs<B: Bus>(&mut self, bus: &mut B, instruction: Mrs) {

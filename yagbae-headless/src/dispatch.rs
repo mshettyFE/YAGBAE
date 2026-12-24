@@ -3,8 +3,8 @@
 //! `rsp` meets the core and `monitor`. See `design/headless.md`.
 #![allow(dead_code)]
 
-use yagbae_core::watch::Watchpoint;
 use yagbae_core::Gba;
+use yagbae_core::watch::Watchpoint;
 
 use crate::rsp::{PACKET_SIZE, Register, Reply, Request, Response, StopReply};
 use crate::session::{Halt, Session};
@@ -21,11 +21,7 @@ fn target_xml() -> String {
   <feature name=\"org.gnu.gdb.arm.core\">\n",
     );
     for register in Register::ALL {
-        xml.push_str(&format!(
-            "    <reg name=\"{}\" bitsize=\"32\" type=\"{}\"/>\n",
-            register.name(),
-            register.type_name()
-        ));
+        xml.push_str(&format!("    <reg name=\"{}\" bitsize=\"32\" type=\"{}\"/>\n", register.name(), register.type_name()));
     }
     xml.push_str("  </feature>\n</target>\n");
     xml
@@ -34,14 +30,8 @@ fn target_xml() -> String {
 /// What to send for a request; `None` when the session ends (`D`/`k`).
 pub fn dispatch(session: &mut Session, request: Request) -> Option<Response> {
     match request {
-        Request::Supported => reply(Reply::Raw(
-            format!("PacketSize={PACKET_SIZE:x};qXfer:features:read+;swbreak+").into_bytes(),
-        )),
-        Request::Xfer {
-            annex,
-            offset,
-            length,
-        } => xfer(&annex, offset, length),
+        Request::Supported => reply(Reply::Raw(format!("PacketSize={PACKET_SIZE:x};qXfer:features:read+;swbreak+").into_bytes())),
+        Request::Xfer { annex, offset, length } => xfer(&annex, offset, length),
         Request::WhyStopped => reply(Reply::Stop(session.last_stop)),
         Request::ReadRegisters => reply(Reply::Data(block_bytes(&register_block(&session.gba)))),
         Request::WriteRegisters { block } => match decode_block(&block) {
@@ -113,11 +103,7 @@ pub fn dispatch(session: &mut Session, request: Request) -> Option<Response> {
         Request::Rcmd { command } => match crate::monitor::parse(&command) {
             Ok(monitor) => match crate::executor::execute(session, monitor) {
                 Ok(output) => {
-                    let mut packets: Vec<Reply> = output
-                        .lines
-                        .into_iter()
-                        .map(|line| Reply::Console(format!("{line}\n")))
-                        .collect();
+                    let mut packets: Vec<Reply> = output.lines.into_iter().map(|line| Reply::Console(format!("{line}\n"))).collect();
                     if let Some(stop) = output.stop {
                         packets.push(Reply::Console(format!("{stop}\n")));
                     }
@@ -172,16 +158,10 @@ fn xfer(annex: &str, offset: u32, length: u32) -> Option<Response> {
     let bytes = xml.as_bytes();
     let start = offset as usize;
     if start >= bytes.len() {
-        return reply(Reply::Xfer {
-            more: false,
-            bytes: Vec::new(),
-        });
+        return reply(Reply::Xfer { more: false, bytes: Vec::new() });
     }
     let end = start.saturating_add(length as usize).min(bytes.len());
-    reply(Reply::Xfer {
-        more: end < bytes.len(),
-        bytes: bytes[start..end].to_vec(),
-    })
+    reply(Reply::Xfer { more: end < bytes.len(), bytes: bytes[start..end].to_vec() })
 }
 
 /// The `g`/`G` block, in `Register` order. `pc` is the next instruction; `fps` is 0.
@@ -228,19 +208,14 @@ fn decode_block(bytes: &[u8]) -> Option<[u32; Register::COUNT]> {
 }
 
 fn read_memory(gba: &Gba, addr: u32, length: u32) -> Vec<u8> {
-    (0..length)
-        .map(|i| gba.peek8(addr.wrapping_add(i)))
-        .collect()
+    (0..length).map(|i| gba.peek8(addr.wrapping_add(i))).collect()
 }
 
 fn watchpoint(kind: yagbae_core::watch::WatchKind, addr: u32, length: u32) -> Watchpoint {
     // A watchpoint over `addr..addr + length`. Clamp at the top of the address space: a request
     // whose range reaches past 2**32 must not overflow (and panic) here.
     let last = addr.saturating_add(length.max(1) - 1);
-    Watchpoint {
-        range: addr..=last,
-        kind,
-    }
+    Watchpoint { range: addr..=last, kind }
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -299,14 +274,7 @@ mod tests {
     #[test]
     fn xfer_serves_target_xml() {
         let mut session = session(&[B_SELF]);
-        let packets = expect_reply(dispatch(
-            &mut session,
-            Request::Xfer {
-                annex: "target.xml".to_string(),
-                offset: 0,
-                length: 10,
-            },
-        ));
+        let packets = expect_reply(dispatch(&mut session, Request::Xfer { annex: "target.xml".to_string(), offset: 0, length: 10 }));
         let Reply::Xfer { more, bytes } = &packets[0] else {
             panic!("not xfer");
         };
@@ -332,33 +300,15 @@ mod tests {
     #[test]
     fn write_register_takes_effect() {
         let mut session = session(&[B_SELF]);
-        expect_reply(dispatch(
-            &mut session,
-            Request::WriteRegister {
-                index: 5,
-                value: 0xDEAD_BEEF,
-            },
-        ));
+        expect_reply(dispatch(&mut session, Request::WriteRegister { index: 5, value: 0xDEAD_BEEF }));
         assert_eq!(session.gba.cpu_state().registers[5], 0xDEAD_BEEF);
     }
 
     #[test]
     fn memory_round_trips() {
         let mut session = session(&[B_SELF]);
-        expect_reply(dispatch(
-            &mut session,
-            Request::WriteMemory {
-                addr: 0x0300_0000,
-                bytes: vec![0xAB, 0xCD],
-            },
-        ));
-        let packets = expect_reply(dispatch(
-            &mut session,
-            Request::ReadMemory {
-                addr: 0x0300_0000,
-                length: 2,
-            },
-        ));
+        expect_reply(dispatch(&mut session, Request::WriteMemory { addr: 0x0300_0000, bytes: vec![0xAB, 0xCD] }));
+        let packets = expect_reply(dispatch(&mut session, Request::ReadMemory { addr: 0x0300_0000, length: 2 }));
         assert_eq!(packets[0], Reply::Data(vec![0xAB, 0xCD]));
     }
 
@@ -366,10 +316,7 @@ mod tests {
     fn breakpoint_stops_continue() {
         let mut session = session(&[MOV_R0_1, MOV_R0_1, B_SELF]);
         let target = ENTRY + 4;
-        expect_reply(dispatch(
-            &mut session,
-            Request::SetBreakpoint { addr: target },
-        ));
+        expect_reply(dispatch(&mut session, Request::SetBreakpoint { addr: target }));
         let packets = expect_reply(dispatch(&mut session, Request::Continue));
         assert_eq!(packets[0], Reply::Stop(StopReply::Break));
         assert_eq!(session.last_stop, StopReply::Break);
@@ -383,14 +330,7 @@ mod tests {
         const MOV_R1_IWRAM: u32 = 0xE3A0_1403;
         const STR_R0_R1: u32 = 0xE581_0000;
         let mut session = session(&[MOV_R1_IWRAM, STR_R0_R1, B_SELF]);
-        dispatch(
-            &mut session,
-            Request::SetWatchpoint {
-                kind: WatchKind::Write,
-                addr: 0x0300_0000,
-                length: 4,
-            },
-        );
+        dispatch(&mut session, Request::SetWatchpoint { kind: WatchKind::Write, addr: 0x0300_0000, length: 4 });
         let packets = expect_reply(dispatch(&mut session, Request::Continue));
         let Reply::Stop(StopReply::Watch(hit)) = &packets[0] else {
             panic!("expected a watch stop, got {:?}", packets[0]);
@@ -401,23 +341,9 @@ mod tests {
     #[test]
     fn watchpoint_clear_matches_set() {
         let mut session = session(&[B_SELF]);
-        dispatch(
-            &mut session,
-            Request::SetWatchpoint {
-                kind: WatchKind::Write,
-                addr: 0x0300_0000,
-                length: 4,
-            },
-        );
+        dispatch(&mut session, Request::SetWatchpoint { kind: WatchKind::Write, addr: 0x0300_0000, length: 4 });
         // No panic / removal is a no-op if it doesn't match.
-        let outcome = dispatch(
-            &mut session,
-            Request::ClearWatchpoint {
-                kind: WatchKind::Write,
-                addr: 0x0300_0000,
-                length: 4,
-            },
-        );
+        let outcome = dispatch(&mut session, Request::ClearWatchpoint { kind: WatchKind::Write, addr: 0x0300_0000, length: 4 });
         assert_eq!(expect_reply(outcome), vec![Reply::Ok]);
     }
 
@@ -434,12 +360,7 @@ mod tests {
     #[test]
     fn invalid_memory_length_is_fine_and_block_size_is_checked() {
         let mut session = session(&[B_SELF]);
-        let outcome = dispatch(
-            &mut session,
-            Request::WriteRegisters {
-                block: vec![0; 4],
-            },
-        );
+        let outcome = dispatch(&mut session, Request::WriteRegisters { block: vec![0; 4] });
         assert!(matches!(expect_reply(outcome)[1], Reply::Error(1)));
     }
 
@@ -453,34 +374,17 @@ mod tests {
     #[test]
     fn requests_longer_than_packet_size_are_refused() {
         let mut session = session(&[B_SELF]);
-        let packets = expect_reply(dispatch(
-            &mut session,
-            Request::ReadMemory {
-                addr: 0,
-                length: (PACKET_SIZE + 1) as u32,
-            },
-        ));
+        let packets = expect_reply(dispatch(&mut session, Request::ReadMemory { addr: 0, length: (PACKET_SIZE + 1) as u32 }));
         assert!(matches!(packets.last(), Some(Reply::Error(1))), "a huge read is refused");
         // At the cap, the read still happens.
-        let packets = expect_reply(dispatch(
-            &mut session,
-            Request::ReadMemory {
-                addr: 0,
-                length: PACKET_SIZE as u32,
-            },
-        ));
+        let packets = expect_reply(dispatch(&mut session, Request::ReadMemory { addr: 0, length: PACKET_SIZE as u32 }));
         assert!(matches!(packets[0], Reply::Data(_)), "a read at the cap is served");
     }
 
     #[test]
     fn a_refused_qrcmd_ends_ok_for_gdb() {
         let mut session = session(&[B_SELF]);
-        let packets = expect_reply(dispatch(
-            &mut session,
-            Request::Rcmd {
-                command: "frobnicate".to_string(),
-            },
-        ));
+        let packets = expect_reply(dispatch(&mut session, Request::Rcmd { command: "frobnicate".to_string() }));
         assert!(matches!(packets.first(), Some(Reply::Console(_))), "the message is an O line");
         assert!(matches!(packets.last(), Some(Reply::Ok)), "GDB's rcmd accepts only OK");
     }

@@ -18,7 +18,7 @@
 //! `DISASM_OPCODES=10000000 cargo test --release -p yagbae-core arm_reassembles -- --ignored --nocapture`
 
 use super::*;
-use crate::test_rng::{rng_for, Rng};
+use crate::test_rng::{Rng, rng_for};
 use std::collections::BTreeMap;
 use std::path::PathBuf;
 use std::process::Command;
@@ -168,15 +168,17 @@ fn arm_reassembles_to_the_same_instructions() {
     let started = Instant::now();
     std::thread::scope(|scope| {
         for _ in 0..threads.min(batches) {
-            scope.spawn(|| loop {
-                let b = next_batch.fetch_add(1, Ordering::Relaxed);
-                if b >= batches {
-                    break;
+            scope.spawn(|| {
+                loop {
+                    let b = next_batch.fetch_add(1, Ordering::Relaxed);
+                    if b >= batches {
+                        break;
+                    }
+                    let size = batch.min(total - b * batch);
+                    let result = round_trip(&source.batch(b, batch, size), false, &format!("arm-{b}"));
+                    report.lock().unwrap().merge(result);
+                    done.fetch_add(1, Ordering::Relaxed);
                 }
-                let size = batch.min(total - b * batch);
-                let result = round_trip(&source.batch(b, batch, size), false, &format!("arm-{b}"));
-                report.lock().unwrap().merge(result);
-                done.fetch_add(1, Ordering::Relaxed);
             });
         }
         // Progress, until every batch is in.
@@ -327,11 +329,8 @@ fn round_trip(opcodes: &[u32], thumb: bool, scratch: &str) -> Report {
         if refused.contains_key(&i) {
             continue;
         }
-        let assembled = if thumb {
-            u16::from_le_bytes([bytes[2 * i], bytes[2 * i + 1]]) as u32
-        } else {
-            u32::from_le_bytes(bytes[4 * i..4 * i + 4].try_into().unwrap())
-        };
+        let assembled =
+            if thumb { u16::from_le_bytes([bytes[2 * i], bytes[2 * i + 1]]) as u32 } else { u32::from_le_bytes(bytes[4 * i..4 * i + 4].try_into().unwrap()) };
         if assembled == original {
             report.exact += 1;
         } else if equivalent(original, assembled, thumb) {

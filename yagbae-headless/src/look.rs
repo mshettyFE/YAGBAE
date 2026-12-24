@@ -5,9 +5,9 @@
 
 use std::fmt::Display;
 
-use yagbae_core::state::{TimerState, TIMERS};
-use yagbae_core::trace::TimelineRing;
 use yagbae_core::Gba;
+use yagbae_core::state::{TIMERS, TimerState};
+use yagbae_core::trace::TimelineRing;
 
 use crate::monitor::{Device, InstructionSet};
 
@@ -52,21 +52,14 @@ pub fn text(gba: &Gba, bg: u8, offset: u8) -> Option<Vec<String>> {
 /// `32 + tile - offset`. A tile that falls outside printable ASCII shows `.`.
 fn glyph(tile: u16, offset: u8) -> char {
     let code = 32i32 + tile as i32 - offset as i32;
-    if (0x20..=0x7E).contains(&code) {
-        code as u8 as char
-    } else {
-        '.'
-    }
+    if (0x20..=0x7E).contains(&code) { code as u8 as char } else { '.' }
 }
 
 /// `timeline` with neither `on` nor `off`: the last `count` entries, oldest first, optionally
 /// only these rings. Empty when nothing was recorded (tracing off, or nothing yet happened).
 pub fn timeline_tail(gba: &Gba, count: usize, rings: &[TimelineRing]) -> Vec<String> {
     let entries = gba.timeline();
-    let kept: Vec<_> = entries
-        .iter()
-        .filter(|entry| rings.is_empty() || rings.contains(&entry.kind.ring()))
-        .collect();
+    let kept: Vec<_> = entries.iter().filter(|entry| rings.is_empty() || rings.contains(&entry.kind.ring())).collect();
     kept[kept.len().saturating_sub(count)..].iter().map(|entry| entry.to_string()).collect()
 }
 

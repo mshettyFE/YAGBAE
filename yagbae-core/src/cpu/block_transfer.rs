@@ -23,10 +23,10 @@
 //! Timing: the first access is non-sequential, the rest sequential; LDM adds an internal
 //! cycle. The next fetch is non-sequential.
 
+use super::CPU;
 use super::instruction::BlockTransfer;
 use super::psr::Psr;
 use super::registers::{Mode, Reg, RegisterAccess};
-use super::CPU;
 use crate::bits::one_positions;
 use crate::bus::{Access, Bus};
 

@@ -54,9 +54,16 @@ impl Resampler {
     pub fn new(dac_rate: u32, device_rate: u32) -> Resampler {
         let table = (0..=(LOBES * TABLE_STEPS as f64) as usize).map(|i| kernel(i as f64 / TABLE_STEPS as f64) as f32).collect();
         // Put garbage values in ratio, rho half. Update to be consistent with dac_rate
-        let mut resampler =
-            Resampler { dac_rate: 0, device_rate: device_rate.max(1), ratio: 1.0,
-            rho: 1.0, half: LOBES, position: 0.0, buffer: VecDeque::with_capacity(INITIAL_BUFFER), table };
+        let mut resampler = Resampler {
+            dac_rate: 0,
+            device_rate: device_rate.max(1),
+            ratio: 1.0,
+            rho: 1.0,
+            half: LOBES,
+            position: 0.0,
+            buffer: VecDeque::with_capacity(INITIAL_BUFFER),
+            table,
+        };
         resampler.set_dac_rate(dac_rate);
         resampler
     }

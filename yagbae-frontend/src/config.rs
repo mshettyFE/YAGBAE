@@ -1,7 +1,6 @@
 //! The configuration file: Global settings only: what the emulator
 //! produces as it runs (save files, the RTC's settings) lives beside the ROM, not here.
 
-
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
@@ -86,7 +85,16 @@ pub struct Video {
 
 impl Default for Video {
     fn default() -> Video {
-        Video { scale: 0, fullscreen: false, pacing: Pacing::Timer, fast_forward: 4, fast_forward_toggle: 4, slow_motion: 2, render_every: 1, pause_when_hidden: true }
+        Video {
+            scale: 0,
+            fullscreen: false,
+            pacing: Pacing::Timer,
+            fast_forward: 4,
+            fast_forward_toggle: 4,
+            slow_motion: 2,
+            render_every: 1,
+            pause_when_hidden: true,
+        }
     }
 }
 
@@ -180,7 +188,7 @@ impl Input {
 pub struct Saves {
     /// Where save files go. `None`: beside the ROM, as `<rom name>.sav`.
     pub directory: Option<PathBuf>,
-    /// How long a save must be left unchanged before it's written. 
+    /// How long a save must be left unchanged before it's written.
     pub write_after_ms: u64,
 }
 
@@ -273,14 +281,7 @@ impl Timeline {
 
     /// Each ring's name and size, for validation and messages.
     pub fn sizes(self) -> [(&'static str, usize); 6] {
-        [
-            ("events", self.events),
-            ("io", self.io),
-            ("steps", self.steps),
-            ("dma", self.dma),
-            ("input", self.input),
-            ("backup", self.backup),
-        ]
+        [("events", self.events), ("io", self.io), ("steps", self.steps), ("dma", self.dma), ("input", self.input), ("backup", self.backup)]
     }
 }
 

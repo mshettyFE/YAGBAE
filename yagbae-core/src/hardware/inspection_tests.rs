@@ -13,7 +13,9 @@ fn filled() -> Hardware {
     let mut hw = Hardware::default();
     hw.load_bios(&[0x11, 0x22, 0x33, 0x44]);
     hw.insert(Cartridge::new(vec![0x55, 0x66, 0x77, 0x88]).with_backup_type(cartridge::BackupType::Sram));
-    for (addr, value) in [(0x0200_0010, 0xAABB_CCDD), (0x0300_0020, 0x1234_5678), (0x0500_0000, 0x7FFF_001F), (0x0600_0100, 0xCAFE_F00D), (0x0700_0008, 0x0102_0304)] {
+    for (addr, value) in
+        [(0x0200_0010, 0xAABB_CCDD), (0x0300_0020, 0x1234_5678), (0x0500_0000, 0x7FFF_001F), (0x0600_0100, 0xCAFE_F00D), (0x0700_0008, 0x0102_0304)]
+    {
         hw.write32(addr, value, NonSeq);
     }
     hw.write8(0x0E00_0003, 0x5A, NonSeq);
@@ -25,8 +27,22 @@ fn filled() -> Hardware {
 #[test]
 fn peek_reads_what_the_bus_reads() {
     let addrs = [
-        0x0000_0000, 0x0000_0002, 0x0200_0011, 0x0300_0023, 0x0400_0200, 0x0400_0004, 0x0500_0001, 0x0600_0102,
-        0x0700_0009, 0x0800_0000, 0x0800_1000, 0x0A00_0002, 0x0E00_0003, 0x0E00_0000, 0x0100_0000, 0xFFFF_FFFF,
+        0x0000_0000,
+        0x0000_0002,
+        0x0200_0011,
+        0x0300_0023,
+        0x0400_0200,
+        0x0400_0004,
+        0x0500_0001,
+        0x0600_0102,
+        0x0700_0009,
+        0x0800_0000,
+        0x0800_1000,
+        0x0A00_0002,
+        0x0E00_0003,
+        0x0E00_0000,
+        0x0100_0000,
+        0xFFFF_FFFF,
     ];
     let mut hw = filled();
     hw.fetch32(0x0000_0000, NonSeq); // running the BIOS: peek ignores BIOS protection, the bus doesn't

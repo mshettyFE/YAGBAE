@@ -49,7 +49,7 @@ impl Envelope {
             return;
         }
         self.count = self.period;
-        // Stops once it saturates 
+        // Stops once it saturates
         if self.increasing {
             if self.volume < 15 {
                 self.volume += 1;

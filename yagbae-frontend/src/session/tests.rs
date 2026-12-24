@@ -222,10 +222,7 @@ fn a_recording_captures_a_state_and_writes_a_pair() {
     recording.stop(2500);
 
     assert_eq!(recording.state(), &state[..], "the captured state comes back for the export");
-    assert_eq!(
-        recording.file(&log),
-        format!("rom crc32=12345678 code=BPEE\nstate crc32={:08x}\nend 2500\n---\n1000 -\n+1000 A", crc32(&state))
-    );
+    assert_eq!(recording.file(&log), format!("rom crc32=12345678 code=BPEE\nstate crc32={:08x}\nend 2500\n---\n1000 -\n+1000 A", crc32(&state)));
 }
 
 #[test]

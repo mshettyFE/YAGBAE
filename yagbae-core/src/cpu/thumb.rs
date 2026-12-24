@@ -12,14 +12,13 @@
 use super::decoder::decode_thumb;
 use super::exception::Exception;
 use super::instruction::{
-    AluOp, BlockTransfer, BranchExchange, DataProcessing, HalfwordKind, HalfwordOffset, HalfwordTransfer,
-    Indexing, Multiply, RotatedImmediate, ShiftAmount, ShiftType, ShifterOperand, SingleTransfer,
-    ThumbAddSubOperand, ThumbAluOp, ThumbHiRegisterOp, ThumbImmediateOp, ThumbInstruction, ThumbSignedOp,
+    AluOp, BlockTransfer, BranchExchange, DataProcessing, HalfwordKind, HalfwordOffset, HalfwordTransfer, Indexing, Multiply, RotatedImmediate, ShiftAmount,
+    ShiftType, ShifterOperand, SingleTransfer, ThumbAddSubOperand, ThumbAluOp, ThumbHiRegisterOp, ThumbImmediateOp, ThumbInstruction, ThumbSignedOp,
     TransferOffset,
 };
 
-use super::registers::Reg;
 use super::CPU;
+use super::registers::Reg;
 use crate::bus::{Access, Bus};
 
 /// An 8-bit immediate as a shifter operand (no rotation).
