@@ -6,8 +6,8 @@
 
 use super::super::frame::{Frame, HEIGHT, WIDTH};
 use super::super::test_support::{
-    BACKDROP, BG0CNT, BG0HOFS, BG2CNT, BG2PA, BG2PD, BG2X, BG2Y, BG3PA, BG3PD, BLDCNT, DISPCNT, FRAME, FRAME_1, GREEN_SWAP, IO, LINE, MODE_3, MODE_5, MOSAIC,
-    ONE, PIXEL, SHOW_BG0, SHOW_BG2, TIMINGS, VRAM, WIN0_ON, WIN0H, combinations, run_to, write_at,
+    BACKDROP, BG0CNT, BG0HOFS, BG2CNT, BG2PA, BG2PD, BG2X, BG2Y, BG3PA, BG3PD, BLDCNT, DISPCNT, FRAME, FRAME_1, GREEN_SWAP, IO, LINE, MODE_0, MODE_3, MODE_5,
+    MOSAIC, ONE, PIXEL, SHOW_BG0, SHOW_BG2, TIMINGS, VRAM, WIN0_ON, WIN0H, combinations, run_to, write_at,
 };
 use super::super::{HBLANK_START_DOT, Rendering};
 use crate::bus::{Access, Bus};
@@ -66,6 +66,37 @@ fn a_write_one_cycle_before_a_pixel_reaches_it() {
         write_at(&mut hw, PIXEL * 10 - 1, BACKDROP, RED); // line 0, just before pixel 9's time
         run_to(&mut hw, LINE);
         assert_eq!(hw.state.ppu.frame.line(0)[8..10], [BLUE, RED], "{timing:?}, {rendering:?}");
+    }
+}
+
+/// A scrolling text background whose line crosses a tile and wraps at the map's edge: every
+/// combination draws the same frame. A spot-check of the tile-row streaming's boundaries.
+#[test]
+fn a_scrolling_text_line_wraps_the_same_in_every_combination() {
+    const SCREEN_BASE: u32 = 0x800;
+    let frame = |timing, rendering| {
+        let mut hw = Hardware::with_rendering(timing, rendering);
+        // Four tiles, each one flat 4bpp colour (1..4), and a map cycling through them.
+        for tile in 0..4u32 {
+            for byte in 0..32u32 {
+                hw.poke(VRAM + tile * 32 + byte, 0x11 * (tile as u16 + 1));
+            }
+        }
+        for entry in 0..1024u32 {
+            hw.poke(VRAM + SCREEN_BASE + 2 * entry, (entry % 4) as u16);
+        }
+        for colour in 1..16u16 {
+            hw.poke(BACKDROP + 2 * colour as u32, colour << 10);
+        }
+        hw.poke(BG0CNT, 1u16 << 8); // character base 0, screen base 1, 16 colours
+        hw.poke(BG0HOFS, 250u16); // pixels 0-5 in tile 31, then wrap to tile 0
+        hw.poke(DISPCNT, MODE_0 | SHOW_BG0);
+        run_to(&mut hw, FRAME);
+        hw.state.ppu.frame.clone()
+    };
+    let reference = frame(Timing::Scheduling, Rendering::PerPixel);
+    for (timing, rendering) in combinations() {
+        assert_eq!(frame(timing, rendering), reference, "{timing:?}, {rendering:?}");
     }
 }
 

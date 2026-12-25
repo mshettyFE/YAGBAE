@@ -239,6 +239,22 @@ pub(super) struct TextRow {
     colors: [Option<u16>; TILE_SIZE],
 }
 
+impl TextRow {
+    /// Make this the tile row that background position `bg_x`, `bg_y` (already wrapped) falls
+    /// in, fetching it if the cached row isn't it.
+    pub(super) fn prepare(&mut self, ppu: &Ppu, background: &TextBackground, bg_x: usize, bg_y: usize) {
+        let tile_x = bg_x / TILE_SIZE;
+        if !self.valid || self.bg_y != bg_y || self.tile_x != tile_x {
+            *self = ppu.fill_row(background, bg_x, bg_y);
+        }
+    }
+
+    /// The colour at in-tile x `in_tile` (0..`TILE_SIZE`) of the prepared row.
+    pub(super) fn at(&self, in_tile: usize) -> Option<u16> {
+        self.colors[in_tile]
+    }
+}
+
 impl Ppu {
     /// Text background `bg`'s visible tiles: one per 8×8 screen cell, 30 across and 20 down,
     /// sampled at the cell's top-left pixel (so `SCX`/`SCY` place it). `None` when `bg` isn't a
@@ -266,15 +282,12 @@ impl Ppu {
     pub(super) fn text_pixel(&self, background: &TextBackground, x: usize, y: usize, row: &mut TextRow) -> Option<u16> {
         let (width, height) = background.size();
         let (bg_x, bg_y) = ((x + background.scroll.0) & (width - 1), (y + background.scroll.1) & (height - 1));
-        let tile_x = bg_x / TILE_SIZE;
-        if !row.valid || row.bg_y != bg_y || row.tile_x != tile_x {
-            *row = self.fill_row(background, bg_x, bg_y);
-        }
-        row.colors[bg_x % TILE_SIZE]
+        row.prepare(self, background, bg_x, bg_y);
+        row.at(bg_x % TILE_SIZE)
     }
 
     /// Fetch the tile row `bg_x`, `bg_y` (already wrapped) falls in
-    fn fill_row(&self, background: &TextBackground, bg_x: usize, bg_y: usize) -> TextRow {
+    pub(super) fn fill_row(&self, background: &TextBackground, bg_x: usize, bg_y: usize) -> TextRow {
         let position = background.map_position_at(bg_x, bg_y);
         let entry = MapEntry::new(self.video.read(Region::Vram, position.entry as u32));
         let mut colors = [None; TILE_SIZE];

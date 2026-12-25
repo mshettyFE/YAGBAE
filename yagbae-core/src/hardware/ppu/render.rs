@@ -8,8 +8,8 @@ use super::mosaic::Mosaic;
 use super::registers::{
     AFFINE_BG2, AFFINE_BG3, BLDALPHA, BLDCNT, BLDY, DISPCNT, GREEN_SWAP, MOSAIC, WIN0H, WIN0V, WIN1H, WIN1V, WININ, WINOUT, bgcnt, hofs, vofs,
 };
-use super::text::{TextBackground, TextRow};
-use super::window::Windows;
+use super::text::{TILE_SIZE, TextBackground, TextRow};
+use super::window::{WindowControl, Windows};
 use super::{LINES_PER_FRAME, Ppu, Region, Rendering, VBLANK_START_LINE, bitmap};
 use crate::field::Field;
 
@@ -177,18 +177,34 @@ impl Ppu {
                         }
                     }
                 } else if window.layers.contains(layer) {
-                    for px in x..end {
-                        if let Some(top) = tops[px]
-                            && (unders[px].is_some() || !needs_under(top, semi_transparent, window.effects, &effects))
-                        {
-                            continue;
-                        }
-                        if let Some(color) = self.background_pixel(&stretch, layer, px, y, &mut text_row) {
-                            let opaque = Opaque { layer, color };
-                            if tops[px].is_none() {
-                                tops[px] = Some(opaque);
-                            } else if unders[px].is_none() {
-                                unders[px] = Some(opaque);
+                    if let Some(background) = text_source(&stretch, layer) {
+                        self.offer_text(
+                            background,
+                            layer,
+                            x,
+                            end,
+                            y,
+                            window,
+                            semi_transparent,
+                            &effects,
+                            &mut tops,
+                            &mut unders,
+                            &mut text_row[layer as usize],
+                        );
+                    } else {
+                        for px in x..end {
+                            if let Some(top) = tops[px]
+                                && (unders[px].is_some() || !needs_under(top, semi_transparent, window.effects, &effects))
+                            {
+                                continue;
+                            }
+                            if let Some(color) = self.background_pixel(&stretch, layer, px, y, &mut text_row) {
+                                let opaque = Opaque { layer, color };
+                                if tops[px].is_none() {
+                                    tops[px] = Some(opaque);
+                                } else if unders[px].is_none() {
+                                    unders[px] = Some(opaque);
+                                }
                             }
                         }
                     }
@@ -230,6 +246,66 @@ impl Ppu {
         }
     }
 
+    /// A text background's pass over the run `x..end`: fetch each tile row once and offer its up
+    /// to `TILE_SIZE` pixels, instead of resolving the tile afresh per pixel (`text_pixel`). The
+    /// caller guarantees `background` has no mosaic, so the background x is contiguous.
+    #[allow(clippy::too_many_arguments)]
+    fn offer_text(
+        &self,
+        background: &TextBackground,
+        layer: Layer,
+        x: usize,
+        end: usize,
+        y: usize,
+        window: WindowControl,
+        semi_transparent: bool,
+        effects: &Effects,
+        tops: &mut [Option<Opaque>; WIDTH],
+        unders: &mut [Option<Opaque>; WIDTH],
+        row: &mut TextRow,
+    ) {
+        let (width, height) = background.size();
+        let bg_y = (y + background.scroll.1) & (height - 1);
+        let mut bg_x = (x + background.scroll.0) & (width - 1);
+        let mut px = x;
+        while px < end {
+            row.prepare(self, background, bg_x, bg_y);
+            let in_tile = bg_x % TILE_SIZE;
+            // To the tile's end, the run's end, or the map's edge (where `bg_x` wraps).
+            let count = (TILE_SIZE - in_tile).min(end - px).min(width - bg_x);
+            for k in 0..count {
+                let at = px + k;
+                if let Some(top) = tops[at]
+                    && (unders[at].is_some() || !needs_under(top, semi_transparent, window.effects, effects))
+                {
+                    continue;
+                }
+                if let Some(color) = row.at(in_tile + k) {
+                    let opaque = Opaque { layer, color };
+                    if tops[at].is_none() {
+                        tops[at] = Some(opaque);
+                    } else if unders[at].is_none() {
+                        unders[at] = Some(opaque);
+                    }
+                }
+            }
+            px += count;
+            bg_x = (bg_x + count) & (width - 1);
+        }
+    }
+}
+
+/// The text background `layer` draws with for this stretch, or `None` when it isn't a text
+/// background (an affine or bitmap layer, or a mode that doesn't draw it) or it uses mosaic
+/// (drawn per pixel, since a block's origin isn't contiguous).
+fn text_source(stretch: &Stretch, layer: Layer) -> Option<&TextBackground> {
+    if stretch.bg_mosaic[layer as usize] {
+        return None;
+    }
+    match (stretch.mode, layer) {
+        (MODE_0, Layer::Bg0 | Layer::Bg1 | Layer::Bg2 | Layer::Bg3) | (MODE_1, Layer::Bg0 | Layer::Bg1) => Some(&stretch.text[layer as usize]),
+        _ => None,
+    }
 }
 
 /// The backgrounds in priority order with `obj` inserted before the first it ties with or beats.
