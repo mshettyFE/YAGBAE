@@ -58,6 +58,19 @@ fn start_edges_inside_end_edges_outside() {
     assert_eq!([w.at(9, 30, false), w.at(20, 30, false), w.at(10, 29, false), w.at(10, 40, false)], [allows(&OUTSIDE, false); 4]);
 }
 
+/// `x_edges`: the enabled windows' left and right edges on a line their y span covers, ascending;
+/// none for a disabled window, or a line outside its y span.
+#[test]
+fn edges_are_the_windows_sides_on_covered_lines() {
+    assert!(windows(0).x_edges(35).as_slice().is_empty());
+    assert_eq!(windows(WIN0_ON).x_edges(35).as_slice(), [10, 20]);
+    assert!(windows(WIN0_ON).x_edges(50).as_slice().is_empty());
+    // Both windows: window 0's sides, then window 1's.
+    assert_eq!(windows(WIN0_ON | WIN1_ON).x_edges(35).as_slice(), [10, 20, 15, 25]);
+    assert_eq!(windows(WIN0_ON | WIN1_ON).x_edges(30).as_slice(), [10, 20]);
+    assert_eq!(windows(WIN0_ON | WIN1_ON).x_edges(40).as_slice(), [15, 25]);
+}
+
 /// Overlaps: window 0 over window 1 over the OBJ window over outside.
 #[test]
 fn window_priority() {

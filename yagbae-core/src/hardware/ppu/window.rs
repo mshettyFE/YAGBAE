@@ -97,7 +97,43 @@ struct Regions {
     outside: WindowControl,
 }
 
+/// The x positions where a pixel's window control can change on a line: window 0's left and
+/// right edges then window 1's, at most four. A window that's disabled, or whose y span doesn't
+/// cover the line, contributes none. Order doesn't matter to the caller, which takes the nearest
+/// edge after the pixel.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) struct Edges {
+    /// The first `len` are the edges; the rest are filler, never read.
+    at: [usize; 4],
+    len: usize,
+}
+
+impl Edges {
+    /// The edges, window 0's pair then window 1's.
+    pub fn as_slice(&self) -> &[usize] {
+        &self.at[..self.len]
+    }
+}
+
 impl Windows {
+    /// The x positions where a pixel's control can change on line `y`: the windows' left and
+    /// right edges (when their y span covers `y`). The OBJ window is a per-pixel flag, not an x
+    /// span: the caller breaks runs on the sprite line for it.
+    pub(super) fn x_edges(&self, y: usize) -> Edges {
+        let mut edges = Edges { at: [0; 4], len: 0 };
+        let Some(Regions { window_0, window_1, .. }) = &self.regions else {
+            return edges;
+        };
+        for rectangle in [window_0, window_1].into_iter().flatten() {
+            if rectangle.y.contains(y) {
+                edges.at[edges.len] = rectangle.x.start;
+                edges.at[edges.len + 1] = rectangle.x.end;
+                edges.len += 2;
+            }
+        }
+        edges
+    }
+
     /// Decode `DISPCNT`'s window enables, the rectangles and the controls.
     pub fn new(dispcnt: u16, [win0h, win1h, win0v, win1v]: [u16; 4], winin: u16, winout: u16) -> Windows {
         if !(WINDOW_0_ON.flag(dispcnt) || WINDOW_1_ON.flag(dispcnt) || OBJ_WINDOW_ON.flag(dispcnt)) {

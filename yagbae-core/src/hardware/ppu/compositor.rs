@@ -1,9 +1,9 @@
 //! The compositor's ordering: which layer is in front of which.
 //!
-//! So far: the backgrounds' order, sorted once per stretch of pixels
-//! (a sorted list, per stretch. Cheaper than prio queue at this size), and per pixel the
-//! OBJ pixel placed into it, keeping the top two opaque pixels. Windows and blending come
-//! next.
+//! The backgrounds are sorted once per stretch of pixels (a sorted list; cheaper than a priority
+//! queue at this size). OBJ is placed among them by priority, and the first two opaque pixels are
+//! the ones that show (the second for blending). The renderer keeps those top two layer-major,
+//! across a run (`render`); `top_two` here is the test-only reference it must agree with.
 //!
 
 use crate::bitset::{BitSet, Member};
@@ -64,8 +64,8 @@ impl BackgroundOrder {
 
 /// Sort the backgrounds among `enabled` front to back: by priority (`priorities[n]` is BGn's,
 /// 0 in front), and on a tie the lower background number in front. Members of `enabled` that
-/// aren't backgrounds (OBJ, the backdrop) are left out: OBJ is placed per pixel, the backdrop
-/// is always last.
+/// aren't backgrounds (OBJ, the backdrop) are left out: OBJ is offered between them by priority,
+/// the backdrop is always last.
 ///
 /// A background's priority is the same at every pixel of a stretch, which is why this runs
 /// once per stretch rather than per pixel.
@@ -101,8 +101,8 @@ pub struct Opaque {
     pub color: u16,
 }
 
-/// The top two opaque pixels at one position, front first. Kept as reference.
-/// Overruled by `Ppu::top_two` (lazy load version).
+/// The top two opaque pixels at one position, front first: the test-only reference for the
+/// renderer's layer-major selection (`render`).
 ///
 /// - `backgrounds`: this pixel's background candidates, in `sort_backgrounds`' order.
 /// - `obj`: the OBJ pixel, placed in front of every background with the same or a worse
