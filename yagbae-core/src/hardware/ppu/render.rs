@@ -257,6 +257,11 @@ impl Ppu {
     /// Draw `line`'s sprites into the sprite line buffer, if it's a visible line: from OAM,
     /// OBJ VRAM and `DISPCNT` as they are now, a line ahead of showing them.
     pub(super) fn sprite_line_for(&mut self, line: usize) {
+        // Rendering off: only the compositor reads the sprite line, and it skips too, so don't
+        // build the line at all (the frontend's `render_enabled(false)`).
+        if self.render_off {
+            return;
+        }
         if line < VBLANK_START_LINE as usize {
             let dispcnt = self.lcd.stored(DISPCNT);
             self.draw_sprite_line(line, dispcnt, bitmap_mode(dispcnt));
