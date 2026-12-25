@@ -136,6 +136,10 @@ pub struct Ppu {
     /// The current line's sprites, drawn at the end of the line before (or at its HBlank
     /// start, with `DISPCNT` bit 5).
     sprite_line: SpriteLine,
+    /// The decoded OAM, kept across lines until an OAM write (see `SpriteCache`). Derived, so
+    /// not serialized and not part of equality.
+    #[serde(skip)]
+    decoded_oam: sprite::SpriteCache,
     /// Layers the debug toggles hide (rendering only): `Layer::BACKGROUNDS` or `Layer::Obj`.
     /// Empty means everything `DISPCNT` shows is drawn. A view setting, but kept in the state
     /// so a save state records what was on screen.
@@ -236,6 +240,10 @@ impl Ppu {
     pub fn write_video<T: Width>(&mut self, region: Region, offset: u32, data: T, now: u64) {
         // Catches up first, whichever register it is.
         self.catch_up(now);
+        // Any OAM write can change the sprites, so the decoded copy is stale.
+        if region == Region::Oam {
+            self.decoded_oam.invalidate();
+        }
         let bitmap_mode = render::bitmap_mode(self.lcd.stored(registers::DISPCNT));
         self.video.write(region, offset, data, bitmap_mode);
     }

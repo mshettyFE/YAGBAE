@@ -312,15 +312,49 @@ impl Default for SpriteLine {
     }
 }
 
+/// The decoded OAM (128 `Sprite`s), reused across lines: OAM is usually written once a frame
+/// (OAM DMA in VBlank), so decoding it once and draw from it as needed
+#[derive(Clone, Debug, Default)]
+pub(super) struct SpriteCache(Option<[Sprite; SPRITES]>);
+
+impl SpriteCache {
+    /// The decoded sprites, or `None` after a write to OAM (or before the first decode).
+    pub(super) fn decoded(&self) -> Option<&[Sprite; SPRITES]> {
+        self.0.as_ref()
+    }
+
+    /// Keep these decoded sprites until OAM changes.
+    pub(super) fn store(&mut self, sprites: [Sprite; SPRITES]) {
+        self.0 = Some(sprites);
+    }
+
+    /// OAM was written: the next line decodes it again.
+    pub(super) fn invalidate(&mut self) {
+        self.0 = None;
+    }
+}
+
+// SpriteCache is derived, so it should not factor into equivalence of wrapping structs
+impl PartialEq for SpriteCache {
+    fn eq(&self, _: &Self) -> bool {
+        true
+    }
+}
+impl Eq for SpriteCache {}
+
 impl Ppu {
-    /// Draw `line`'s sprites into the sprite line buffer, from OAM, OBJ VRAM and `dispcnt` as
-    /// they are now.
+    /// Draw `line`'s sprites into the sprite line buffer
     pub(super) fn draw_sprite_line(&mut self, line: usize, dispcnt: u16, bitmap_mode: bool) {
-        let oam: [Sprite; SPRITES] = std::array::from_fn(|index| {
-            let attribute = |n: u32| self.video.read::<u16>(Region::Oam, index as u32 * OAM_ENTRY_BYTES + n * ATTRIBUTE_BYTES);
-            Sprite::new(attribute(0), attribute(1), attribute(2))
-        });
-        let queue = line_sprites(&oam, line, line_budget(HBLANK_FREE.flag(dispcnt)));
+        // Decode OAM once and keep it until a write invalidates it (OAM changes rarely).
+        if self.decoded_oam.decoded().is_none() {
+            let oam: [Sprite; SPRITES] = std::array::from_fn(|index| {
+                let attribute = |n: u32| self.video.read::<u16>(Region::Oam, index as u32 * OAM_ENTRY_BYTES + n * ATTRIBUTE_BYTES);
+                Sprite::new(attribute(0), attribute(1), attribute(2))
+            });
+            self.decoded_oam.store(oam);
+        }
+        let oam = self.decoded_oam.decoded().expect("decoded above");
+        let queue = line_sprites(oam, line, line_budget(HBLANK_FREE.flag(dispcnt)));
         let one_dimensional = ONE_DIMENSIONAL.flag(dispcnt);
         let mosaic = Mosaic::new(self.lcd.stored(MOSAIC_REGISTER)).sprites;
         let mut buffer = SpriteLine::default();
