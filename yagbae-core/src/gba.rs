@@ -165,17 +165,49 @@ impl Gba {
     /// time passing to the next event. While the CPU is stopped there are no steps at all:
     /// `run` returns `Stop::Stopped` without doing anything.
     pub fn run(&mut self, max_steps: u64) -> Stop {
-        self.run_until(max_steps, |_| false)
+        self.run_inner(max_steps, |_| false, true)
     }
 
     /// `run`, but also stopping with `Stop::Condition` when `stop` answers true: a debugger's
     /// `until`. Checked after each step, in the core's loop, so a condition costs no round trip
     /// per step. A real stop reason (breakpoint, watchpoint, frame) is checked first and wins.
-    pub fn run_until(&mut self, max_steps: u64, mut stop: impl FnMut(&Gba) -> bool) -> Stop {
+    pub fn run_until(&mut self, max_steps: u64, stop: impl FnMut(&Gba) -> bool) -> Stop {
+        self.run_inner(max_steps, stop, false)
+    }
+
+    /// The shared loop. `batched`: with no debugger hooks or input pending, run instructions flat
+    /// out to the next event instead of stepping once and handling events after every step.
+    fn run_inner(&mut self, max_steps: u64, mut stop: impl FnMut(&Gba) -> bool, batched: bool) -> Stop {
         self.apply_due_input();
-        for steps in 0..max_steps {
+        let mut steps = 0;
+        let batched = batched && self.breakpoints.is_empty() && !self.hardware.has_watches() && !self.hardware.timeline_enabled();
+        while steps < max_steps {
             if self.hardware.stopped() {
                 return Stop::Stopped;
+            }
+            // Fast path: run instructions until an event is due (or a DMA/halt), then handle the
+            // events once.
+            if batched && self.input.changes().len() == self.input_cursor && !self.hardware.dma_active() && !self.hardware.halted() {
+                while steps < max_steps
+                    && !self.hardware.stopped()
+                    && !self.hardware.dma_active()
+                    && !self.hardware.halted()
+                    && self.hardware.now() < self.hardware.next_event()
+                {
+                    self.hardware.end_halt();
+                    let irq = self.hardware.irq_line();
+                    self.took_interrupt = self.cpu.takes_irq(irq);
+                    self.cpu.step(&mut self.hardware, irq);
+                    steps += 1;
+                }
+                self.hardware.run_due_events();
+                if self.hardware.take_frame_done() {
+                    return Stop::FrameDone;
+                }
+                if stop(self) {
+                    return Stop::Condition;
+                }
+                continue;
             }
             // Breakpoints are checked only when the CPU is about to run. During a DMA, or while
             // halted, the PC doesn't move, so checking before each step would stop on every one.
@@ -189,6 +221,7 @@ impl Gba {
                 }
             }
             let by = self.step();
+            steps += 1;
             self.apply_due_input();
             if let Some((access, value)) = self.hardware.take_watch_hit() {
                 let by = by.expect("an idle step makes no accesses");

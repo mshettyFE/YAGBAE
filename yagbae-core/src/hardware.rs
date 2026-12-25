@@ -515,6 +515,11 @@ impl Hardware {
         self.state.scheduler.now
     }
 
+    /// When the next scheduled event is due, or `u64::MAX` with nothing pending.
+    pub fn next_event(&self) -> u64 {
+        self.state.scheduler.next_due().unwrap_or(u64::MAX)
+    }
+
     /// Frames completed since power-on (VBlank entries).
     pub fn frames(&self) -> u64 {
         self.state.ppu.frames()
@@ -595,6 +600,11 @@ impl Hardware {
     /// The first access to hit a watchpoint since the last call, with the value it moved.
     pub fn take_watch_hit(&mut self) -> Option<(AccessKey, u32)> {
         self.watches.take_hit()
+    }
+
+    /// Whether any watchpoints are set.
+    pub fn has_watches(&self) -> bool {
+        !self.watches.is_empty()
     }
 
     /// Start profiling, from empty. Replaces any profile already recorded.
