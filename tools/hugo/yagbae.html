@@ -86,9 +86,17 @@
         }
         .yagbae-toolbar {
           position: fixed;
-          top: calc(env(safe-area-inset-top, 0px) + 0.5rem);
+          top: calc(env(safe-area-inset-top, 0px) + 0.35rem);
+          left: calc(env(safe-area-inset-left, 0px) + 0.5rem);
           right: calc(env(safe-area-inset-right, 0px) + 0.5rem);
+          justify-content: space-between;
+          pointer-events: none;
           z-index: 2;
+        }
+        /* The bar spans the top; only the buttons take touches, so the menu chip centred between
+           them stays reachable. */
+        .yagbae-toolbar > * {
+          pointer-events: auto;
         }
       }
     </style>
@@ -98,20 +106,9 @@
       <p class="yagbae-status" data-yagbae-status>Loading YAGBAE&#8230;</p>
       <div class="yagbae-toolbar">
         <label>Open ROM&#8230;<input type="file" accept=".gba,.agb,.bin" hidden></label>
-        <button type="button" data-yagbae-about>About</button>
         <button type="button" data-yagbae-fullscreen>Fullscreen</button>
       </div>
 
-      <dialog>
-        <h3>About</h3>
-        <p>YAGBAE is a WASM Game Boy Advance emulator.</p>
-        <p>
-          No commercial ROM or BIOS is bundled. Open your own <code>.gba</code> to play, or watch
-          the built-in test ROM. Progress is stored in your browser.
-        </p>
-        <p><a href="https://github.com/mshettyFE/YAGBAE" target="_blank" rel="noopener">Source on GitHub</a></p>
-        <form method="dialog"><button autofocus>Close</button></form>
-      </dialog>
     </div>
 
     <script type="module" src="{{ printf "%s/yagbae.js" $base | relURL }}"></script>

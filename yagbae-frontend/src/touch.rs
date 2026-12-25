@@ -39,14 +39,16 @@ impl Pad {
     /// rect so the controls never overlap and stay inside at any aspect ratio.
     pub fn band(rect: egui::Rect) -> Pad {
         let margin = (rect.width().min(rect.height()) * 0.04).clamp(4.0, 12.0);
+        // The top strip is left for the menu chip and the page's toolbar; L/R sit below it.
+        let strip = 44.0_f32.min(rect.height() * 0.14);
         // Width: D-pad (4r) + Start/Select (2.2r) + face cluster (5r) + gaps. Height: the shoulder
-        // row (1.2r) + the main row (4r) + a gap.
+        // row (1.2r) + the main row (4r) + a gap, below the strip.
         let by_width = (rect.width() - 2.0 * margin) / 12.5;
-        let by_height = (rect.height() - 2.0 * margin) / 5.6;
+        let by_height = (rect.height() - 2.0 * margin - strip) / 5.6;
         let r = by_width.min(by_height).clamp(12.0, 40.0);
 
         let main_y = rect.bottom() - margin - 2.0 * r;
-        let shoulder_y = rect.top() + margin + 0.6 * r;
+        let shoulder_y = rect.top() + margin + strip + 0.6 * r;
         let mut buttons = Vec::with_capacity(10);
         buttons.extend(dpad(egui::pos2(rect.left() + margin + 2.0 * r, main_y), r));
         let a = egui::pos2(rect.right() - margin - 1.6 * r, main_y - 0.7 * r);
@@ -64,11 +66,12 @@ impl Pad {
     /// Start/Select. Stacked and sized to fit the gutter's width.
     pub fn gutter(rect: egui::Rect, side: Side) -> Pad {
         let margin = (rect.width().min(rect.height()) * 0.04).clamp(4.0, 12.0);
+        let strip = 44.0_f32.min(rect.height() * 0.14);
         let by_width = (rect.width() - 2.0 * margin) / 4.2;
-        let by_height = (rect.height() - 2.0 * margin) / 9.2;
+        let by_height = (rect.height() - 2.0 * margin - strip) / 9.2;
         let r = by_width.min(by_height).clamp(12.0, 40.0);
         let cx = rect.center().x;
-        let top = rect.top() + margin;
+        let top = rect.top() + margin + strip;
         let bottom = rect.bottom() - margin;
 
         let mut buttons = Vec::with_capacity(5);

@@ -1544,36 +1544,42 @@ impl Emulator {
     /// can reach them. Toggles show their state; clicking runs the action. Opening pauses the game
     /// (`sync_sheet_pause`).
     fn sheet(&mut self, ctx: &egui::Context) {
-        egui::Area::new(egui::Id::new("touch-menu-sheet")).order(egui::Order::Foreground).anchor(egui::Align2::CENTER_BOTTOM, egui::vec2(0.0, 0.0)).show(
+        // On a short screen (landscape) the sheet would run off the top edge; cap its height and let
+        // it scroll instead.
+        let max_height = (ctx.content_rect().height() - 32.0).max(160.0);
+        egui::Area::new(egui::Id::new("touch-menu-sheet")).order(egui::Order::Foreground).anchor(egui::Align2::CENTER_BOTTOM, egui::vec2(0.0, -8.0)).show(
             ctx,
             |ui| {
                 egui::Frame::popup(ui.style()).show(ui, |ui| {
                     ui.set_max_width(330.0);
-                    ui.strong("Menu");
-                    ui.separator();
-                    egui::Grid::new("touch-menu-grid").num_columns(2).spacing([8.0, 8.0]).show(ui, |ui| {
-                        for (index, action) in sheet_actions(self.web).into_iter().enumerate() {
-                            let text = if self.checked(action) { format!("✓ {}", action.label()) } else { action.label() };
-                            if ui.add_sized([150.0, 40.0], egui::Button::new(text)).clicked() {
-                                self.apply(ctx, action);
+                    egui::ScrollArea::vertical().max_height(max_height).show(ui, |ui| {
+                        ui.set_max_width(330.0);
+                        ui.strong("Menu");
+                        ui.separator();
+                        egui::Grid::new("touch-menu-grid").num_columns(2).spacing([8.0, 8.0]).show(ui, |ui| {
+                            for (index, action) in sheet_actions(self.web).into_iter().enumerate() {
+                                let text = if self.checked(action) { format!("✓ {}", action.label()) } else { action.label() };
+                                if ui.add_sized([150.0, 40.0], egui::Button::new(text)).clicked() {
+                                    self.apply(ctx, action);
+                                }
+                                if index % 2 == 1 {
+                                    ui.end_row();
+                                }
                             }
-                            if index % 2 == 1 {
-                                ui.end_row();
-                            }
+                        });
+                        ui.separator();
+                        if ui.add_sized([ui.available_width(), 40.0], egui::Button::new("Save states")).clicked() {
+                            self.sheet_open = false;
+                            self.open_states(ctx);
+                        }
+                        if ui.add_sized([ui.available_width(), 40.0], egui::Button::new("About")).clicked() {
+                            self.sheet_open = false;
+                            self.about_open = true;
+                        }
+                        if ui.add_sized([ui.available_width(), 40.0], egui::Button::new("Close")).clicked() {
+                            self.sheet_open = false;
                         }
                     });
-                    ui.separator();
-                    if ui.add_sized([ui.available_width(), 40.0], egui::Button::new("Save states")).clicked() {
-                        self.sheet_open = false;
-                        self.open_states(ctx);
-                    }
-                    if ui.add_sized([ui.available_width(), 40.0], egui::Button::new("About")).clicked() {
-                        self.sheet_open = false;
-                        self.about_open = true;
-                    }
-                    if ui.add_sized([ui.available_width(), 40.0], egui::Button::new("Close")).clicked() {
-                        self.sheet_open = false;
-                    }
                 });
             },
         );
