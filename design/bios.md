@@ -17,7 +17,8 @@ depends on it:
   open-source one. The emulator ships none.
 - **HLE** (implementing the calls in the emulator) is a possible later fallback for running with
   no image at all. Not planned: the real code gets timing, registers and the BIOS latch right
-  for free.
+  for free, and an HLE comparison (see "Where this BIOS differs from GBATEK") found only small
+  differences — not worth the extra code.
 
 The Cult-of-GBA BIOS's authors: "high accuracy is a non-goal. But we aim to make it compatible
 with most commercial games." So tests use it for **behaviour** (the boot reaches the
@@ -88,9 +89,34 @@ Also not compared, and different: time (`cycles`), the PPU's position, and the B
   an enabled timer interrupt.
 - `thumb.gba` passes after a real boot.
 
+## Where this BIOS differs from GBATEK
+
+An HLE prototype — implementing the SWIs in Rust and diffing the result against this image — was
+written and then dropped: the differences it found are real but small, and none was worth the
+extra code. They are recorded here as *verify against Nintendo's* items: this image is the
+reference we can ship, not the authority.
+
+- **`Div` / `DivArm` (`06h` / `07h`)**: for a negative divisor the remainder takes the
+  **quotient's** sign; GBATEK, C, and mGBA take the **dividend's**. `100 / -7` leaves `r1 = -2`
+  here, `+2` documented. The quotient and `|quotient|` (`r0` / `r3`) agree.
+- **`GetBiosChecksum` (`0Dh`)**: returns Nintendo's documented `0xBAAE187F` as a constant rather
+  than computing the running image's own word sum. Games expect the constant.
+- **`SoundBias` (`19h`)**: not implemented — it leaves `SOUNDBIAS` unchanged, where GBATEK says
+  it ramps to level 0 or `0x200`. (Its README lists "some sound calls" as gaps.)
+- **`MidiKey2Freq` (`1Fh`)**: the fine adjustment (`fp`) is fixed-point, so an `f64`
+  `key / 2^((180 - key - fp/256)/12)` matches for `fp = 0` but not otherwise (key 48, fp 128:
+  `227760` here vs `227665` modelled).
+- **`BgAffineSet` (`0Eh`)**: the sine table rounds `cos(135°) * 256` to `-182`; the exact value
+  is `-181.02`, which a float model truncates to `-181`. A 1-LSB difference at some angles.
+
+Everything else the prototype compared matched byte for byte: `Sqrt`, `ArcTan`, `ArcTan2`,
+`CpuSet` / `CpuFastSet` (including the count rounded up to 8 words), `BitUnPack`, `LZ77`
+(Wram/Vram), `HuffUnComp`, `RL` (Wram/Vram), `Diff8bit` / `Diff16bit`, and `ObjAffineSet`.
+Not compared: `RegisterRamReset` (a whole-machine reset, and its OAM bug is already asserted by
+the boot equivalence test), the halt family (timing), and the sound-driver / multiboot calls.
+
 ## Not yet
 
-- HLE.
 - The BIOS read latch after a real boot (`BusLatches`): checked against Nintendo's value only
   by `skip_bios`; this BIOS's differs by design.
 - `JOYCNT` / serial: plain storage (so the acknowledge write above sticks).

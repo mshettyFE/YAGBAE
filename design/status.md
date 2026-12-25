@@ -96,10 +96,6 @@ single-file bundle.
 ## Goals / stretch (`goals.md`)
 
 - **JIT recompiler**: a stretch goal, not started.
-- **HLE BIOS**: `goals.md` lists it as a secondary goal, but `bios.md` says it isn't planned —
-  worth reconciling.
-- **Fuzz test** for the ROM/BIOS/save parsing boundary (a boundary the frontend now feeds
-  untrusted bytes into).
 
 ## Stashed work
 

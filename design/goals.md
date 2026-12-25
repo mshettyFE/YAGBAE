@@ -16,7 +16,6 @@
   (traces diffable against a reference emulator).
 - **Cycle-reasonable timing**: wait states, prefetch, and event scheduling good enough for
   timing-sensitive games, without per-cycle lockstep of every component.
-- **HLE BIOS option** alongside running a real BIOS dump.
 - **Clean, idiomatic Rust**: minimal `unsafe` outside of clearly bounded areas (frontend, JIT).
 
 ## Stretch Goal: JIT Recompiler
@@ -28,5 +27,6 @@ cached version on re-entry, skipping the interpreter's per-instruction fetch →
 
 - Link cable / multiplayer
 - GB/GBC backward-compatibility mode
+- HLE BIOS: run a real image instead (`bios.md`)
 - Netplay, rewind, shaders, or other frontend extras
 - Cycle-perfect accuracy at the cost of the code's clarity

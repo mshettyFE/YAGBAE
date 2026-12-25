@@ -82,7 +82,8 @@ First-pass inventory of the components that need to be built.
 
 ## BIOS
 
-- Either run a real BIOS dump or HLE the SWI calls (Div, CpuSet, LZ77, etc.) — supporting both is useful for testing
+- A real BIOS image (a user's dump or the built-in open-source one); `swi` runs its code. HLE
+  (implementing the calls) is not planned — see `bios.md`
 
 ## Frontend / Host
 
