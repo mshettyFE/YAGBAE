@@ -28,9 +28,15 @@
       }
       .yagbae dialog::backdrop { background: rgba(0, 0, 0, 0.55); }
 
-      /* Phones: the emulator *is* the page. Hide the site chrome and fill the viewport, so the
-         emulator's own touch layout has the whole screen to work with. */
-      @media (max-width: 768px) {
+      /* Touch devices (phone/tablet), either orientation: the emulator *is* the page. Keyed on the
+         pointer, not width — a landscape phone is often wider than 768px, so a max-width query
+         would fall back to the scrolling desktop layout. */
+      @media (pointer: coarse) {
+        html,
+        body {
+          height: 100%;
+          overflow: hidden;
+        }
         header.header,
         footer.footer {
           display: none;
@@ -39,19 +45,26 @@
           padding: 0;
           margin: 0;
           max-width: none;
+          height: 100%;
         }
         .post-single {
           margin: 0;
+          max-width: none;
+          height: 100%;
         }
         .post-header {
           display: none;
         }
         .post-content {
           margin: 0;
+          padding: 0;
           max-width: none;
+          height: 100%;
         }
         .yagbae {
           gap: 0;
+          width: 100%;
+          height: 100%;
         }
         .yagbae canvas {
           width: 100%;
@@ -86,6 +99,7 @@
       <div class="yagbae-toolbar">
         <label>Open ROM&#8230;<input type="file" accept=".gba,.agb,.bin" hidden></label>
         <button type="button" data-yagbae-about>About</button>
+        <button type="button" data-yagbae-fullscreen>Fullscreen</button>
       </div>
 
       <dialog>

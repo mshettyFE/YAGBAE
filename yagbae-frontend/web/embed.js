@@ -59,6 +59,26 @@ async function boot(root) {
   const about = root.querySelector("[data-yagbae-about]");
   const dialog = root.querySelector("dialog");
   if (about && dialog) about.addEventListener("click", () => dialog.showModal());
+
+  // Progressive enhancement: a real fullscreen where the API exists (Android/desktop). Safari on
+  // iOS doesn't allow it on a canvas, so the button is dropped there — the CSS layout still fills
+  // the screen without it.
+  const fullscreen = root.querySelector("[data-yagbae-fullscreen]");
+  if (fullscreen) {
+    if (!document.fullscreenEnabled) {
+      fullscreen.remove();
+    } else {
+      const label = () => (document.fullscreenElement ? "Exit fullscreen" : "Fullscreen");
+      fullscreen.textContent = label();
+      fullscreen.addEventListener("click", () => {
+        if (document.fullscreenElement) document.exitFullscreen();
+        else root.requestFullscreen().catch(() => {});
+      });
+      document.addEventListener("fullscreenchange", () => {
+        fullscreen.textContent = label();
+      });
+    }
+  }
 }
 
 /// Show a boot failure inside its embed element (not the whole page).
