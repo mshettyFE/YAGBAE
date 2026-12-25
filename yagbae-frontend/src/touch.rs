@@ -41,25 +41,27 @@ impl Pad {
         let margin = (rect.width().min(rect.height()) * 0.04).clamp(4.0, 12.0);
         // The top strip is left for the menu chip and the page's toolbar; L/R sit below it.
         let strip = 44.0_f32.min(rect.height() * 0.14);
-        // The D-pad is drawn larger than the face buttons (a bigger thumb target); the width budget
-        // counts it at 4·1.4r, plus Start/Select (2.2r) and the face cluster (5r).
-        let by_width = (rect.width() - 2.0 * margin) / 13.8;
-        let by_height = (rect.height() - 2.0 * margin - strip) / 7.3;
-        let r = by_width.min(by_height).clamp(12.0, 40.0);
+        // Two rows: the shoulders (L, Select, Start, R), then the main row of the D-pad (4·1.4r)
+        // and the face cluster (5r). Keeping Start/Select out of the main row leaves it the whole
+        // width, so every button can be bigger.
+        let by_width = (rect.width() - 2.0 * margin) / 11.2;
+        let by_height = (rect.height() - 2.0 * margin - strip) / 7.4;
+        let r = by_width.min(by_height).clamp(12.0, 56.0);
         let dr = r * 1.4;
 
-        let main_y = rect.bottom() - margin - 2.0 * dr;
+        let cx = rect.center().x;
         let shoulder_y = rect.top() + margin + strip + 0.6 * r;
+        let main_y = rect.bottom() - margin - 2.0 * dr;
         let mut buttons = Vec::with_capacity(10);
+        buttons.push((Button::L, pill(egui::pos2(rect.left() + margin + 1.3 * r, shoulder_y), 1.3 * r, 0.6 * r)));
+        buttons.push((Button::R, pill(egui::pos2(rect.right() - margin - 1.3 * r, shoulder_y), 1.3 * r, 0.6 * r)));
+        buttons.push((Button::Select, pill(egui::pos2(cx - 1.3 * r, shoulder_y), 1.1 * r, 0.55 * r)));
+        buttons.push((Button::Start, pill(egui::pos2(cx + 1.3 * r, shoulder_y), 1.1 * r, 0.55 * r)));
         buttons.extend(dpad(egui::pos2(rect.left() + margin + 2.0 * dr, main_y), dr));
         let a = egui::pos2(rect.right() - margin - 1.6 * r, main_y - 0.7 * r);
         let b = egui::pos2(a.x - 2.4 * r, main_y + 0.7 * r);
         buttons.push((Button::A, square(a, r)));
         buttons.push((Button::B, square(b, r)));
-        buttons.push((Button::L, pill(egui::pos2(rect.left() + margin + 1.3 * r, shoulder_y), 1.3 * r, 0.6 * r)));
-        buttons.push((Button::R, pill(egui::pos2(rect.right() - margin - 1.3 * r, shoulder_y), 1.3 * r, 0.6 * r)));
-        buttons.push((Button::Select, pill(egui::pos2(rect.center().x, main_y - 1.15 * r), 1.1 * r, 0.55 * r)));
-        buttons.push((Button::Start, pill(egui::pos2(rect.center().x, main_y + 1.15 * r), 1.1 * r, 0.55 * r)));
         Pad { buttons }
     }
 
@@ -71,7 +73,7 @@ impl Pad {
         // The D-pad fills the gutter's width (4·1.4r), so size it from that.
         let by_width = (rect.width() - 2.0 * margin) / 5.8;
         let by_height = (rect.height() - 2.0 * margin - strip) / 9.2;
-        let r = by_width.min(by_height).clamp(12.0, 40.0);
+        let r = by_width.min(by_height).clamp(12.0, 56.0);
         let dr = r * 1.4;
         let cx = rect.center().x;
         let top = rect.top() + margin + strip;
