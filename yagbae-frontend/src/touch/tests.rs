@@ -96,3 +96,54 @@ fn the_geometry_covers_every_button() {
         assert!(gutters.iter().any(|(b, _)| *b == button), "{button:?} is placed in a gutter");
     }
 }
+
+/// Whether `inner` lies within `outer` (a hair of tolerance for float rounding).
+fn inside(outer: egui::Rect, inner: egui::Rect) -> bool {
+    const E: f32 = 0.02;
+    inner.min.x >= outer.min.x - E && inner.min.y >= outer.min.y - E && inner.max.x <= outer.max.x + E && inner.max.y <= outer.max.y + E
+}
+
+/// Whether `a` and `b` overlap with positive area (touching edges, like the D-pad's dead-zone
+/// boundary, don't count).
+fn overlaps(a: egui::Rect, b: egui::Rect) -> bool {
+    const E: f32 = 0.02;
+    a.min.x + E < b.max.x && b.min.x + E < a.max.x && a.min.y + E < b.max.y && b.min.y + E < a.max.y
+}
+
+/// Every control in `pad` is inside `rect`, and no two overlap.
+fn assert_no_overlap(pad: &Pad, rect: egui::Rect, what: &str) {
+    for (i, &(button, control)) in pad.buttons.iter().enumerate() {
+        assert!(inside(rect, control), "{what}: {button:?} stays inside {rect:?}");
+        for &(other, other_control) in &pad.buttons[i + 1..] {
+            assert!(!overlaps(control, other_control), "{what}: {button:?} and {other:?} don't overlap");
+        }
+    }
+}
+
+/// The band (a portrait bottom band, or the whole screen as a landscape overlay) must place every
+/// control inside its rect, with no overlaps, at the aspect ratios the screenshots hit.
+#[test]
+fn the_band_layout_fits_and_never_overlaps() {
+    let sizes = [egui::vec2(415.0, 461.0), egui::vec2(690.0, 393.0), egui::vec2(360.0, 180.0), egui::vec2(320.0, 200.0), egui::vec2(200.0, 200.0)];
+    for size in sizes {
+        let rect = egui::Rect::from_min_size(egui::pos2(0.0, 0.0), size);
+        let pad = Pad::band(rect);
+        assert_eq!(pad.buttons.len(), 10, "band {size:?}");
+        assert_no_overlap(&pad, rect, &format!("band {size:?}"));
+    }
+}
+
+/// Each gutter must fit its width (the D-pad is the widest control) without overlapping.
+#[test]
+fn the_gutter_layout_fits_and_never_overlaps() {
+    for width in [90.0, 120.0, 150.0, 190.0] {
+        for height in [320.0, 420.0, 520.0] {
+            let rect = egui::Rect::from_min_size(egui::pos2(0.0, 0.0), egui::vec2(width, height));
+            for side in [Side::Left, Side::Right] {
+                let pad = Pad::gutter(rect, side);
+                assert_eq!(pad.buttons.len(), 5, "gutter {side:?} {width}x{height}");
+                assert_no_overlap(&pad, rect, &format!("gutter {side:?} {width}x{height}"));
+            }
+        }
+    }
+}

@@ -34,40 +34,55 @@ pub struct Pad {
 }
 
 impl Pad {
-    /// A wide band (a portrait bottom band, or the whole screen as an overlay): the D-pad on the
-    /// left, A/B on the right, L/R at the top corners, Start/Select in the middle.
+    /// A wide band (a portrait bottom band, or the whole screen as an overlay): L/R along the top
+    /// corners, then one row with the D-pad, Start/Select and the face buttons. Sized from the
+    /// rect so the controls never overlap and stay inside at any aspect ratio.
     pub fn band(rect: egui::Rect) -> Pad {
-        let r = (rect.height() * 0.22).clamp(14.0, 38.0);
+        let margin = (rect.width().min(rect.height()) * 0.04).clamp(4.0, 12.0);
+        // Width: D-pad (4r) + Start/Select (2.2r) + face cluster (5r) + gaps. Height: the shoulder
+        // row (1.2r) + the main row (4r) + a gap.
+        let by_width = (rect.width() - 2.0 * margin) / 12.5;
+        let by_height = (rect.height() - 2.0 * margin) / 5.6;
+        let r = by_width.min(by_height).clamp(12.0, 40.0);
+
+        let main_y = rect.bottom() - margin - 2.0 * r;
+        let shoulder_y = rect.top() + margin + 0.6 * r;
         let mut buttons = Vec::with_capacity(10);
-        buttons.extend(dpad(egui::pos2(rect.left() + rect.width() * 0.24, rect.center().y), r));
-        let a = egui::pos2(rect.right() - rect.width() * 0.22, rect.center().y - r * 0.9);
-        let b = egui::pos2(a.x - r * 2.6, a.y + r * 1.6);
+        buttons.extend(dpad(egui::pos2(rect.left() + margin + 2.0 * r, main_y), r));
+        let a = egui::pos2(rect.right() - margin - 1.6 * r, main_y - 0.7 * r);
+        let b = egui::pos2(a.x - 2.4 * r, main_y + 0.7 * r);
         buttons.push((Button::A, square(a, r)));
         buttons.push((Button::B, square(b, r)));
-        buttons.push((Button::L, pill(egui::pos2(rect.left() + rect.width() * 0.14, rect.top() + r * 0.9), r * 1.3, r * 0.6)));
-        buttons.push((Button::R, pill(egui::pos2(rect.right() - rect.width() * 0.14, rect.top() + r * 0.9), r * 1.3, r * 0.6)));
-        buttons.push((Button::Select, pill(egui::pos2(rect.center().x - r * 1.5, rect.center().y), r * 1.1, r * 0.55)));
-        buttons.push((Button::Start, pill(egui::pos2(rect.center().x + r * 1.5, rect.center().y), r * 1.1, r * 0.55)));
+        buttons.push((Button::L, pill(egui::pos2(rect.left() + margin + 1.3 * r, shoulder_y), 1.3 * r, 0.6 * r)));
+        buttons.push((Button::R, pill(egui::pos2(rect.right() - margin - 1.3 * r, shoulder_y), 1.3 * r, 0.6 * r)));
+        buttons.push((Button::Select, pill(egui::pos2(rect.center().x, main_y - 1.15 * r), 1.1 * r, 0.55 * r)));
+        buttons.push((Button::Start, pill(egui::pos2(rect.center().x, main_y + 1.15 * r), 1.1 * r, 0.55 * r)));
         Pad { buttons }
     }
 
-    /// A narrow side gutter: the left has the D-pad (and L), the right the face buttons, R and
-    /// Start/Select.
+    /// A narrow side gutter: the left has L and the D-pad, the right R, the face buttons and
+    /// Start/Select. Stacked and sized to fit the gutter's width.
     pub fn gutter(rect: egui::Rect, side: Side) -> Pad {
-        let r = (rect.width() * 0.32).clamp(14.0, 38.0);
-        let center = rect.center();
+        let margin = (rect.width().min(rect.height()) * 0.04).clamp(4.0, 12.0);
+        let by_width = (rect.width() - 2.0 * margin) / 4.2;
+        let by_height = (rect.height() - 2.0 * margin) / 9.2;
+        let r = by_width.min(by_height).clamp(12.0, 40.0);
+        let cx = rect.center().x;
+        let top = rect.top() + margin;
+        let bottom = rect.bottom() - margin;
+
         let mut buttons = Vec::with_capacity(5);
         match side {
             Side::Left => {
-                buttons.extend(dpad(egui::pos2(center.x, center.y + r * 0.5), r));
-                buttons.push((Button::L, pill(egui::pos2(center.x, rect.top() + r), r * 1.3, r * 0.6)));
+                buttons.push((Button::L, pill(egui::pos2(cx, top + 0.6 * r), 1.3 * r, 0.6 * r)));
+                buttons.extend(dpad(egui::pos2(cx, top + 3.6 * r), r));
             }
             Side::Right => {
-                buttons.push((Button::R, pill(egui::pos2(center.x, rect.top() + r), r * 1.3, r * 0.6)));
-                buttons.push((Button::A, square(egui::pos2(center.x, center.y - r), r)));
-                buttons.push((Button::B, square(egui::pos2(center.x, center.y + r * 1.6), r)));
-                buttons.push((Button::Select, pill(egui::pos2(center.x, rect.bottom() - r * 1.7), r * 1.1, r * 0.55)));
-                buttons.push((Button::Start, pill(egui::pos2(center.x, rect.bottom() - r * 0.6), r * 1.1, r * 0.55)));
+                buttons.push((Button::R, pill(egui::pos2(cx, top + 0.6 * r), 1.3 * r, 0.6 * r)));
+                buttons.push((Button::A, square(egui::pos2(cx, top + 2.6 * r), r)));
+                buttons.push((Button::B, square(egui::pos2(cx, top + 5.0 * r), r)));
+                buttons.push((Button::Select, pill(egui::pos2(cx, bottom - 1.9 * r), 1.1 * r, 0.55 * r)));
+                buttons.push((Button::Start, pill(egui::pos2(cx, bottom - 0.6 * r), 1.1 * r, 0.55 * r)));
             }
         }
         Pad { buttons }
