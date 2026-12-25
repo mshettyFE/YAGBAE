@@ -97,6 +97,15 @@ fn the_geometry_covers_every_button() {
     }
 }
 
+/// The D-pad is deliberately larger than the face buttons (a bigger thumb target).
+#[test]
+fn the_dpad_is_larger_than_a_face_button() {
+    let pad = band();
+    let up = pad.buttons.iter().find(|(b, _)| *b == Button::Up).expect("Up").1;
+    let a = pad.buttons.iter().find(|(b, _)| *b == Button::A).expect("A").1;
+    assert!(up.width() > a.width(), "the D-pad arm ({}) is wider than A ({})", up.width(), a.width());
+}
+
 /// Whether `inner` lies within `outer` (a hair of tolerance for float rounding).
 fn inside(outer: egui::Rect, inner: egui::Rect) -> bool {
     const E: f32 = 0.02;
