@@ -27,6 +27,57 @@
         border-radius: 8px; padding: 1rem 1.25rem; max-width: 30rem;
       }
       .yagbae dialog::backdrop { background: rgba(0, 0, 0, 0.55); }
+
+      /* Phones: the emulator *is* the page. Hide the site chrome and fill the viewport, so the
+         emulator's own touch layout has the whole screen to work with. */
+      @media (max-width: 768px) {
+        header.header,
+        footer.footer {
+          display: none;
+        }
+        .main {
+          padding: 0;
+          margin: 0;
+          max-width: none;
+        }
+        .post-single {
+          margin: 0;
+        }
+        .post-header {
+          display: none;
+        }
+        .post-content {
+          margin: 0;
+          max-width: none;
+        }
+        .yagbae {
+          gap: 0;
+        }
+        .yagbae canvas {
+          width: 100%;
+          height: 100dvh;
+          aspect-ratio: auto;
+          border: 0;
+          border-radius: 0;
+        }
+        /* A full-screen black loading cover, removed once the wasm boots. */
+        .yagbae-status {
+          position: fixed;
+          inset: 0;
+          display: grid;
+          place-items: center;
+          margin: 0;
+          background: #000;
+          color: var(--secondary);
+          z-index: 1;
+        }
+        .yagbae-toolbar {
+          position: fixed;
+          top: calc(env(safe-area-inset-top, 0px) + 0.5rem);
+          right: calc(env(safe-area-inset-right, 0px) + 0.5rem);
+          z-index: 2;
+        }
+      }
     </style>
 
     <div class="yagbae" data-yagbae>

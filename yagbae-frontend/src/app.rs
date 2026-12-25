@@ -1585,14 +1585,13 @@ impl Emulator {
     }
 }
 
-/// Draw the on-screen controls. **Debug tint**: bright opaque pink while the placement is being
-/// tuned, so every control is obvious over the picture; lighter while a finger is on it. Revert to
-/// a translucent fill before shipping.
+/// Draw the on-screen touch controls: a translucent "glass" fill that brightens while a finger is
+/// on it, so the controls read over both the black control bands and the picture itself.
 fn draw_pad(painter: &egui::Painter, pad: &Pad, fingers: &Fingers) {
     for &(button, rect) in &pad.buttons {
         let down = fingers.is_down(button);
-        let fill = if down { Color32::from_rgb(255, 150, 225) } else { Color32::from_rgb(255, 0, 190) };
-        let stroke = egui::Stroke::new(1.5, Color32::from_rgb(120, 0, 90));
+        let fill = if down { Color32::from_rgba_unmultiplied(255, 255, 255, 70) } else { Color32::from_rgba_unmultiplied(0, 0, 0, 70) };
+        let stroke = egui::Stroke::new(1.5, Color32::from_rgba_unmultiplied(255, 255, 255, 120));
         let rounding = (rect.width().min(rect.height()) * 0.5).min(18.0);
         painter.rect(rect, rounding, fill, stroke, egui::StrokeKind::Inside);
         painter.text(
@@ -1600,7 +1599,7 @@ fn draw_pad(painter: &egui::Painter, pad: &Pad, fingers: &Fingers) {
             egui::Align2::CENTER_CENTER,
             label(button),
             egui::FontId::proportional((rect.height() * 0.4).clamp(10.0, 22.0)),
-            Color32::from_rgb(50, 0, 35),
+            Color32::from_rgba_unmultiplied(255, 255, 255, 220),
         );
     }
 }
