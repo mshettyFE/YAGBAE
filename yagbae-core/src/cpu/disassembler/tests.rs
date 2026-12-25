@@ -64,7 +64,7 @@ fn arm_examples() {
         (0, 0xE8FD_8001, "ldmia sp!, {r0, pc}^"),
         (0x8C, 0xEA00_000E, "b 0xcc"),
         (0x90, 0xEBFF_FFFC, "bl 0x88"),
-        (0, 0xEF06_0000, "swi 0x60000"),
+        (0, 0xEF06_0000, "swi 0x60000  @ Div"),
     ];
     for (address, opcode, text) in cases {
         assert_eq!(arm(address, opcode), text, "{opcode:#010x}");
@@ -74,7 +74,7 @@ fn arm_examples() {
 
 #[test]
 fn thumb_examples() {
-    let cases: [(u32, u16, &str); 12] = [
+    let cases: [(u32, u16, &str); 13] = [
         (0, 0x2001, "movs r0, #1"),
         (0, 0x1888, "adds r0, r1, r2"),
         (0, 0x0848, "lsrs r0, r1, #1"),
@@ -87,6 +87,7 @@ fn thumb_examples() {
         (0x100, 0xD0FE, "beq 0x100"),
         (0x102, 0x4801, "ldr r0, [pc, #4]  @ 0x00000108"),
         (0, 0xC001, "stmia r0!, {r0}"),
+        (0, 0xDF06, "swi 0x6  @ Div"),
     ];
     for (address, opcode, text) in cases {
         assert_eq!(thumb(address, opcode), text, "{opcode:#06x}");

@@ -103,9 +103,70 @@ fn arm_text(address: u32, opcode: u32) -> String {
             let target = address.wrapping_add(8).wrapping_add(i.offset as u32);
             format!("b{l}{c} {target:#x}")
         }
-        A::Swi(_, i) => format!("swi{c} {:#x}", i.comment),
+        A::Swi(_, i) => swi(c, i.comment, i.comment >> 16),
         A::Undefined(..) => format!(".word {opcode:#010x}"),
     }
+}
+
+/// `swi` text, with the BIOS call named when it's one the GBA has. `comment` is the raw field as
+/// disassembled; `number` is the function number the BIOS reads (`bits 23-16` in ARM state, the
+/// whole byte in THUMB).
+fn swi(c: &str, comment: u32, number: u32) -> String {
+    match swi_name(number) {
+        Some(name) => format!("swi{c} {comment:#x}  @ {name}"),
+        None => format!("swi{c} {comment:#x}"),
+    }
+}
+
+/// The name of GBA SWI `number` (`0x00`-`0x2A`), or `None` for the invalid ones (`2Bh` and up
+/// crash to garbage addresses). GBATEK, "BIOS Function Summary", GBA column.
+fn swi_name(number: u32) -> Option<&'static str> {
+    Some(match number {
+        0x00 => "SoftReset",
+        0x01 => "RegisterRamReset",
+        0x02 => "Halt",
+        0x03 => "Stop",
+        0x04 => "IntrWait",
+        0x05 => "VBlankIntrWait",
+        0x06 => "Div",
+        0x07 => "DivArm",
+        0x08 => "Sqrt",
+        0x09 => "ArcTan",
+        0x0A => "ArcTan2",
+        0x0B => "CpuSet",
+        0x0C => "CpuFastSet",
+        0x0D => "GetBiosChecksum",
+        0x0E => "BgAffineSet",
+        0x0F => "ObjAffineSet",
+        0x10 => "BitUnPack",
+        0x11 => "LZ77UnCompWram",
+        0x12 => "LZ77UnCompVram",
+        0x13 => "HuffUnComp",
+        0x14 => "RLUnCompWram",
+        0x15 => "RLUnCompVram",
+        0x16 => "Diff8bitUnFilterWram",
+        0x17 => "Diff8bitUnFilterVram",
+        0x18 => "Diff16bitUnFilter",
+        0x19 => "SoundBias",
+        0x1A => "SoundDriverInit",
+        0x1B => "SoundDriverMode",
+        0x1C => "SoundDriverMain",
+        0x1D => "SoundDriverVSync",
+        0x1E => "SoundChannelClear",
+        0x1F => "MidiKey2Freq",
+        0x20 => "SoundWhatever0",
+        0x21 => "SoundWhatever1",
+        0x22 => "SoundWhatever2",
+        0x23 => "SoundWhatever3",
+        0x24 => "SoundWhatever4",
+        0x25 => "MultiBoot",
+        0x26 => "HardReset",
+        0x27 => "CustomHalt",
+        0x28 => "SoundDriverVSyncOff",
+        0x29 => "SoundDriverVSyncOn",
+        0x2A => "SoundGetJumpList",
+        _ => return None,
+    })
 }
 
 fn data_processing(i: DataProcessing, c: &str) -> String {
@@ -307,7 +368,7 @@ fn thumb_text(address: u32, opcode: u16) -> String {
         T::ConditionalBranch { cond: condition, offset } => {
             format!("b{} {:#x}", condition.suffix(), pc.wrapping_add(offset as i32 as u32))
         }
-        T::Swi { comment } => format!("swi {comment:#x}"),
+        T::Swi { comment } => swi("", comment as u32, comment as u32),
         T::Branch { offset } => format!("b {:#x}", pc.wrapping_add(offset as i32 as u32)),
         // BL is two instructions; each half is shown for what it does on its own.
         T::LongBranchLink { second_half: false, offset } => format!("bl (1/2): lr = pc + {offset:#x}"),
