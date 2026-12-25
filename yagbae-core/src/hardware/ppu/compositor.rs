@@ -101,7 +101,8 @@ pub struct Opaque {
     pub color: u16,
 }
 
-/// The top two opaque pixels at one position, front first.
+/// The top two opaque pixels at one position, front first. Kept as reference.
+/// Overruled by `Ppu::top_two` (lazy load version).
 ///
 /// - `backgrounds`: this pixel's background candidates, in `sort_backgrounds`' order.
 /// - `obj`: the OBJ pixel, placed in front of every background with the same or a worse
@@ -110,6 +111,7 @@ pub struct Opaque {
 ///
 /// There's always a top. The second is `None` only when the top is the backdrop: nothing is
 /// under it. Blending needs the second, which is why the walk doesn't stop at the first.
+#[cfg(test)]
 pub fn top_two(backgrounds: &[Candidate], obj: Candidate, backdrop: u16) -> (Opaque, Option<Opaque>) {
     debug_assert_eq!(obj.layer, Layer::Obj);
     debug_assert!(
@@ -134,12 +136,14 @@ pub fn top_two(backgrounds: &[Candidate], obj: Candidate, backdrop: u16) -> (Opa
 }
 
 /// The first two opaque pixels offered, in the order they came.
+#[cfg(test)]
 #[derive(Default)]
 struct FirstTwo {
     first: Option<Opaque>,
     second: Option<Opaque>,
 }
 
+#[cfg(test)]
 impl FirstTwo {
     /// Keep `layer`'s pixel if it's opaque (`color` isn't `None`) and fewer than two are kept.
     fn offer(&mut self, layer: Layer, color: Option<u16>) {

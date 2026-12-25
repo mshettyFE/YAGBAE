@@ -1,7 +1,7 @@
 use super::affine::AffineLine;
 use super::affine_tiles::AffineBackground;
-use super::compositor::{BACKGROUND_COUNT, Candidate, LOWEST_PRIORITY, Layer, Layers, PRIORITY_BITS, sort_backgrounds, top_two};
-use super::effects::Effects;
+use super::compositor::{BACKGROUND_COUNT, Candidate, Layer, Layers, Opaque, PRIORITY_BITS, sort_backgrounds};
+use super::effects::{Effect, Effects};
 use super::frame::COLOR_BITS;
 use super::frame::{CYCLES_PER_PIXEL, WIDTH};
 use super::mosaic::Mosaic;
@@ -9,7 +9,7 @@ use super::registers::{
     AFFINE_BG2, AFFINE_BG3, BLDALPHA, BLDCNT, BLDY, DISPCNT, GREEN_SWAP, MOSAIC, WIN0H, WIN0V, WIN1H, WIN1V, WININ, WINOUT, bgcnt, hofs, vofs,
 };
 use super::text::{TextBackground, TextRow};
-use super::window::Windows;
+use super::window::{WindowControl, Windows};
 use super::{LINES_PER_FRAME, Ppu, Region, Rendering, VBLANK_START_LINE, bitmap};
 use crate::field::Field;
 
@@ -114,12 +114,9 @@ impl Ppu {
                 TextBackground::new(self.lcd.stored(bgcnt(number)), self.lcd.stored(hofs(number)), self.lcd.stored(vofs(number)))
             }),
         };
-        // Where no sprite pixel is shown: an absent OBJ candidate.
-        let no_sprite = Candidate { layer: Layer::Obj, priority: LOWEST_PRIORITY, color: None };
         let effects = Effects::new(self.lcd.stored(BLDCNT), self.lcd.stored(BLDALPHA), self.lcd.stored(BLDY));
         let green_swap = SWAP_GREEN.flag(self.lcd.stored(GREEN_SWAP));
-        let mut candidates = [no_sprite; BACKGROUND_COUNT];
-        let candidates = &mut candidates[..order.as_slice().len()];
+        let order = order.as_slice();
         // A tile-row cache a text background (see `TextRow`). Stays valid for entire draw() call
         let mut text_row = [TextRow::default(); BACKGROUND_COUNT];
         for x in from..to {
@@ -127,21 +124,16 @@ impl Ppu {
             // window needs OBJ shown too ("Both DISPCNT Bits 12 and 15 must be set").
             let sprite = self.sprite_line.0[x];
             let window = stretch.windows.at(x, y, obj_shown && sprite.window);
-            for (candidate, &layer) in candidates.iter_mut().zip(order.as_slice()) {
-                let color = if window.layers.contains(layer) { self.background_pixel(&stretch, layer, x, y, &mut text_row) } else { None };
-                *candidate = Candidate { layer, priority: priorities[layer as usize], color };
-            }
             let obj = match sprite.entry {
-                Some(entry) if obj_shown && window.layers.contains(Layer::Obj) => Candidate {
+                Some(entry) if obj_shown && window.layers.contains(Layer::Obj) => Some(Candidate {
                     layer: Layer::Obj,
                     priority: sprite.priority,
                     color: Some(self.video.read(Region::Palette, OBJ_PALETTE + entry as u32 * size_of::<u16>() as u32)),
-                },
-                _ => no_sprite,
+                }),
+                _ => None,
             };
-            let (top, under) = top_two(candidates, obj, backdrop);
-            let semi_transparent = top.layer == Layer::Obj && sprite.semi_transparent;
-            self.frame.set_pixel(x, y, effects.apply(top, under, semi_transparent, window.effects));
+            let (top, under) = self.top_two(&stretch, order, &priorities, obj, backdrop, x, y, window, sprite.semi_transparent, &effects, &mut text_row);
+            self.frame.set_pixel(x, y, effects.apply(top, under, top.layer == Layer::Obj && sprite.semi_transparent, window.effects));
             // Green swap, once a pair's second (odd) pixel is drawn.
             if green_swap && x % 2 == 1 {
                 let (left, right) = (self.frame.pixel(x - 1, y), self.frame.pixel(x, y));
@@ -172,6 +164,81 @@ impl Ppu {
             (mode, _) => unreachable!("{layer:?} isn't drawn in mode {mode}"),
         }
     }
+
+    /// The top two opaque layers at pixel `x`, choosing among the ordered backgrounds (with
+    /// `obj` inserted by priority) and the backdrop. The same result as `compositor::top_two`
+    /// but exits earlier
+    #[allow(clippy::too_many_arguments)]
+    fn top_two(
+        &self,
+        stretch: &Stretch,
+        order: &[Layer],
+        priorities: &[u8; BACKGROUND_COUNT],
+        obj: Option<Candidate>,
+        backdrop: u16,
+        x: usize,
+        y: usize,
+        window: WindowControl,
+        sprite_semi_transparent: bool,
+        effects: &Effects,
+        text_row: &mut [TextRow; BACKGROUND_COUNT],
+    ) -> (Opaque, Option<Opaque>) {
+        // OBJ is offered before the first background it ties with or beats.
+        let place = match obj {
+            Some(obj) => order.partition_point(|&layer| priorities[layer as usize] < obj.priority),
+            None => order.len(),
+        };
+        let mut merged = [Layer::Backdrop; BACKGROUND_COUNT + 1];
+        let mut count = 0;
+        for &layer in &order[..place] {
+            merged[count] = layer;
+            count += 1;
+        }
+        if obj.is_some() {
+            merged[count] = Layer::Obj;
+            count += 1;
+        }
+        for &layer in &order[place..] {
+            merged[count] = layer;
+            count += 1;
+        }
+        let mut first: Option<Opaque> = None;
+        let mut second: Option<Opaque> = None;
+        for &layer in &merged[..count] {
+            if let Some(top) = first
+                && !needs_under(top, sprite_semi_transparent, window.effects, effects)
+            {
+                break;
+            }
+            let color = if layer == Layer::Obj {
+                obj.and_then(|obj| obj.color)
+            } else if window.layers.contains(layer) {
+                self.background_pixel(stretch, layer, x, y, text_row)
+            } else {
+                None
+            };
+            if let Some(color) = color {
+                let opaque = Opaque { layer, color };
+                if first.is_none() {
+                    first = Some(opaque);
+                } else if second.is_none() {
+                    second = Some(opaque);
+                    break;
+                }
+            }
+        }
+        let top = first.unwrap_or(Opaque { layer: Layer::Backdrop, color: backdrop });
+        if second.is_none() && needs_under(top, sprite_semi_transparent, window.effects, effects) {
+            second = Some(Opaque { layer: Layer::Backdrop, color: backdrop });
+        }
+        (top, second)
+    }
+}
+
+/// Whether `Effects::apply` needs the pixel under `top`: alpha blending between a 1st and 2nd
+/// target, or a semi-transparent sprite (which blends over a 2nd target whatever `BLDCNT` says).
+fn needs_under(top: Opaque, sprite_semi_transparent: bool, effects_allowed: bool, effects: &Effects) -> bool {
+    effects_allowed && ((top.layer == Layer::Obj && sprite_semi_transparent) || (effects.effect == Effect::Alpha && effects.first.contains(top.layer)))
 }
 
 /// Whether `dispcnt` selects a bitmap mode (3–5).
