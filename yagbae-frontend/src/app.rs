@@ -12,7 +12,7 @@ use yagbae_core::state::{Button, Keys};
 use yagbae_core::{Gba, Header, Replay, SCREEN_HEIGHT, SCREEN_WIDTH, Thumbnail};
 
 use crate::audio::{Audio, QUEUE};
-use crate::config::{Config, Pacing};
+use crate::config::{Config, Pacing, Speed};
 use crate::games::Games;
 use crate::keys::{Action, ActionKind, Chord, Hotkeys, TOGGLE_LAYERS};
 use crate::rtc;
@@ -30,6 +30,10 @@ const SCREEN: [f32; 2] = [SCREEN_WIDTH as f32, SCREEN_HEIGHT as f32];
 const VOLUME_STEP: u8 = 10;
 /// How long a notice (the last action's confirmation) stays on screen.
 const NOTICE_DURATION: Duration = Duration::from_secs(2);
+/// How long an uncapped fast-forward update emulates before presenting. The frame loop is
+/// vsync-paced, so it would otherwise emulate once per refresh; this spends most of the refresh
+/// emulating (leaving the rest to draw) for near-host-speed fast-forward.
+const UNCAPPED_BUDGET: Duration = Duration::from_millis(14);
 
 /// The flags the toggle actions flip, and the pause.
 /// Hold flags are per-update, not kept here.
@@ -187,10 +191,10 @@ pub struct Emulator {
     pub hotkeys: Hotkeys,
     pub allow_opposite: bool,
     pub pacing: Pacing,
-    /// The fast-forward multiple while the chord is held (`video.fast_forward`).
-    pub fast_forward: u32,
-    /// The fast-forward multiple while the toggle is on (`video.fast_forward_toggle`).
-    pub fast_forward_toggle_speed: u32,
+    /// How fast the fast-forward chord runs (`video.fast_forward`).
+    pub fast_forward: Speed,
+    /// How fast the fast-forward toggle runs (`video.fast_forward_toggle`).
+    pub fast_forward_toggle_speed: Speed,
     /// 0: the largest that fits.
     pub scale: u32,
     /// Fullscreen now; the `fullscreen` action flips it. The picture fits the screen while set.
@@ -1168,35 +1172,72 @@ impl Emulator {
     /// Run the frames this update is due, at the current speed (fast-forward, or a single frame
     /// for a frame advance while paused). Returns how many ran; the overlay's count adds them.
     fn run_frames(&mut self, holds: Holds, advance: bool) -> u64 {
-        let fast_forward = match (self.controls.fast_forward_toggle, holds.fast_forward) {
-            (true, true) => Some(self.fast_forward_toggle_speed.max(self.fast_forward)),
+        let speed = match (self.controls.fast_forward_toggle, holds.fast_forward) {
+            (true, true) => Some(self.fast_forward_toggle_speed.faster(self.fast_forward)),
             (true, false) => Some(self.fast_forward_toggle_speed),
             (false, true) => Some(self.fast_forward),
             (false, false) => None,
         };
-        let run = self.frames_for(self.started.elapsed(), fast_forward, advance);
-        // Only the frame that's shown is drawn: the last of the update (earlier catch-up frames
-        // would be thrown away). Rewind draws every frame, since a snapshot records the picture.
-        let rewind_on = self.rewind.enabled();
-        let shown = run > 0 && (advance || self.show_this_update());
-        for frame in 0..run {
-            self.gba.set_render_enabled(rewind_on || (shown && frame + 1 == run));
-            self.rewind.record(&self.gba);
-            // The report anchor ring: coarse and on by default. Trim the core's input history to
-            // the same window when an anchor is taken, so it stays bounded.
-            if self.config.report.enabled && self.anchors.record(&mut self.gba) {
-                let oldest = self.anchors.oldest().map(|(cycle, _)| cycle);
-                if let Some(cycle) = oldest {
-                    self.gba.trim_history(cycle);
-                }
-            }
-            self.gba.run_frame();
-        }
+        let run = match speed {
+            // Uncapped: run until this update's budget is spent (a paused console just advances).
+            Some(Speed::Uncapped) if !self.controls.paused => self.run_uncapped(Instant::now() + UNCAPPED_BUDGET, advance),
+            Some(Speed::Uncapped) | None => self.run_paced(None, advance),
+            Some(Speed::Multiple(multiple)) => self.run_paced(Some(multiple), advance),
+        };
         if run > 0 {
             self.updates = self.updates.wrapping_add(1);
         }
         self.ran += run;
         run
+    }
+
+    /// The clocked run: the frames the clock owes, times `speed`, drawing only the last.
+    fn run_paced(&mut self, speed: Option<u32>, advance: bool) -> u64 {
+        let run = self.frames_for(self.started.elapsed(), speed, advance);
+        let rewind_on = self.rewind.enabled();
+        let shown = run > 0 && (advance || self.show_this_update());
+        for frame in 0..run {
+            self.run_one(rewind_on || (shown && frame + 1 == run));
+        }
+        run
+    }
+
+    /// Uncapped: whole frames until `deadline` so the batch fills the update's time budget. Only
+    /// the batch's first frame is drawn; `present` shows that picture while the rest advance time
+    /// (a one-batch lag is invisible while fast-forwarding). The pacer is reset after, since the
+    /// clock kept running while the batch did, so releasing fast-forward owes no catch-up burst.
+    fn run_uncapped(&mut self, deadline: Instant, advance: bool) -> u64 {
+        let rewind_on = self.rewind.enabled();
+        let shown = advance || self.show_this_update();
+        let mut run = 0;
+        loop {
+            self.run_one(rewind_on || (shown && run == 0));
+            run += 1;
+            if Instant::now() >= deadline {
+                break;
+            }
+        }
+        // The first frame drew, so let `present` take the picture (the later frames kept it).
+        if shown && !rewind_on {
+            self.gba.set_render_enabled(true);
+        }
+        self.reset_pacing();
+        run
+    }
+
+    /// One frame: rewind's snapshot and the report anchor, then the frame, drawn or not.
+    fn run_one(&mut self, render: bool) {
+        self.gba.set_render_enabled(render);
+        self.rewind.record(&self.gba);
+        // The report anchor ring: coarse and on by default. Trim the core's input history to the
+        // same window when an anchor is taken, so it stays bounded.
+        if self.config.report.enabled && self.anchors.record(&mut self.gba) {
+            let oldest = self.anchors.oldest().map(|(cycle, _)| cycle);
+            if let Some(cycle) = oldest {
+                self.gba.trim_history(cycle);
+            }
+        }
+        self.gba.run_frame();
     }
 
     /// Whether this update draws (`video.render_every`); every update when it's 1.

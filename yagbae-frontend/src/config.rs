@@ -69,10 +69,12 @@ pub struct Video {
     /// Start fullscreen; the `fullscreen` action flips it and writes it back.
     pub fullscreen: bool,
     pub pacing: Pacing,
-    /// Frames per paced frame while fast-forward is *held* (`Tab`).
-    pub fast_forward: u32,
-    /// Frames per paced frame for the fast-forward *toggle* (`Shift+Tab`): its own speed.
-    pub fast_forward_toggle: u32,
+    /// Frames per paced frame while fast-forward is *held* (`Tab`); `uncapped` is as fast as the
+    /// host can run.
+    pub fast_forward: Speed,
+    /// Frames per paced frame for the fast-forward *toggle* (`Shift+Tab`): its own speed,
+    /// `uncapped` for as fast as the host can run.
+    pub fast_forward_toggle: Speed,
     /// Run one frame every this many paced frames while slow motion is on (2 is half speed).
     pub slow_motion: u32,
     /// Draw every this many displayed frames (1 = every frame); the others keep the previous
@@ -89,8 +91,8 @@ impl Default for Video {
             scale: 0,
             fullscreen: false,
             pacing: Pacing::Timer,
-            fast_forward: 4,
-            fast_forward_toggle: 4,
+            fast_forward: Speed::Uncapped,
+            fast_forward_toggle: Speed::Uncapped,
             slow_motion: 2,
             render_every: 1,
             pause_when_hidden: true,
@@ -106,6 +108,57 @@ pub enum Pacing {
     /// A frame per display refresh: smoother, but slightly fast on a 60 Hz display, and wrong on
     /// faster ones.
     Vsync,
+}
+
+/// How fast fast-forward runs: a multiple of the paced rate, or uncapped (as fast as the host
+/// can run). In the file, `uncapped` or a whole number.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Speed {
+    /// As fast as the host can run.
+    Uncapped,
+    /// Frames per paced frame (at least 1).
+    Multiple(u32),
+}
+
+impl Speed {
+    /// The faster of two: `Uncapped` beats any multiple.
+    pub fn faster(self, other: Speed) -> Speed {
+        match (self, other) {
+            (Speed::Multiple(a), Speed::Multiple(b)) => Speed::Multiple(a.max(b)),
+            _ => Speed::Uncapped,
+        }
+    }
+}
+
+impl serde::Serialize for Speed {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        match self {
+            Speed::Uncapped => serializer.serialize_str("uncapped"),
+            Speed::Multiple(multiple) => serializer.serialize_u32(*multiple),
+        }
+    }
+}
+
+impl<'de> serde::Deserialize<'de> for Speed {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        struct SpeedVisitor;
+        impl serde::de::Visitor<'_> for SpeedVisitor {
+            type Value = Speed;
+            fn expecting(&self, formatter: &mut std::fmt::Formatter) -> std::fmt::Result {
+                formatter.write_str("a frame multiple, or `uncapped`")
+            }
+            fn visit_u64<E: serde::de::Error>(self, value: u64) -> Result<Speed, E> {
+                Ok(Speed::Multiple(value as u32))
+            }
+            fn visit_i64<E: serde::de::Error>(self, value: i64) -> Result<Speed, E> {
+                u32::try_from(value).map(Speed::Multiple).map_err(|_| E::custom("a fast-forward multiple can't be negative"))
+            }
+            fn visit_str<E: serde::de::Error>(self, value: &str) -> Result<Speed, E> {
+                if value == "uncapped" { Ok(Speed::Uncapped) } else { Err(E::custom(format!("`{value}` isn't `uncapped`"))) }
+            }
+        }
+        deserializer.deserialize_any(SpeedVisitor)
+    }
 }
 
 /// How host input reaches the emulator: the GBA buttons' keys and the emulator's own.
@@ -366,6 +419,12 @@ impl Config {
         }
         if config.video.slow_motion == 0 {
             return Err("video.slow_motion must be at least 1 (2 is half speed)".to_string());
+        }
+        if matches!(config.video.fast_forward, Speed::Multiple(0)) {
+            return Err("video.fast_forward must be at least 1, or `uncapped`".to_string());
+        }
+        if matches!(config.video.fast_forward_toggle, Speed::Multiple(0)) {
+            return Err("video.fast_forward_toggle must be at least 1, or `uncapped`".to_string());
         }
         if config.video.render_every == 0 {
             return Err("video.render_every must be at least 1 (1 draws every frame)".to_string());

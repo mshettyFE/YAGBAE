@@ -131,6 +131,45 @@ fn timer_pacing() {
     assert_eq!(emulator.frames_for(Duration::from_secs(1), None, false), 0, "the given-up time isn't retried");
 }
 
+/// `Uncapped` beats any multiple, and the default config asks for it.
+#[test]
+fn uncapped_is_the_default_and_beats_any_multiple() {
+    assert_eq!(Speed::Multiple(4).faster(Speed::Multiple(2)), Speed::Multiple(4), "the larger multiple");
+    assert_eq!(Speed::Uncapped.faster(Speed::Multiple(8)), Speed::Uncapped, "uncapped beats any multiple");
+    assert_eq!(Speed::Multiple(8).faster(Speed::Uncapped), Speed::Uncapped);
+    assert_eq!(Config::default().video.fast_forward, Speed::Uncapped, "held fast-forward is uncapped by default");
+    assert_eq!(Config::default().video.fast_forward_toggle, Speed::Uncapped, "the toggle too");
+}
+
+/// Uncapped runs whole frames for the update's budget: a spent budget runs one frame (drawn, so
+/// `present` has a picture), a live one runs a batch. Either way only the first frame is drawn.
+#[test]
+fn uncapped_runs_a_batch_for_the_budget() {
+    let dir = std::env::temp_dir().join(format!("yagbae-frontend-uncapped-{}", std::process::id()));
+    let mut emulator = emulator(&dir);
+    emulator.pacing = Pacing::Vsync;
+
+    let spent = emulator.run_uncapped(Instant::now(), false);
+    assert_eq!(spent, 1, "a spent budget runs the one drawn frame");
+    assert!(emulator.gba.render_enabled(), "its picture is left to present");
+
+    let batch = emulator.run_uncapped(Instant::now() + Duration::from_millis(100), false);
+    assert!(batch >= 2, "a live budget runs a batch: {batch}");
+    assert!(emulator.gba.render_enabled(), "the batch's first frame is left to present");
+}
+
+/// An uncapped fast-forward speed takes the uncapped path in `run_frames`: it runs even when the
+/// clock owes nothing (the paced path would run none).
+#[test]
+fn uncapped_runs_even_with_no_time_on_the_clock() {
+    let dir = std::env::temp_dir().join(format!("yagbae-frontend-uncapped-dispatch-{}", std::process::id()));
+    let mut emulator = emulator(&dir);
+    emulator.pacing = Pacing::Timer;
+    emulator.fast_forward = Speed::Uncapped;
+    let run = emulator.run_frames(Holds { fast_forward: true, rewind: false }, false);
+    assert!(run >= 1, "uncapped runs a frame even with no time on the clock: {run}");
+}
+
 /// Slow motion runs a fraction of the paced frames (the remainder carries) and fast-forward
 /// multiplies. Vsync pacing, so the result doesn't depend on wall-clock time.
 #[test]
@@ -138,7 +177,7 @@ fn slow_motion_and_fast_forward_scale_the_frames() {
     let dir = std::env::temp_dir().join(format!("yagbae-frontend-speed-{}", std::process::id()));
     let mut emulator = emulator(&dir);
     emulator.pacing = Pacing::Vsync;
-    emulator.fast_forward = 4;
+    emulator.fast_forward = Speed::Multiple(4);
     emulator.config.video.slow_motion = 2;
 
     assert_eq!(emulator.frames_for(Duration::ZERO, None, false), 1, "full speed runs a frame an update");

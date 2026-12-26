@@ -19,6 +19,17 @@ fn the_default_file() {
     assert!(!text.contains("bios") && !text.contains("directory"), "no null in TOML:\n{text}");
 }
 
+/// `video.fast_forward` and `fast_forward_toggle` take a whole number of frames per paced frame,
+/// or the word `uncapped`; `0` is neither.
+#[test]
+fn video_speed_takes_a_multiple_or_uncapped() {
+    let config = Config::parse("[video]\nfast_forward = 8\nfast_forward_toggle = \"uncapped\"").unwrap();
+    assert_eq!(config.video.fast_forward, Speed::Multiple(8));
+    assert_eq!(config.video.fast_forward_toggle, Speed::Uncapped);
+    assert!(Config::parse("[video]\nfast_forward = 0").is_err(), "0 isn't a multiple or uncapped");
+    assert!(Config::parse("[video]\nfast_forward = \"fast\"").is_err(), "only `uncapped` is a word");
+}
+
 #[test]
 fn an_empty_file_is_the_defaults() {
     assert_eq!(Config::parse(""), Ok(Config::default()));

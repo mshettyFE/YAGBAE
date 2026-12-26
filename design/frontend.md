@@ -77,8 +77,9 @@ absolute ones; no `~`), and there are no comments to keep.
 - **Picture and run speed**, `[video]`: `scale` (integer; 0 = the largest that fits, what
   `scale_up` / `scale_down` step from), `fullscreen`, `pacing` (`timer` or `vsync`),
   `fast_forward` and `fast_forward_toggle` (frames per paced frame while fast-forward is held
-  or toggled: mGBA's two speeds) and `slow_motion` (one frame every this many paced frames; 2
-  is half speed). Scaling and fullscreen are written back when the action changes them.
+  or toggled: mGBA's two speeds; **`uncapped`** = as fast as the host can run) and `slow_motion`
+  (one frame every this many paced frames; 2 is half speed). Scaling and fullscreen are written
+  back when the action changes them.
 - **Rewind**, `[rewind]`: `enabled` (**off by default** — a snapshot is a full machine, cloned
   every `interval` frames, so the memory and the clone are paid whether or not rewind is used),
   `interval` (frames between `Gba::machine` snapshots) and `size` (how many the ring keeps).
@@ -191,8 +192,8 @@ absolute ones; no `~`), and there are no comments to keep.
 
    | Action | Default key | Kind | Needs |
    |---|---|---|---|
-   | Fast-forward | Tab | hold | **done**: `video.fast_forward` (a multiple) |
-   | Fast-forward toggle | Shift+Tab | toggle | **done**: its own `video.fast_forward_toggle` (mGBA keeps two) |
+   | Fast-forward | Tab | hold | **done**: `video.fast_forward` (a multiple, or `uncapped`) |
+   | Fast-forward toggle | Shift+Tab | toggle | **done**: its own `video.fast_forward_toggle` (mGBA keeps two), `uncapped` allowed |
    | Pause / resume | P | toggle | **done**: stop running frames |
    | Frame advance | N | press, repeats held | **done**: one frame while paused |
    | Reset | Ctrl+R | press | **done**: `Build` holds the ROM and BIOS, and `reset` rebuilds the console with the chip's current save and the clock's current time |
